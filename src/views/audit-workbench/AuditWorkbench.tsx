@@ -1429,11 +1429,10 @@ export const AuditWorkbench: React.FC<{
         selectedEncId={selectedEncId}
         onSelectEnc={(id) => {
           const picked = encounters.find((x) => x.encounter_id === id);
+          // Only auto-locate pre_order view when there are genuinely unprocessed pre-order items
           const preCnt =
-            picked?.pre_order_open_count ||
-            picked?.approval_badges?.pre_order_open ||
-            picked?.pre_order_total_count ||
-            picked?.approval_badges?.pre_order_total ||
+            picked?.pre_order_open_count ??
+            picked?.approval_badges?.pre_order_open ??
             0;
           const autoPreOrder = Boolean(picked && picked.finding_count === 0 && preCnt > 0);
           const nextScene: WorkbenchSceneMode = autoPreOrder ? "pre_order" : "workbench";

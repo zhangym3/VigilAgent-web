@@ -286,11 +286,10 @@ export const PatientQueuePanel: React.FC<PatientQueuePanelProps> = ({
         ) : (
           encounters.map((p) => {
             const isAct = selectedEncId === p.encounter_id;
+            // Strictly display unprocessed pre-order count; never fall back to historical total
             const preOrderCnt =
-              p.pre_order_open_count ||
-              p.approval_badges?.pre_order_open ||
-              p.pre_order_total_count ||
-              p.approval_badges?.pre_order_total ||
+              p.pre_order_open_count ??
+              p.approval_badges?.pre_order_open ??
               0;
             const barColor = p.blocked
               ? "#dc2626"

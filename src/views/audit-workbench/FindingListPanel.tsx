@@ -227,9 +227,10 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   const charges = wb?.charges || [];
   const keyOf = (f: WorkbenchFinding) => f.group_key || String(f.id);
   const isPreOrderView = sceneMode === "pre_order";
-  const preOrderBadge = (summary?.pre_order_open_count ?? 0) > 0
-    ? summary?.pre_order_open_count ?? 0
-    : summary?.pre_order_total_count ?? 0;
+  const preOrderOpenCount = summary?.pre_order_open_count ?? 0;
+  const preOrderTotalCount = summary?.pre_order_total_count ?? 0;
+  // Strictly show unprocessed count; never fall back to historical total when open === 0
+  const preOrderBadge = preOrderOpenCount;
   const allChecked = rows.length > 0 && rows.every((f) => checkedKeys.includes(keyOf(f)));
   const hasRejectableSelected = useMemo(
     () =>
@@ -243,7 +244,6 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   );
 
   const blockingCount = summary?.blocking_count ?? 0;
-  const preOrderOpenCount = summary?.pre_order_open_count ?? 0;
   const staleBlockedState = blockingCount === 0 && preOrderOpenCount === 0 && wb?.encounter.status === "blocked";
   const canPassGate = blockingCount === 0 && preOrderOpenCount === 0 && !staleBlockedState;
 
@@ -1006,7 +1006,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   <div className="u-tabs" style={{ gap: 18, overflowX: "auto", whiteSpace: "nowrap", borderTop: "1px solid var(--border-soft)", paddingTop: 2 }}>
                     <button type="button" className={`u-tab ${centerTab === "summary" ? "active" : ""}`} onClick={() => onCenterTabChange("summary")}>
                       <Layers size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      审签疑点列表 ({isPreOrderView ? preOrderBadge : (summary?.total_findings ?? rows.length)})
+                      审签疑点列表 ({isPreOrderView ? (preOrderTotalCount > 0 ? `${preOrderOpenCount}/${preOrderTotalCount}` : 0) : (summary?.workbench_open_count ?? summary?.total_findings ?? rows.length)})
                     </button>
                     <button type="button" className={`u-tab ${centerTab === "detail" ? "active" : ""}`} onClick={() => onCenterTabChange("detail")}>
                       <Receipt size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
