@@ -47,6 +47,8 @@ import type { DrawerTab } from "./EvidenceDrawer";
 
 interface FindingListPanelProps {
   wb: WorkbenchData | null;
+  wbLoading?: boolean;
+  wbLoadedScene?: WorkbenchSceneMode | null;
   clinicalVitals?: WorkbenchData["clinical_vitals"];
   role: ReviewRole;
   canSwitchRole?: boolean;
@@ -135,6 +137,8 @@ const ENCOUNTER_STATUS_LABEL: Record<string, { label: string; cls: string }> = {
 
 export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   wb,
+  wbLoading = false,
+  wbLoadedScene = null,
   clinicalVitals,
   role,
   canSwitchRole = true,
@@ -216,20 +220,25 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   };
 
   const rawRows = wb?.findings || [];
+  const isPreOrderView = sceneMode === "pre_order";
+  const isSceneTransitioning = wbLoadedScene !== null && wbLoadedScene !== sceneMode;
   const rows = useMemo(() => {
-    if (appealKindFilter === "all") return rawRows;
-    return rawRows.filter((f) => {
+    if (isSceneTransitioning) return [];
+    const sceneFiltered = isPreOrderView
+      ? rawRows.filter((f) => f.scene === "pre_order")
+      : rawRows;
+    if (appealKindFilter === "all") return sceneFiltered;
+    return sceneFiltered.filter((f) => {
       const k = f.appeal?.appeal_kind || ((f.appeal?.doctor_reason || "").includes("[自费转医保申请]") ? "self_to_insur" : "mid_appeal");
       if (appealKindFilter === "self_to_insur") return Boolean(f.appeal) && k === "self_to_insur";
       return Boolean(f.appeal) && k !== "self_to_insur";
     });
-  }, [rawRows, appealKindFilter]);
-  const totalFiltered = wb?.pagination?.total ?? rows.length;
+  }, [rawRows, appealKindFilter, isSceneTransitioning, isPreOrderView]);
+  const totalFiltered = isSceneTransitioning ? 0 : (wb?.pagination?.total ?? rows.length);
   const summary = wb?.summary;
   const budget = wb?.budget;
   const charges = wb?.charges || [];
   const keyOf = (f: WorkbenchFinding) => f.group_key || String(f.id);
-  const isPreOrderView = sceneMode === "pre_order";
   const preOrderOpenCount = summary?.pre_order_open_count ?? 0;
   const preOrderTotalCount = summary?.pre_order_total_count ?? 0;
   // Strictly show unprocessed count; never fall back to historical total when open === 0
@@ -1311,7 +1320,20 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
               )}
 
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {rows.map((f) => {
+                {(isSceneTransitioning || (wbLoading && rows.length === 0)) && (
+                  <div
+                    className="card"
+                    style={{
+                      padding: "36px 20px",
+                      textAlign: "center",
+                      color: "var(--text-muted)",
+                      fontSize: 13,
+                    }}
+                  >
+                    {isPreOrderView ? "正在加载事前开单拦截记录..." : "正在加载审签疑点..."}
+                  </div>
+                )}
+                {!isSceneTransitioning && rows.map((f) => {
                   const k = keyOf(f);
                   const isChecked = checkedKeys.includes(k);
                   const isDrawerOpenHere = activeDrawerFindingId === (f.latest_finding_id || f.id);
@@ -1969,7 +1991,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   );
                 })}
 
-                {rows.length === 0 && (
+                {!isSceneTransitioning && !wbLoading && rows.length === 0 && (
                   <div
                     className="card"
                     style={{

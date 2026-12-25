@@ -141,6 +141,8 @@ export const AuditWorkbench: React.FC<{
   // Selected encounter & workbench state
   const [selectedEncId, setSelectedEncId] = useState<number | null>(null);
   const [wb, setWb] = useState<WorkbenchData | null>(null);
+  const [wbLoading, setWbLoading] = useState(false);
+  const [wbLoadedScene, setWbLoadedScene] = useState<WorkbenchSceneMode | null>(null);
   const [centerTab, setCenterTab] = useState<CenterTab>("summary");
 
   // Finding filters & pagination
@@ -239,6 +241,7 @@ export const AuditWorkbench: React.FC<{
       const ac = new AbortController();
       wbAbortRef.current = ac;
       const reqSeq = ++wbReqSeqRef.current;
+      setWbLoading(true);
       try {
         const effPage = opts?.page ?? findingPage;
         const effGrouped = opts?.grouped ?? grouped;
@@ -265,6 +268,7 @@ export const AuditWorkbench: React.FC<{
         );
         if (reqSeq !== wbReqSeqRef.current) return;
         setWb(data);
+        setWbLoadedScene(effSceneMode);
         const list = data.findings || [];
         setCheckedKeys(effSceneMode === "pre_order" ? [] : list.filter((f) => !f.is_written_off).map(keyOf));
         setDrawerFinding((prev) => {
@@ -278,6 +282,7 @@ export const AuditWorkbench: React.FC<{
         setErr(e instanceof Error ? e.message : "加载病例明细失败");
       } finally {
         if (wbAbortRef.current === ac) wbAbortRef.current = null;
+        if (reqSeq === wbReqSeqRef.current) setWbLoading(false);
       }
     },
     [findingPage, grouped, sevFilter, woFilter, findingKw, showSelfPayInSummary, sceneMode]
@@ -319,6 +324,7 @@ export const AuditWorkbench: React.FC<{
         } else if (!preferEncId) {
           setSelectedEncId(null);
           setWb(null);
+          setWbLoadedScene(null);
         }
       } catch (e) {
         setErr(e instanceof Error ? e.message : "加载待处理患者队列失败");
@@ -1465,6 +1471,8 @@ export const AuditWorkbench: React.FC<{
       <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, height: "100%", minHeight: 0, overflowY: "auto" }}>
         <FindingListPanel
         wb={wb}
+        wbLoading={wbLoading}
+        wbLoadedScene={wbLoadedScene}
         clinicalVitals={wb?.clinical_vitals}
         role={role}
         canSwitchRole={isHostAuditor}
