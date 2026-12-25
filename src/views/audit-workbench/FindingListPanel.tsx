@@ -920,15 +920,14 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                 {
                   key: "in_stay",
                   label: "在院/出院审签",
-                  badge: summary?.unwritten_findings ?? summary?.total_findings ?? 0,
+                  badge: summary?.workbench_open_count ?? summary?.unwritten_findings ?? summary?.total_findings ?? 0,
                   color: "#2563EB",
                   bg: "#EFF6FF",
                   bd: "#93C5FD",
                   active: centerTab === "summary" && !isPreOrderView,
-                  highlight: (summary?.unwritten_findings ?? 0) > 0,
+                  highlight: (summary?.workbench_open_count ?? summary?.unwritten_findings ?? 0) > 0,
                   icon: <ClipboardCheck size={14} />,
                   onClick: () => {
-                    onCenterTabChange("summary");
                     onSceneModeChange("workbench");
                   },
                 },
@@ -943,7 +942,6 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   highlight: preOrderBadge > 0,
                   icon: <AlertCircle size={14} />,
                   onClick: () => {
-                    onCenterTabChange("summary");
                     onSceneModeChange("pre_order");
                   },
                 },
@@ -1394,7 +1392,11 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       }}
                     >
                       <span style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3.5, background: barColor }} />
-                      {isPreOrderView && f.pre_order_confirm?.confirmed && (
+                      {isPreOrderView &&
+                        f.pre_order_confirm?.confirmed &&
+                        !f.pre_order_confirm?.cancelled &&
+                        f.handle_method !== "his_reverify_pass" &&
+                        String((f.eval_trace as Record<string, unknown> | undefined)?.reverify_clear_reason ?? "") !== "order_removed_in_his" && (
                         <div
                           style={{
                             marginBottom: 6,
@@ -1573,9 +1575,29 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                                   </span>
                                 )
                               )}
-                              <span className={`pill ${meta.cls}`} style={{ fontSize: 11 }}>
-                                {meta.label}
-                              </span>
+                              {isPreOrderView &&
+                              f.disposition_summary &&
+                              f.disposition_summary.length > 1 ? (
+                                f.disposition_summary.map((ds) => {
+                                  const dsCls =
+                                    ds.code === "open"
+                                      ? "pill-amber"
+                                      : ds.code === "his_reverify_pass" || ds.code === "manual_pass" || ds.code === "self_pay_to_insur" || ds.code === "special_approval"
+                                        ? "pill-green"
+                                        : ds.code === "his_popup_cancelled"
+                                          ? "pill-blue"
+                                          : "pill-purple";
+                                  return (
+                                    <span key={ds.code} className={`pill ${dsCls} tabular`} style={{ fontSize: 10.5 }}>
+                                      {ds.label} ×{ds.count}
+                                    </span>
+                                  );
+                                })
+                              ) : (
+                                <span className={`pill ${meta.cls}`} style={{ fontSize: 11 }}>
+                                  {meta.label}
+                                </span>
+                              )}
                               {apStatus && (
                                 <span className={`pill ${isApplyInsur ? "pill-blue" : "pill-amber"}`} style={{ fontSize: 11 }}>
                                   {isApplyInsur ? "转医保待审" : APPEAL_STATUS_LABEL[apStatus] || apStatus}
@@ -1630,21 +1652,36 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
 
                         {/* Zone 3: Amount & Single-Click Actions */}
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                          <strong
-                            className="tabular"
-                            style={{
-                              fontSize: 14,
-                              marginRight: 4,
-                              color: f.is_written_off
-                                ? "var(--text-muted)"
-                                : isBlockingSeverity(f.severity)
-                                  ? "#dc2626"
-                                  : "var(--text-main)",
-                              textDecoration: f.is_written_off ? "line-through" : "none",
-                            }}
-                          >
-                            ¥{fmtMoney(f.violation_amount)}
-                          </strong>
+                          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginRight: 4 }}>
+                            <strong
+                              className="tabular"
+                              title={
+                                isPreOrderView && hitCnt > 1 && f.cumulative_violation_amount
+                                  ? `单次拦截额 ¥${fmtMoney(f.violation_amount)}，历史 ${hitCnt} 次累计 ¥${fmtMoney(f.cumulative_violation_amount)}`
+                                  : undefined
+                              }
+                              style={{
+                                fontSize: 14,
+                                color: f.is_written_off
+                                  ? "var(--text-muted)"
+                                  : isBlockingSeverity(f.severity)
+                                    ? "#dc2626"
+                                    : "var(--text-main)",
+                                textDecoration: f.is_written_off ? "line-through" : "none",
+                                lineHeight: 1.2,
+                              }}
+                            >
+                              ¥{fmtMoney(f.violation_amount)}
+                            </strong>
+                            {isPreOrderView && hitCnt > 1 && (
+                              <span
+                                className="tabular"
+                                style={{ fontSize: 10, color: "#64748B", lineHeight: 1.2, whiteSpace: "nowrap" }}
+                              >
+                                单次 · 共{hitCnt}次
+                              </span>
+                            )}
+                          </div>
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -1663,15 +1700,19 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               批次明细
                             </button>
                           )}
-                          {isPreOrderView && !f.is_written_off && onPreOrderReverifyFinding && (
+                          {isPreOrderView && onPreOrderReverifyFinding && (
                             <button
                               type="button"
                               className="btn btn-sm"
-                              title="强制从 HIS 抓取最新诊断、病历与费用并重新校验"
+                              title={
+                                f.is_written_off
+                                  ? "再次从 HIS 实时抓取最新医嘱与费用复核"
+                                  : "强制从 HIS 抓取最新诊断、病历与费用并重新校验"
+                              }
                               disabled={Boolean(busy)}
                               onClick={() => onPreOrderReverifyFinding(f)}
                             >
-                              {busy === `po_reverify:${k}` ? "重验中..." : "HIS重验"}
+                              {busy === `po_reverify:${k}` ? "重验中..." : f.is_written_off ? "再次重验" : "HIS重验"}
                             </button>
                           )}
                           {isPreOrderView && !f.is_written_off && role === "auditor" && onPreOrderManualPassFinding && (

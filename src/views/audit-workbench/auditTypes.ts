@@ -319,12 +319,22 @@ export interface FindingWikiAssist {
   };
 }
 
+export interface WorkbenchDispositionItem {
+  code: string;
+  label: string;
+  count: number;
+}
+
 export interface WorkbenchFinding {
   id: number;
   group_key?: string;
   finding_ids?: number[];
   latest_finding_id?: number;
   hit_count?: number;
+  open_count?: number;
+  written_off_count?: number;
+  open_finding_ids?: number[] | null;
+  disposition_summary?: WorkbenchDispositionItem[] | null;
   audit_run_id?: number | null;
   busi_no?: string | null;
   created_at?: string | null;
@@ -347,6 +357,8 @@ export interface WorkbenchFinding {
   is_self_pay?: boolean;
   is_refunded?: boolean;
   violation_amount: string;
+  latest_violation_amount?: string | null;
+  cumulative_violation_amount?: string | null;
   deduct_amount: string;
   rule_memo: string | null;
   insur_memo?: string | null;
@@ -355,6 +367,7 @@ export interface WorkbenchFinding {
   pre_order_reason?: string | null;
   pre_order_confirm?: {
     confirmed: boolean;
+    cancelled?: boolean;
     self_pay: boolean;
     actor_name?: string | null;
     busi_no?: string | null;
@@ -630,6 +643,8 @@ export interface AuditEventItem {
 export interface WorkbenchSummary {
   total_findings: number;
   unwritten_findings: number;
+  workbench_total_count?: number;
+  workbench_open_count?: number;
   blocking_count: number;
   self_pay_notice_count?: number;
   self_pay_count: number;
@@ -1025,6 +1040,20 @@ export function summarizeEvalTrace(
           : "登记通过";
       return {
         summaryText: mpReason ? `✓ ${prefix}：${mpReason}`.slice(0, 96) : `✓ ${prefix}：已人工核销放行`,
+        tone: "ok",
+        checks,
+      };
+    }
+    if (woReason === "his_popup_cancelled") {
+      return {
+        summaryText: "✓ 医生弹窗放弃开单：未执行该医嘱，已自动闭环",
+        tone: "ok",
+        checks,
+      };
+    }
+    if (woReason === "special_approval" || raw?.approval_id) {
+      return {
+        summaryText: "✓ 已通过特批/免收审核豁免",
         tone: "ok",
         checks,
       };

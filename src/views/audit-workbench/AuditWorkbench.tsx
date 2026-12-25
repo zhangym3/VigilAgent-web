@@ -114,6 +114,8 @@ export const AuditWorkbench: React.FC<{
   );
   // Queue state
   const roleManualRef = useRef(false);
+  const wbAbortRef = useRef<AbortController | null>(null);
+  const wbReqSeqRef = useRef(0);
   const [role, setRole] = useState<ReviewRole>(() =>
     isHostAuditor ? "auditor" : "doctor"
   );
@@ -231,6 +233,12 @@ export const AuditWorkbench: React.FC<{
       encounterId: number,
       opts?: { page?: number; grouped?: boolean; sev?: string; wo?: "all" | "open" | "done"; kw?: string; showSelfPay?: boolean; sceneMode?: WorkbenchSceneMode }
     ) => {
+      if (wbAbortRef.current) {
+        wbAbortRef.current.abort();
+      }
+      const ac = new AbortController();
+      wbAbortRef.current = ac;
+      const reqSeq = ++wbReqSeqRef.current;
       try {
         const effPage = opts?.page ?? findingPage;
         const effGrouped = opts?.grouped ?? grouped;
@@ -251,7 +259,11 @@ export const AuditWorkbench: React.FC<{
         if (effSev) qs.set("severity", effSev);
         if (effKw.trim()) qs.set("keyword", effKw.trim());
 
-        const data = await apiFetch<WorkbenchData>(`/api/v1/audit/encounters/${encounterId}/workbench?${qs.toString()}`);
+        const data = await apiFetch<WorkbenchData>(
+          `/api/v1/audit/encounters/${encounterId}/workbench?${qs.toString()}`,
+          { signal: ac.signal }
+        );
+        if (reqSeq !== wbReqSeqRef.current) return;
         setWb(data);
         const list = data.findings || [];
         setCheckedKeys(effSceneMode === "pre_order" ? [] : list.filter((f) => !f.is_written_off).map(keyOf));
@@ -261,7 +273,11 @@ export const AuditWorkbench: React.FC<{
           return list.find((x) => (x.latest_finding_id || x.id) === pid) || list[0] || null;
         });
       } catch (e) {
+        if ((e as { name?: string })?.name === "AbortError") return;
+        if (reqSeq !== wbReqSeqRef.current) return;
         setErr(e instanceof Error ? e.message : "加载病例明细失败");
+      } finally {
+        if (wbAbortRef.current === ac) wbAbortRef.current = null;
       }
     },
     [findingPage, grouped, sevFilter, woFilter, findingKw, showSelfPayInSummary, sceneMode]
@@ -1019,7 +1035,12 @@ export const AuditWorkbench: React.FC<{
 
   const preOrderReverifySingle = useCallback(
     (f: WorkbenchFinding) => {
-      const fids = f.finding_ids && f.finding_ids.length > 0 ? f.finding_ids : [f.id];
+      const fids =
+        f.open_finding_ids && f.open_finding_ids.length > 0
+          ? f.open_finding_ids
+          : f.finding_ids && f.finding_ids.length > 0
+            ? f.finding_ids
+            : [f.id];
       void reverifyPreOrderFindings(fids, `po_reverify:${keyOf(f)}`);
     },
     [reverifyPreOrderFindings]
@@ -1035,7 +1056,12 @@ export const AuditWorkbench: React.FC<{
 
   const preOrderManualPassSingle = useCallback(
     (f: WorkbenchFinding) => {
-      const fids = f.finding_ids && f.finding_ids.length > 0 ? f.finding_ids : [f.id];
+      const fids =
+        f.open_finding_ids && f.open_finding_ids.length > 0
+          ? f.open_finding_ids
+          : f.finding_ids && f.finding_ids.length > 0
+            ? f.finding_ids
+            : [f.id];
       openPreOrderManualPassModal(fids, f.item_name || f.item_code || "事前拦截记录");
     },
     [openPreOrderManualPassModal]
@@ -1462,6 +1488,7 @@ export const AuditWorkbench: React.FC<{
         sceneMode={sceneMode}
         onSceneModeChange={(m) => {
           const nextWo: "all" | "open" | "done" = m === "pre_order" ? "all" : "open";
+          setCenterTab("summary");
           setSceneMode(m);
           setWoFilter(nextWo);
           setFindingPage(1);
