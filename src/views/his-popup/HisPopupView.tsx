@@ -221,6 +221,16 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
     return list.filter((r) => r._selfPay).length;
   }, [abnormalRows, rows]);
 
+  const allAbnormalSelfPay = useMemo(
+    () => abnormalRows.length > 0 && abnormalRows.every((r) => r._selfPay),
+    [abnormalRows]
+  );
+
+  const toggleAllSelfPay = (checked: boolean) => {
+    const keys = new Set(abnormalRows.map((r) => r._rowKey));
+    setRows((prev) => prev.map((r) => (keys.has(r._rowKey) ? { ...r, _selfPay: checked } : r)));
+  };
+
   const summaryCounts = useMemo(() => {
     const out = { block: 0, warn: 0, selfPay: 0, info: 0 };
     for (const r of abnormalRows) {
@@ -422,6 +432,11 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             type="button"
             disabled={disableForceExec}
             onClick={() => void handleAction(1)}
+            title={
+              selectedSelfPayCount > 0
+                ? `将强制执行，其中 ${selectedSelfPayCount} 项标记为转自费并生成自费告知书`
+                : "将按原医保属性强制执行（不转自费），进入审签待复核"
+            }
             style={{
               padding: "6px 14px",
               borderRadius: 6,
@@ -571,12 +586,62 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                 <strong>通过限用检查：</strong>本次开单共 {rows.length} 项，未命中违规或警示规则。
               </div>
             ) : (
-              <PopupDetailTable
-                rows={abnormalRows}
-                showSelfPay
-                onToggleSelfPay={(key, val) => updateRow(key, { _selfPay: val })}
-                onReasonChange={(key, val) => updateRow(key, { _reason: val })}
-              />
+              <>
+                <div
+                  style={{
+                    ...cardStyle,
+                    padding: "9px 14px",
+                    background: selectedSelfPayCount > 0 ? "#F5F3FF" : "#F8FAFC",
+                    borderColor: selectedSelfPayCount > 0 ? "#C4B5FD" : "#CBD5E1",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: "#334155", lineHeight: 1.5 }}>
+                    <strong>操作说明：</strong>
+                    直接点「强制执行」将按医保执行并进入待审；如需患者自费，请勾选下方{" "}
+                    <strong style={{ color: "#6D28D9" }}>「转自费」</strong> 后再执行（将自动生成自费告知书）。
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                    <span
+                      style={
+                        selectedSelfPayCount > 0
+                          ? pillStyle("#EDE9FE", "#6D28D9")
+                          : pillStyle("#F1F5F9", "#475569")
+                      }
+                    >
+                      已选转自费 {selectedSelfPayCount} / {abnormalRows.length} 项
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleAllSelfPay(!allAbnormalSelfPay)}
+                      style={{
+                        border: "1px solid #C4B5FD",
+                        background: allAbnormalSelfPay ? "#6D28D9" : "#FFFFFF",
+                        color: allAbnormalSelfPay ? "#FFFFFF" : "#6D28D9",
+                        borderRadius: 6,
+                        padding: "3px 10px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {allAbnormalSelfPay ? "取消全部转自费" : "全部转自费"}
+                    </button>
+                  </div>
+                </div>
+                <PopupDetailTable
+                  rows={abnormalRows}
+                  showSelfPay
+                  allSelfPaySelected={allAbnormalSelfPay}
+                  onToggleAllSelfPay={toggleAllSelfPay}
+                  onToggleSelfPay={(key, val) => updateRow(key, { _selfPay: val })}
+                  onReasonChange={(key, val) => updateRow(key, { _reason: val })}
+                />
+              </>
             )}
 
             {abnormalRows.length > 0 && (
@@ -635,9 +700,11 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
 const PopupDetailTable: React.FC<{
   rows: EditableRow[];
   showSelfPay: boolean;
+  allSelfPaySelected?: boolean;
+  onToggleAllSelfPay?: (val: boolean) => void;
   onToggleSelfPay: (rowKey: string, val: boolean) => void;
   onReasonChange: (rowKey: string, val: string) => void;
-}> = ({ rows, showSelfPay, onToggleSelfPay, onReasonChange }) => (
+}> = ({ rows, showSelfPay, allSelfPaySelected, onToggleAllSelfPay, onToggleSelfPay, onReasonChange }) => (
   <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
@@ -646,8 +713,19 @@ const PopupDetailTable: React.FC<{
             <th style={thStyle}>No</th>
             <th style={thStyle}>等级</th>
             <th style={{ ...thStyle, textAlign: "left", minWidth: 180 }}>药品/收费项目</th>
-            {showSelfPay && <th style={thStyle}>审批</th>}
-            <th style={thStyle}>医保支付</th>
+            {showSelfPay && (
+              <th style={{ ...thStyle, minWidth: 96 }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(allSelfPaySelected)}
+                    onChange={(e) => onToggleAllSelfPay?.(e.target.checked)}
+                  />
+                  <span>转自费</span>
+                </label>
+              </th>
+            )}
+            <th style={thStyle}>目录等级</th>
             <th style={{ ...thStyle, textAlign: "left", minWidth: 220 }}>预警消息</th>
             <th style={{ ...thStyle, textAlign: "left", minWidth: 200 }}>违反规则</th>
             <th style={{ ...thStyle, textAlign: "right", minWidth: 92 }}>违规金额</th>
@@ -657,14 +735,14 @@ const PopupDetailTable: React.FC<{
           {rows.map((r, idx) => {
             const badge = getResultBadge(r.Result);
             const colSpan = showSelfPay ? 8 : 7;
-            const rowColor = r._selfPay ? "#B91C1C" : "#0F172A";
+            const rowBg = r._selfPay ? "#FAF5FF" : badge.rowBg || "#FFFFFF";
             return (
               <React.Fragment key={r._rowKey}>
                 <tr
                   style={{
-                    background: badge.rowBg || "#FFFFFF",
+                    background: rowBg,
                     borderBottom: "1px solid #E2E8F0",
-                    color: rowColor
+                    color: "#0F172A"
                   }}
                 >
                   <td style={{ ...tdStyle, textAlign: "center", width: 44 }}>{r.No ?? idx + 1}</td>
@@ -691,14 +769,32 @@ const PopupDetailTable: React.FC<{
                     </div>
                   </td>
                   {showSelfPay && (
-                    <td style={{ ...tdStyle, textAlign: "center", width: 76 }}>
+                    <td style={{ ...tdStyle, textAlign: "center", width: 96 }}>
                       <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
                         <input
                           type="checkbox"
                           checked={r._selfPay}
                           onChange={(e) => onToggleSelfPay(r._rowKey, e.target.checked)}
+                          style={{ accentColor: "#6D28D9" }}
                         />
-                        <span style={{ fontSize: 12 }}>自费</span>
+                        {r._selfPay ? (
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              padding: "1px 6px",
+                              borderRadius: 999,
+                              background: "#F5F3FF",
+                              color: "#6D28D9",
+                              border: "1px solid #C4B5FD",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            转自费
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 12, color: "#475569", whiteSpace: "nowrap" }}>转自费</span>
+                        )}
                       </label>
                     </td>
                   )}
