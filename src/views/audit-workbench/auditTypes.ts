@@ -1120,3 +1120,136 @@ export function fmtMoney(val: string | number | null | undefined): string {
   if (Number.isNaN(num)) return "0.00";
   return num.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+export function fmtQty(val: string | number | null | undefined): string {
+  const num = Number(val ?? 0);
+  if (val === null || val === undefined || val === "" || Number.isNaN(num)) return "-";
+  return num.toLocaleString("zh-CN", { minimumFractionDigits: 0, maximumFractionDigits: 4 });
+}
+
+export function fmtUnitPrice(val: string | number | null | undefined): string {
+  const num = Number(val ?? 0);
+  if (val === null || val === undefined || val === "" || Number.isNaN(num)) return "0.00";
+  const rounded4 = Math.round(num * 10000) / 10000;
+  const hasSubCent = Math.abs(rounded4 * 100 - Math.round(rounded4 * 100)) > 1e-6;
+  return num.toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: hasSubCent ? 4 : 2,
+  });
+}
+
+export interface AmountBasisSummary {
+  mode: "excess" | "exclusive_conflict" | "aggregated" | "single" | "fallback";
+  shortLabel: string;
+  detailText: string;
+  lineCount: number;
+  totalQty: string | null;
+  unitPrice: string | null;
+  matchedCharges: ChargeRow[];
+}
+
+export function summarizeViolationAmountBasis(
+  f: WorkbenchFinding,
+  charges?: ChargeRow[]
+): AmountBasisSummary {
+  const matchedCharges = (charges || []).filter(
+    (c) => Boolean(f.item_code) && c.item_code === f.item_code && !c.is_refunded
+  );
+  const et = (f.eval_trace && typeof f.eval_trace === "object"
+    ? f.eval_trace
+    : {}) as Record<string, unknown>;
+  const ex =
+    et.excess_calc && typeof et.excess_calc === "object"
+      ? (et.excess_calc as Record<string, unknown>)
+      : undefined;
+  const agg =
+    et.aggregated_lines && typeof et.aggregated_lines === "object"
+      ? (et.aggregated_lines as Record<string, unknown>)
+      : undefined;
+
+  const rawUnitPrice = ex?.unit_price ?? f.unit_price ?? matchedCharges[0]?.unit_price ?? null;
+  const unitPrice = rawUnitPrice !== null && rawUnitPrice !== undefined && String(rawUnitPrice).trim() !== ""
+    ? String(rawUnitPrice)
+    : null;
+
+  // 1. Cumulative upper-bound excess quantity rule
+  if (ex && ex.excess_qty !== undefined && ex.excess_qty !== null && String(ex.excess_qty).trim() !== "") {
+    const exQty = fmtQty(ex.excess_qty as string | number);
+    const actQty = fmtQty(ex.actual_qty as string | number);
+    const limQty = fmtQty(ex.limit_qty as string | number);
+    const pricePart = unitPrice ? ` × ¥${fmtUnitPrice(unitPrice)}` : "";
+    return {
+      mode: "excess",
+      shortLabel: `超限 ${exQty}${pricePart}`,
+      detailText: `按超限部分计费：实测 ${actQty}，上限 ${limQty}，超限 ${exQty}${unitPrice ? ` × 单价 ¥${fmtUnitPrice(unitPrice)}` : ""} = ¥${fmtMoney((ex.excess_amount as string | number | undefined) ?? f.violation_amount)}`,
+      lineCount: matchedCharges.length || 1,
+      totalQty: String(ex.excess_qty),
+      unitPrice,
+      matchedCharges,
+    };
+  }
+
+  // 2. Aggregated lines from backend eval_trace (including exclusive_conflict_only)
+  const aggLineCount = Number(agg?.line_count ?? 0);
+  if (agg && aggLineCount > 0) {
+    const totalQtyRaw = agg.total_qty !== undefined && agg.total_qty !== null ? String(agg.total_qty) : null;
+    const qtyStr = fmtQty(totalQtyRaw);
+    const isExcl = agg.scope === "exclusive_conflict_only";
+    const pricePart = unitPrice ? ` × ¥${fmtUnitPrice(unitPrice)}` : "";
+    const detailAmt = (agg.total_amount as string | number | undefined) ?? f.violation_amount;
+    return {
+      mode: isExcl ? "exclusive_conflict" : "aggregated",
+      shortLabel: `${isExcl ? "冲突" : ""}${aggLineCount}笔 · 共${qtyStr}${pricePart}`,
+      detailText: isExcl
+        ? `按实际排斥/重复冲突行计费：${aggLineCount} 笔共 ${qtyStr}${unitPrice ? ` × 单价 ¥${fmtUnitPrice(unitPrice)}` : ""} = ¥${fmtMoney(detailAmt)}`
+        : `整项累计 ${aggLineCount} 笔有效收费：共 ${qtyStr}${unitPrice ? ` × 单价 ¥${fmtUnitPrice(unitPrice)}` : ""} = ¥${fmtMoney(detailAmt)}`,
+      lineCount: aggLineCount,
+      totalQty: totalQtyRaw,
+      unitPrice,
+      matchedCharges,
+    };
+  }
+
+  // 3. Matched active charge rows from wb.charges
+  if (matchedCharges.length > 0) {
+    const totQty = matchedCharges.reduce((acc, c) => acc + (Number(c.qty) || 0), 0);
+    const totAmt = matchedCharges.reduce((acc, c) => acc + (Number(c.total_amount) || 0), 0);
+    const lc = matchedCharges.length;
+    const pricePart = unitPrice ? ` × ¥${fmtUnitPrice(unitPrice)}` : "";
+    return {
+      mode: lc > 1 ? "aggregated" : "single",
+      shortLabel: `${lc}笔 · 共${fmtQty(totQty)}${pricePart}`,
+      detailText: `本项目 ${lc} 笔有效收费：共 ${fmtQty(totQty)}${unitPrice ? ` × 单价 ¥${fmtUnitPrice(unitPrice)}` : ""} = ¥${fmtMoney(totAmt)}`,
+      lineCount: lc,
+      totalQty: String(totQty),
+      unitPrice,
+      matchedCharges,
+    };
+  }
+
+  // 4. Single-line fallback from finding fields
+  if (f.qty !== null && f.qty !== undefined && String(f.qty).trim() !== "" || unitPrice) {
+    const qStr = fmtQty(f.qty);
+    const pStr = fmtUnitPrice(unitPrice ?? f.unit_price);
+    return {
+      mode: "single",
+      shortLabel: `${qStr} × ¥${pStr}`,
+      detailText: `单笔计费：数量 ${qStr} × 单价 ¥${pStr} = ¥${fmtMoney(f.violation_amount)}`,
+      lineCount: 1,
+      totalQty: f.qty ?? null,
+      unitPrice: unitPrice ?? f.unit_price ?? null,
+      matchedCharges,
+    };
+  }
+
+  // 5. Fallback
+  return {
+    mode: "fallback",
+    shortLabel: "",
+    detailText: `违规金额 ¥${fmtMoney(f.violation_amount)}`,
+    lineCount: 0,
+    totalQty: null,
+    unitPrice: null,
+    matchedCharges,
+  };
+}

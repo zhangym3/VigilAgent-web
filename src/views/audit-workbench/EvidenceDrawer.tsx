@@ -12,7 +12,10 @@ import {
   WorkbenchData,
   WorkbenchFinding,
   fmtMoney,
+  fmtQty,
+  fmtUnitPrice,
   summarizeEvalTrace,
+  summarizeViolationAmountBasis,
 } from "./auditTypes";
 
 export type DrawerTab = "rule" | "emr" | "insur";
@@ -115,6 +118,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   }
   const emrDocs = wb!.emr_documents || [];
   const f = finding || wb!.findings[0] || null;
+  const amtBasis = f ? summarizeViolationAmountBasis(f, wb?.charges) : null;
   const diagEntries =
     wb!.encounter.diag_entries && wb!.encounter.diag_entries.length > 0
       ? wb!.encounter.diag_entries
@@ -498,6 +502,14 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                   <span style={{ color: "var(--text-muted)" }}>规则说明：</span>
                   <span>{f?.rule_memo || "暂无补充说明"}</span>
                 </div>
+                {amtBasis?.detailText && (
+                  <div>
+                    <span style={{ color: "var(--text-muted)" }}>金额计算依据：</span>
+                    <span className="tabular" style={{ fontWeight: 600, color: "#0f172a" }}>
+                      {amtBasis.detailText}
+                    </span>
+                  </div>
+                )}
                 {f?.hit_count && f.hit_count > 1 && (
                   <div>
                     <span style={{ color: "var(--text-muted)" }}>聚合笔数：</span>
@@ -801,11 +813,32 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
               {f && (
                 <>
                   <div style={{ fontWeight: 700 }}>医保费用拆解</div>
+                  {amtBasis?.detailText && (
+                    <div
+                      style={{
+                        padding: "9px 11px",
+                        borderRadius: 8,
+                        background: "#eef2ff",
+                        border: "1px solid #c7d2fe",
+                        color: "#312e81",
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <strong>金额计算依据：</strong>
+                      <span className="tabular">{amtBasis.detailText}</span>
+                    </div>
+                  )}
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                     {[
                       { label: "医保编码", val: f.insur_code || "-" },
                       { label: "支付标记", val: f.is_refunded ? "HIS已销帐" : f.is_self_pay ? "自费支付" : "医保支付" },
-                      { label: "单价 / 数量", val: `¥${fmtMoney(f.unit_price)} × ${f.qty ?? "-"}` },
+                      {
+                        label: "单价 / 数量",
+                        val: `¥${fmtUnitPrice(amtBasis?.unitPrice ?? f.unit_price)} × ${
+                          amtBasis?.totalQty ? fmtQty(amtBasis.totalQty) : fmtQty(f.qty)
+                        }${amtBasis && amtBasis.lineCount > 1 ? `（${amtBasis.lineCount}笔）` : ""}`,
+                      },
                       { label: "最高限价", val: f.limit_price ? `¥${fmtMoney(f.limit_price)}` : "-" },
                       { label: "违规金额", val: `¥${fmtMoney(f.violation_amount)}` },
                       { label: "建议扣减", val: `¥${fmtMoney(f.deduct_amount)}` },
@@ -826,6 +859,69 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                       </div>
                     ))}
                   </div>
+                  {amtBasis && amtBasis.matchedCharges.length > 0 && (
+                    <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
+                      <div
+                        style={{
+                          padding: "7px 10px",
+                          background: "#f8fafc",
+                          borderBottom: "1px solid var(--border)",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: "#334155",
+                        }}
+                      >
+                        本项目计费明细（共 {amtBasis.matchedCharges.length} 笔）
+                      </div>
+                      <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+                          <thead>
+                            <tr style={{ background: "#f8fafc", color: "#64748b", borderBottom: "1px solid #e2e8f0", position: "sticky", top: 0 }}>
+                              <th style={{ padding: "5px 8px", textAlign: "left", fontWeight: 600 }}>记账时间</th>
+                              <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>数量</th>
+                              <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>单价</th>
+                              <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>金额</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {amtBasis.matchedCharges.map((mc) => (
+                              <tr key={mc.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                <td style={{ padding: "5px 8px", color: "#334155", whiteSpace: "nowrap" }}>
+                                  {formatLocalDateTime(mc.charged_at, { empty: "-" })}
+                                  {mc.is_self_pay && (
+                                    <span style={{ marginLeft: 4, fontSize: 10, padding: "0 4px", borderRadius: 3, background: "#fef3c7", color: "#92400e" }}>
+                                      自费
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="tabular" style={{ padding: "5px 8px", textAlign: "right" }}>
+                                  {fmtQty(mc.qty)}
+                                </td>
+                                <td className="tabular" style={{ padding: "5px 8px", textAlign: "right" }}>
+                                  ¥{fmtUnitPrice(mc.unit_price)}
+                                </td>
+                                <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>
+                                  ¥{fmtMoney(mc.total_amount)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot>
+                            <tr style={{ background: "#f8fafc", borderTop: "1px solid #cbd5e1", fontWeight: 700 }}>
+                              <td style={{ padding: "6px 8px" }}>合计（{amtBasis.matchedCharges.length} 笔）</td>
+                              <td className="tabular" style={{ padding: "6px 8px", textAlign: "right" }}>
+                                {fmtQty(amtBasis.matchedCharges.reduce((s, c) => s + (Number(c.qty) || 0), 0))}
+                              </td>
+                              <td style={{ padding: "6px 8px", textAlign: "right", color: "#64748b" }}>—</td>
+                              <td className="tabular" style={{ padding: "6px 8px", textAlign: "right", color: "#b91c1c" }}>
+                                ¥{fmtMoney(amtBasis.matchedCharges.reduce((s, c) => s + (Number(c.total_amount) || 0), 0))}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 
