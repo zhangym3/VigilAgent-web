@@ -837,7 +837,15 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                         label: "单价 / 数量",
                         val: `¥${fmtUnitPrice(amtBasis?.unitPrice ?? f.unit_price)} × ${
                           amtBasis?.totalQty ? fmtQty(amtBasis.totalQty) : fmtQty(f.qty)
-                        }${amtBasis && amtBasis.lineCount > 1 ? `（${amtBasis.lineCount}笔）` : ""}`,
+                        }${
+                          f.scene === "pre_order"
+                            ? f.hit_count && f.hit_count > 1
+                              ? `（共${f.hit_count}次）`
+                              : ""
+                            : amtBasis && amtBasis.lineCount > 1
+                              ? `（${amtBasis.lineCount}笔）`
+                              : ""
+                        }`,
                       },
                       { label: "最高限价", val: f.limit_price ? `¥${fmtMoney(f.limit_price)}` : "-" },
                       { label: "违规金额", val: `¥${fmtMoney(f.violation_amount)}` },
@@ -859,6 +867,99 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                       </div>
                     ))}
                   </div>
+                  {f.scene === "pre_order" && (() => {
+                    const poRows =
+                      f.sub_findings && f.sub_findings.length > 0
+                        ? f.sub_findings.map((sf) => ({
+                            key: String(sf.id),
+                            createdAt: sf.created_at,
+                            busiNo: sf.busi_no,
+                            qty: sf.qty,
+                            unitPrice: sf.unit_price,
+                            amount: sf.violation_amount,
+                            isWrittenOff: sf.is_written_off,
+                            statusLabel: sf.is_written_off ? sf.handle_method_label || "已核销" : "待处理",
+                          }))
+                        : [
+                            {
+                              key: String(f.id),
+                              createdAt: f.created_at ?? null,
+                              busiNo: f.busi_no ?? null,
+                              qty: amtBasis?.totalQty ?? f.qty ?? null,
+                              unitPrice: amtBasis?.unitPrice ?? f.unit_price ?? null,
+                              amount: f.violation_amount,
+                              isWrittenOff: f.is_written_off,
+                              statusLabel: f.is_written_off ? f.handle_method_label || "已核销" : "待处理",
+                            },
+                          ];
+                    const poTotalAmt = poRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+                    return (
+                      <div style={{ border: "1px solid #ddd6fe", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
+                        <div
+                          style={{
+                            padding: "7px 10px",
+                            background: "#f5f3ff",
+                            borderBottom: "1px solid #ddd6fe",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: "#5b21b6",
+                          }}
+                        >
+                          事前开单拦截明细（共 {poRows.length} 次）
+                        </div>
+                        <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+                            <thead>
+                              <tr style={{ background: "#faf5ff", color: "#64748b", borderBottom: "1px solid #e9d5ff", position: "sticky", top: 0 }}>
+                                <th style={{ padding: "5px 8px", textAlign: "left", fontWeight: 600 }}>拦截时间 / 流水</th>
+                                <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>数量 × 单价</th>
+                                <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>金额</th>
+                                <th style={{ padding: "5px 8px", textAlign: "center", fontWeight: 600 }}>状态</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {poRows.map((pr) => (
+                                <tr key={pr.key} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                  <td style={{ padding: "5px 8px", color: "#334155" }}>
+                                    <div className="tabular">{formatLocalDateTime(pr.createdAt, { empty: "-" })}</div>
+                                    {pr.busiNo && (
+                                      <div style={{ fontSize: 10.5, color: "#64748b", fontFamily: "ui-monospace, monospace" }}>
+                                        {pr.busiNo}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
+                                    {pr.qty && pr.unitPrice
+                                      ? `${fmtQty(pr.qty)} × ¥${fmtUnitPrice(pr.unitPrice)}`
+                                      : pr.qty
+                                        ? `${fmtQty(pr.qty)}`
+                                        : "-"}
+                                  </td>
+                                  <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600, whiteSpace: "nowrap" }}>
+                                    ¥{fmtMoney(pr.amount)}
+                                  </td>
+                                  <td style={{ padding: "5px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
+                                    <span className={`pill ${pr.isWrittenOff ? "pill-green" : "pill-amber"}`} style={{ fontSize: 10 }}>
+                                      {pr.statusLabel}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr style={{ background: "#faf5ff", borderTop: "1px solid #ddd6fe", fontWeight: 700 }}>
+                                <td colSpan={2} style={{ padding: "6px 8px" }}>合计（{poRows.length} 次）</td>
+                                <td className="tabular" style={{ padding: "6px 8px", textAlign: "right", color: "#b91c1c", whiteSpace: "nowrap" }}>
+                                  ¥{fmtMoney(poTotalAmt)}
+                                </td>
+                                <td />
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {amtBasis && amtBasis.matchedCharges.length > 0 && (
                     <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
                       <div
@@ -871,7 +972,9 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                           color: "#334155",
                         }}
                       >
-                        本项目计费明细（共 {amtBasis.matchedCharges.length} 笔）
+                        {f.scene === "pre_order"
+                          ? `HIS 已入账同类收费明细（共 ${amtBasis.matchedCharges.length} 笔）`
+                          : `本项目计费明细（共 ${amtBasis.matchedCharges.length} 笔）`}
                       </div>
                       <div style={{ maxHeight: 220, overflowY: "auto" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>

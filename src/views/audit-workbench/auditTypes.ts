@@ -392,6 +392,10 @@ export interface PreOrderSubFinding {
   busi_no: string | null;
   created_at: string | null;
   severity: string;
+  unit_price?: string | null;
+  qty?: string | null;
+  total_amount?: string | null;
+  order_no?: string | null;
   violation_amount: string;
   deduct_amount: string;
   rule_memo: string | null;
@@ -1185,6 +1189,47 @@ export function summarizeViolationAmountBasis(
       lineCount: matchedCharges.length || 1,
       totalQty: String(ex.excess_qty),
       unitPrice,
+      matchedCharges,
+    };
+  }
+
+  // 1b. Pre-order interception uses pre_order_item (never sums unrelated historical in-stay charges)
+  if (f.scene === "pre_order") {
+    const poi =
+      et.pre_order_item && typeof et.pre_order_item === "object"
+        ? (et.pre_order_item as Record<string, unknown>)
+        : undefined;
+    const poQtyRaw = (poi?.qty ?? f.qty ?? null) as string | number | null | undefined;
+    const poPriceRaw = (poi?.unit_price ?? f.unit_price ?? matchedCharges[0]?.unit_price ?? null) as
+      | string
+      | number
+      | null
+      | undefined;
+    const hitCnt = f.hit_count || 1;
+    const cumAmt = f.cumulative_violation_amount;
+    const hasQty = poQtyRaw !== null && poQtyRaw !== undefined && String(poQtyRaw).trim() !== "";
+    const hasPrice = poPriceRaw !== null && poPriceRaw !== undefined && String(poPriceRaw).trim() !== "";
+    const shortLabel =
+      hasQty && hasPrice
+        ? `${fmtQty(poQtyRaw)} × ¥${fmtUnitPrice(poPriceRaw)}${hitCnt > 1 ? ` · 共${hitCnt}次` : ""}`
+        : hitCnt > 1
+          ? `单次 · 共${hitCnt}次`
+          : "";
+    const baseText =
+      hasQty && hasPrice
+        ? `本次开单：数量 ${fmtQty(poQtyRaw)} × 单价 ¥${fmtUnitPrice(poPriceRaw)} = ¥${fmtMoney(f.violation_amount)}`
+        : `单次拦截额 ¥${fmtMoney(f.violation_amount)}`;
+    const cumSuffix =
+      hitCnt > 1 && cumAmt
+        ? `（历史共拦截 ${hitCnt} 次，累计金额 ¥${fmtMoney(cumAmt)}）`
+        : "";
+    return {
+      mode: "single",
+      shortLabel,
+      detailText: `${baseText}${cumSuffix}`,
+      lineCount: hitCnt,
+      totalQty: hasQty ? String(poQtyRaw) : null,
+      unitPrice: hasPrice ? String(poPriceRaw) : null,
       matchedCharges,
     };
   }

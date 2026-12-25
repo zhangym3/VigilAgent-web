@@ -37,6 +37,8 @@ import {
   WorkbenchFinding,
   WorkbenchSceneMode,
   fmtMoney,
+  fmtQty,
+  fmtUnitPrice,
   isBlockingSeverity,
   summarizeEvalTrace,
   summarizeViolationAmountBasis,
@@ -1376,9 +1378,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     f.is_written_off,
                     f.interception_reason
                   );
-                  const amtBasis = !isPreOrderView
-                    ? summarizeViolationAmountBasis(f, charges)
-                    : null;
+                  const amtBasis = summarizeViolationAmountBasis(f, charges);
                   const stripBg =
                     traceInfo.tone === "fail" ? "#fef2f2" : traceInfo.tone === "ok" ? "#ecfdf5" : "#fffbeb";
                   const stripBorder =
@@ -1660,18 +1660,14 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         {/* Zone 3: Amount & Single-Click Actions */}
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                           <div
-                            onClick={!isPreOrderView ? () => onOpenDrawer(f, "insur") : undefined}
-                            title={
-                              isPreOrderView && hitCnt > 1 && f.cumulative_violation_amount
-                                ? `单次拦截额 ¥${fmtMoney(f.violation_amount)}，历史 ${hitCnt} 次累计 ¥${fmtMoney(f.cumulative_violation_amount)}`
-                                : amtBasis?.detailText || "点击查看费用拆解"
-                            }
+                            onClick={() => onOpenDrawer(f, "insur")}
+                            title={amtBasis.detailText || "点击查看费用拆解"}
                             style={{
                               display: "flex",
                               flexDirection: "column",
                               alignItems: "flex-end",
                               marginRight: 4,
-                              cursor: !isPreOrderView ? "pointer" : "default",
+                              cursor: "pointer",
                             }}
                           >
                             <strong
@@ -1689,15 +1685,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                             >
                               ¥{fmtMoney(f.violation_amount)}
                             </strong>
-                            {isPreOrderView && hitCnt > 1 && (
-                              <span
-                                className="tabular"
-                                style={{ fontSize: 10, color: "#64748B", lineHeight: 1.2, whiteSpace: "nowrap" }}
-                              >
-                                单次 · 共{hitCnt}次
-                              </span>
-                            )}
-                            {!isPreOrderView && amtBasis?.shortLabel && (
+                            {amtBasis.shortLabel && (
                               <span
                                 className="tabular"
                                 style={{ fontSize: 10.5, color: "#64748B", lineHeight: 1.25, whiteSpace: "nowrap" }}
@@ -1945,6 +1933,11 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                                       </span>
                                     </div>
                                     <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
+                                      {sf.qty && sf.unit_price && (
+                                        <span className="tabular" style={{ fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>
+                                          {fmtQty(sf.qty)} × ¥{fmtUnitPrice(sf.unit_price)}
+                                        </span>
+                                      )}
                                       <strong
                                         className="tabular"
                                         style={{
