@@ -1002,8 +1002,12 @@ export function summarizeEvalTrace(
   if (isWrittenOff) {
     const woReason = String(raw?.writeoff_reason ?? "").trim();
     if (woReason === "pre_order_his_reverify_passed") {
+      const clearReason = String(raw?.reverify_clear_reason ?? "").trim();
       return {
-        summaryText: "✓ HIS重验通过：已从 HIS 抓取最新数据重新校验通过",
+        summaryText:
+          clearReason === "order_removed_in_his"
+            ? "✓ HIS重验通过：原医嘱/费用已移除或退费（HIS 无当日有效记录）"
+            : "✓ HIS重验通过：已从 HIS 抓取最新数据重新校验通过",
         tone: "ok",
         checks,
       };
