@@ -1,0 +1,81 @@
+/* VigilAgent v5 Design System Tokens (7+1 Modular Accent Themes) */
+
+:root {
+  --va-bg: #F5F7FB;
+  --va-surface: #FFFFFF;
+  --va-surface-sub: #F8FAFC;
+  --va-border: #E6EAF2;
+  --va-border-strong: #CBD5E1;
+  --va-text: #0F172A;
+  --va-text-sub: #475569;
+  --va-text-muted: #64748B;
+  --va-text-faint: #94A3B8;
+  --va-radius: 14px;
+  --va-radius-md: 10px;
+  --va-bar-h: 56px;
+  --va-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -6px rgba(15, 23, 42, 0.05);
+  --va-shadow-elev: 0 12px 32px -8px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --va-accent: #0F172A;
+  --va-accent-soft: #F1F5F9;
+  --va-accent-rgb: 15, 23, 42;
+}
+
+[data-module="module_hub"] {
+  --va-accent: #0F172A;
+  --va-accent-soft: #F1F5F9;
+  --va-accent-rgb: 15, 23, 42;
+}
+
+[data-module="risk_dashboard"] {
+  --va-accent: #0284C7;
+  --va-accent-soft: #F0F9FF;
+  --va-accent-rgb: 2, 132, 199;
+}
+
+[data-module="audit"] {
+  --va-accent: #2563EB;
+  --va-accent-soft: #EFF6FF;
+  --va-accent-rgb: 37, 99, 235;
+}
+
+[data-module="rules"] {
+  --va-accent: #4F46E5;
+  --va-accent-soft: #EEF2FF;
+  --va-accent-rgb: 79, 70, 229;
+}
+
+[data-module="wiki"] {
+  --va-accent: #059669;
+  --va-accent-soft: #ECFDF5;
+  --va-accent-rgb: 5, 150, 105;
+}
+
+[data-module="catalog"] {
+  --va-accent: #0891B2;
+  --va-accent-soft: #ECFEFF;
+  --va-accent-rgb: 8, 145, 178;
+}
+
+[data-module="data_hub"] {
+  --va-accent: #475569;
+  --va-accent-soft: #F1F5F9;
+  --va-accent-rgb: 71, 85, 105;
+}
+
+[data-module="api_center"] {
+  --va-accent: #0F766E;
+  --va-accent-soft: #F0FDFA;
+  --va-accent-rgb: 15, 118, 110;
+}
+
+[data-module="iam"] {
+  --va-accent: #4338CA;
+  --va-accent-soft: #EEF2FF;
+  --va-accent-rgb: 67, 56, 202;
+}
+
+[data-module="ai_hub"] {
+  --va-accent: #D97706;
+  --va-accent-soft: #FFFBEB;
+  --va-accent-rgb: 217, 119, 6;
+}

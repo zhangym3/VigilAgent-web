@@ -1,0 +1,1087 @@
+export type ReviewRole = "auditor" | "doctor";
+export type QueueScope = "active" | "archived" | "all";
+export type QueueFilter = "all" | "high_risk" | "blocking" | "pre_discharge" | "appealing" | "readmission" | "pre_order";
+export type BatchAction = "self_pay" | "appeal" | "dept_approve" | "approve" | "reject" | "revoke" | "apply_insur" | "to_insur";
+export type PatientWorkflowAction =
+  | "insur_approve"
+  | "undo_insur_approve"
+  | "pre_discharge"
+  | "undo_pre_discharge"
+  | "transfer_dept"
+  | "undo_transfer_dept"
+  | "inp_repeat";
+export type CenterTab = "summary" | "special_approvals" | "drg_applies" | "detail" | "selfbill" | "budget" | "logs" | "sync";
+export type WorkbenchSceneMode = "workbench" | "pre_order";
+export type WorkflowModalMode =
+  | "appeal"
+  | "dept_approve"
+  | "reject"
+  | "pass"
+  | "self_pay"
+  | "apply_insur"
+  | "pre_discharge"
+  | "inp_repeat"
+  | "pre_order_manual_pass";
+
+export interface AppealAttachmentRow {
+  id: number;
+  attachment_id: string;
+  finding_id: number | null;
+  encounter_id: number | null;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  category: string;
+  note: string;
+  uploaded_by: string;
+  actor_id: string;
+  created_at: string | null;
+  download_url: string;
+}
+
+export interface AiAppealDraftResult {
+  finding_id?: number;
+  appeal_id?: number | null;
+  ai_draft_reason: string;
+  used_llm: boolean;
+  wiki_grounded: boolean;
+  missing_hard_evidence: boolean;
+  evidence_warning?: string | null;
+}
+
+export interface VerifyFindingsResponse {
+  encounter_id: number;
+  scene: string;
+  outcome: "his_refunded_deleted" | "passed" | "still_violating" | "partial";
+  message: string;
+  his_live: boolean;
+  checked_count: number;
+  refunded_item_codes: string[];
+  written_off_count: number;
+  passed_count: number;
+  still_violating_count: number;
+  insur_2302_cancelled: number;
+  can_discharge: boolean | null;
+  violation_messages: string[];
+  latency_ms: number;
+}
+
+export interface PreOrderReverifyResponse {
+  encounter_id: number;
+  visit_no: string;
+  outcome: "passed" | "partial" | "still_violating";
+  message: string;
+  his_live: boolean;
+  his_fetch_summary: {
+    his_live?: boolean;
+    encounter_fetched?: boolean;
+    diag_count?: number;
+    charge_count?: number;
+    order_count?: number;
+    emr_doc_count?: number;
+    emr_facts_extracted?: number;
+    insur_reg_count?: number;
+    degraded_contracts?: string[];
+    error?: string | null;
+  };
+  checked_count: number;
+  passed_count: number;
+  still_violating_count: number;
+  passed_finding_ids: number[];
+  still_violating_finding_ids: number[];
+  violation_messages: string[];
+  latency_ms: number;
+}
+
+export interface PreOrderManualPassResponse {
+  encounter_id: number;
+  visit_no: string;
+  processed: number;
+  skipped: number;
+  mark_self_pay?: boolean;
+  handle_method?: string | null;
+  handle_method_label?: string | null;
+  passed_finding_ids: number[];
+  appeal_ids: number[];
+  self_pay_notice_ids?: number[];
+  clearance_synced: boolean;
+  message: string;
+}
+
+export interface PreOrderToInsurResponse {
+  encounter_id: number;
+  visit_no: string;
+  processed: number;
+  skipped: number;
+  reverted_finding_ids: number[];
+  appeal_ids: number[];
+  revoked_notice_count: number;
+  updated_charge_count: number;
+  clearance_synced: boolean;
+  handle_method?: string | null;
+  handle_method_label?: string | null;
+  his_writeback_status: string;
+  message: string;
+}
+
+export interface SelfPayRevertToInsurResponse {
+  encounter_id: number;
+  visit_no: string;
+  reverted_item_codes: string[];
+  revoked_notice_count: number;
+  updated_charge_count: number;
+  updated_appeal_count: number;
+  updated_pre_order_finding_count: number;
+  handle_method?: string | null;
+  handle_method_label?: string | null;
+  his_writeback_status: string;
+  message: string;
+}
+
+export interface ApprovalBadges {
+  mid_appeal_pending?: number;
+  dept_review_pending?: number;
+  self_to_insur_pending?: number;
+  fixed_appr_pending?: number;
+  fixed_appr_approved?: number;
+  repeat_hosp_pending?: number;
+  repeat_hosp_approved?: number;
+  special_item_pending?: number;
+  special_item_approved?: number;
+  drg_apply_pending?: number;
+  drg_apply_approved?: number;
+  self_pay_unsigned?: number;
+  pre_order_open?: number;
+  pre_order_total?: number;
+}
+
+export interface ApprovalCategoryDef {
+  key: string;
+  label: string;
+  color: string;
+  bg: string;
+  border: string;
+  legacyRef: string;
+}
+
+export const APPROVAL_CATEGORIES: ApprovalCategoryDef[] = [
+  { key: "mid_appeal", label: "事中明细申诉", color: "#2563EB", bg: "#EFF6FF", border: "#BFDBFE", legacyRef: "F006/F009" },
+  { key: "self_to_insur", label: "自费转医保审批", color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE", legacyRef: "F008" },
+  { key: "fixed_appr", label: "固定费用免收审批", color: "#EA580C", bg: "#FFF7ED", border: "#FED7AA", legacyRef: "F018" },
+  { key: "repeat_hospitalization", label: "15天重复住院审批", color: "#DC2626", bg: "#FEF2F2", border: "#FECACA", legacyRef: "重复住院" },
+  { key: "special_item_quota", label: "耗材/限用药/病种特批", color: "#92400E", bg: "#FEF3C7", border: "#FDE68A", legacyRef: "特批备案" },
+  { key: "drg_apply", label: "DRG高倍率/特例单议", color: "#059669", bg: "#ECFDF5", border: "#A7F3D0", legacyRef: "M008" },
+  { key: "self_pay_notice", label: "自费告知书核验", color: "#D97706", bg: "#FFFBEB", border: "#FDE68A", legacyRef: "SelfBill" },
+];
+
+export const FIXED_CHARGE_OPTIONS: Array<{ code: string; label: string }> = [
+  { code: "100", label: "床位费" },
+  { code: "101", label: "诊查费" },
+  { code: "110", label: "护理费" },
+  { code: "120", label: "常规治疗费" },
+  { code: "130", label: "住院诊疗费" },
+];
+
+export interface EncounterSummary {
+  encounter_id: number;
+  visit_no: string;
+  visit_type: string;
+  patient_type: string;
+  patient_name_masked: string;
+  gender: string | null;
+  age_years: number | null;
+  dept_code: string;
+  dept_name: string;
+  doctor_name?: string;
+  primary_diag_code: string | null;
+  primary_diag_name: string | null;
+  total_amount: string;
+  is_zero_fee?: boolean;
+  status: string;
+  status_badge: string;
+  blocked: boolean;
+  finding_count: number;
+  blocking_count?: number;
+  self_pay_count?: number;
+  unwritten_count?: number;
+  open_appeal_count: number;
+  pre_order_open_count?: number;
+  pre_order_total_count?: number;
+  violation_amount: string;
+  admit_at?: string | null;
+  discharge_at?: string | null;
+  stay_days?: number | null;
+  approval_badges?: ApprovalBadges;
+}
+
+export interface EncounterCounts {
+  all: number;
+  blocking: number;
+  high_risk: number;
+  pre_discharge: number;
+  appealing: number;
+  readmission: number;
+  pre_order?: number;
+}
+
+export interface DrgApplyRow {
+  id: number;
+  apply_type: "high_multiplier" | "special_case" | "overrun_note" | "pay_by_day" | string;
+  reason_text: string;
+  status: string;
+  approved_rate?: string | null;
+  approved_fund?: string | null;
+  insur_comment?: string | null;
+  actor_name_snapshot?: string | null;
+  reviewed_by_name?: string | null;
+  created_at?: string | null;
+}
+
+export interface DeptOption {
+  dept_code: string;
+  dept_name: string;
+  count: number;
+}
+
+export interface FindingAppeal {
+  id: number;
+  appeal_kind?: "mid_appeal" | "self_to_insur" | string;
+  status: string;
+  doctor_reason: string | null;
+  ai_draft_reason: string | null;
+  auditor_comment: string | null;
+  approved_quota_amount: string | null;
+  approved_quota_qty?: string | null;
+  sla_due_at?: string | null;
+}
+
+export interface EvalTraceNode {
+  node_type?: string;
+  result?: string;
+  term_code?: string | null;
+  term_name?: string | null;
+  field?: string | null;
+  detail?: string;
+  elapsed_us?: number;
+  children?: EvalTraceNode[];
+}
+
+export interface WikiBrief {
+  page_id: number;
+  title: string;
+  authority_level: number;
+  doc_no?: string | null;
+  version?: number;
+  summary?: string;
+  evidence_hint?: string | null;
+  alt_hint?: string | null;
+}
+
+export interface FindingWikiAssist {
+  finding_id: number;
+  item_code: string | null;
+  item_name: string | null;
+  rule_id: number | null;
+  rule_code: string | null;
+  policy_citations: Array<{
+    wiki_page_id: number;
+    title: string;
+    authority_level: number;
+    version: number;
+    doc_no?: string | null;
+    summary?: string | null;
+    evidence_hint?: string | null;
+    alt_hint?: string | null;
+    citations: Array<{ id: number; raw_source_id: number; section_ref: string; quote_text: string }>;
+  }>;
+  evidence_gap: {
+    missing_or_failed_nodes: Array<{ node_type: string; field: string; result: string; reason: string }>;
+    ready_emr_facts: Array<{ fact_code: string; evidence_quote: string; extractor_type: string }>;
+    evidence_hint: string | null;
+    has_hard_gap: boolean;
+  };
+  precedents: {
+    appeal_samples: Array<{
+      appeal_id: number;
+      status: string;
+      doctor_reason_masked: string;
+      auditor_comment_masked: string;
+    }>;
+    wiki_precedents: Array<{ wiki_page_id: number; title: string; summary: string }>;
+  };
+  disposal_guidance: {
+    severity: string;
+    requires_self_pay_notice: boolean;
+    exclude_from_2301_suggested: boolean;
+    strict_red_line: boolean;
+    alt_hint: string | null;
+    suggested_action: string;
+  };
+}
+
+export interface WorkbenchFinding {
+  id: number;
+  group_key?: string;
+  finding_ids?: number[];
+  latest_finding_id?: number;
+  hit_count?: number;
+  audit_run_id?: number | null;
+  busi_no?: string | null;
+  created_at?: string | null;
+  scene: string;
+  rule_id: number | null;
+  rule_code: string | null;
+  rule_name: string | null;
+  source_wiki_page_id?: number | null;
+  wiki_brief?: WikiBrief | null;
+  rule_track: string;
+  severity: string;
+  item_code: string | null;
+  item_name: string | null;
+  unit_price: string | null;
+  qty: string | null;
+  insur_code?: string | null;
+  order_no?: string | null;
+  charged_at?: string | null;
+  limit_price?: string | null;
+  is_self_pay?: boolean;
+  is_refunded?: boolean;
+  violation_amount: string;
+  deduct_amount: string;
+  rule_memo: string | null;
+  insur_memo?: string | null;
+  rule_formula?: string | null;
+  interception_reason?: string | null;
+  pre_order_reason?: string | null;
+  pre_order_confirm?: {
+    confirmed: boolean;
+    self_pay: boolean;
+    actor_name?: string | null;
+    busi_no?: string | null;
+    confirmed_at?: string | null;
+    reason?: string | null;
+  } | null;
+  legacy_word_id?: string | null;
+  is_written_off: boolean;
+  handle_method?: string | null;
+  handle_method_label?: string | null;
+  handled_at?: string | null;
+  handled_by?: string | null;
+  writeoff_reason?: string | null;
+  sub_findings?: PreOrderSubFinding[] | null;
+  eval_trace?: EvalTraceNode | Record<string, unknown>;
+  appeal: FindingAppeal | null;
+}
+
+export interface PreOrderSubFinding {
+  id: number;
+  audit_run_id: number | null;
+  busi_no: string | null;
+  created_at: string | null;
+  severity: string;
+  violation_amount: string;
+  deduct_amount: string;
+  rule_memo: string | null;
+  interception_reason: string | null;
+  is_written_off: boolean;
+  handle_method?: string | null;
+  handle_method_label?: string | null;
+  writeoff_reason?: string | null;
+  his_popup_confirm?: {
+    busi_no?: string | null;
+    actor_id?: string | null;
+    actor_name?: string | null;
+    self_pay?: boolean;
+    reason?: string | null;
+    confirmed_at?: string | null;
+  } | null;
+  manual_pass?: {
+    reason?: string | null;
+    actor_name?: string | null;
+    passed_at?: string | null;
+    grant_clearance?: boolean;
+    mark_self_pay?: boolean;
+    reverted_from_self_pay?: boolean;
+  } | null;
+  last_verified_at?: string | null;
+  verify_result?: string | null;
+  his_live?: boolean | null;
+}
+
+export interface PreOrderRunOrderItem {
+  no: number;
+  item_code: string | null;
+  item_name: string | null;
+  insur_code: string | null;
+  unit_price: string | null;
+  qty: string | null;
+  amount: string | null;
+  pay_type: string | null;
+  is_self_pay: boolean;
+  result_code: number | null;
+  result_label: string;
+  rule_code: string | null;
+  rule_name: string | null;
+  message: string | null;
+  insur_memo: string | null;
+  violation_amount: string | null;
+}
+
+export interface PreOrderRunDetailFinding {
+  id: number;
+  audit_run_id: number;
+  created_at: string | null;
+  rule_id: number | null;
+  rule_code: string | null;
+  rule_name: string | null;
+  rule_track: string;
+  rule_formula: string | null;
+  source_wiki_page_id: number | null;
+  wiki_brief: WikiBrief | null;
+  severity: string;
+  item_code: string | null;
+  item_name: string | null;
+  insur_code: string | null;
+  order_no: string | null;
+  unit_price: string | null;
+  qty: string | null;
+  total_amount: string | null;
+  limit_price: string | null;
+  violation_amount: string;
+  deduct_amount: string;
+  rule_memo: string | null;
+  insur_memo: string | null;
+  interception_reason: string | null;
+  is_written_off: boolean;
+  is_self_pay: boolean;
+  handle_method: string | null;
+  handle_method_label: string | null;
+  handled_at: string | null;
+  handled_by: string | null;
+  writeoff_reason: string | null;
+  verify_result: string | null;
+  last_verified_at: string | null;
+  his_live: boolean | null;
+  manual_pass: {
+    reason?: string | null;
+    actor_name?: string | null;
+    passed_at?: string | null;
+    grant_clearance?: boolean;
+    mark_self_pay?: boolean;
+    reverted_from_self_pay?: boolean;
+  } | null;
+  his_popup_confirm: {
+    busi_no?: string | null;
+    actor_id?: string | null;
+    actor_name?: string | null;
+    self_pay?: boolean;
+    reason?: string | null;
+    confirmed_at?: string | null;
+  } | null;
+  pre_order_item: {
+    item_code?: string | null;
+    item_name?: string | null;
+    insur_code?: string | null;
+    unit_price?: string | null;
+    qty?: string | null;
+    total_amount?: string | null;
+    order_no?: string | null;
+    dosed_days?: string | null;
+    is_self_pay?: boolean;
+    charged_at?: string | null;
+    fn_code?: string | null;
+    oper_id?: string | null;
+    oper_name?: string | null;
+    oper_dept_name?: string | null;
+    busi_no?: string | null;
+  } | null;
+  eval_trace: EvalTraceNode | Record<string, unknown>;
+}
+
+export interface PreOrderRunDetailResp {
+  run: {
+    id: number;
+    busi_no: string | null;
+    fn_code: string;
+    inter_name: string | null;
+    decision: string;
+    shadow_mode: boolean;
+    rule_hit_count: number;
+    latency_ms: number;
+    created_at: string | null;
+    oper_id: string | null;
+    oper_name: string | null;
+    oper_dept_name: string | null;
+    open_finding_count: number;
+    written_off_count: number;
+    handle_status: string;
+  };
+  encounter: {
+    id: number;
+    visit_no: string;
+    visit_type: string | null;
+    patient_type: string | null;
+    status: string | null;
+    is_real_inpatient: boolean;
+    patient_name_masked: string | null;
+    gender: string | null;
+    age_years: number | null;
+    dept_code: string | null;
+    dept_name: string | null;
+    doctor_name: string | null;
+    primary_diag_code: string | null;
+    primary_diag_name: string | null;
+    diag_entries: DiagEntry[];
+  };
+  order_items_source: "popup_snapshot" | "findings_fallback" | string;
+  order_items: PreOrderRunOrderItem[];
+  findings: PreOrderRunDetailFinding[];
+  popup_confirm: {
+    id: number;
+    busi_no: string;
+    confirm: unknown;
+    reason: string | null;
+    actor_id: string | null;
+    actor_name: string | null;
+    confirmed_at: string | null;
+    detail: Array<Record<string, unknown>>;
+  } | null;
+  emr_facts: EmrFactRow[];
+  emr_documents: EmrDocumentRow[];
+  events: AuditEventItem[];
+}
+
+export interface DiagEntry {
+  diag_code: string;
+  diag_name: string;
+  is_main: boolean;
+  diag_time?: string | null;
+  diag_type?: string | null;
+}
+
+export interface WorkbenchBudget {
+  total_amount: string;
+  insur_scope_amount: string;
+  self_pay_amount: string;
+  over_limit_amount: string;
+  refunded_count: number;
+  total_charges_count?: number;
+}
+
+export interface ChargeRow {
+  id: number;
+  order_no?: string | null;
+  item_code: string;
+  insur_code?: string | null;
+  item_name: string;
+  item_category: string | null;
+  unit_price: string;
+  qty: string;
+  total_amount: string;
+  insur_amount?: string;
+  self_pay_amount?: string;
+  limit_price?: string | null;
+  is_self_pay: boolean;
+  is_refunded?: boolean;
+  charged_at?: string | null;
+}
+
+export interface EmrFactRow {
+  id: number;
+  fact_code: string;
+  fact_value: Record<string, unknown>;
+  evidence_quote: string;
+  extractor_type: string;
+  confidence: string;
+}
+
+export interface EmrDocumentRow {
+  id: number;
+  doc_type: string;
+  doc_title: string | null;
+  content_text: string;
+  recorded_at: string | null;
+}
+
+export interface SpecialApprovalRow {
+  id: number;
+  approval_type: string;
+  item_or_diag_code: string | null;
+  scope_items?: string[];
+  reason_text: string;
+  status: string;
+  auditor_comment?: string | null;
+  valid_until?: string | null;
+  actor_name_snapshot?: string | null;
+  reviewed_by_name?: string | null;
+}
+
+export interface AuditEventItem {
+  id: number;
+  encounter_id: number | null;
+  finding_id: number | null;
+  event_type: string;
+  event_detail: Record<string, unknown>;
+  actor_id: string | null;
+  actor_name_snapshot: string | null;
+  created_at: string | null;
+}
+
+export interface WorkbenchSummary {
+  total_findings: number;
+  unwritten_findings: number;
+  blocking_count: number;
+  self_pay_notice_count?: number;
+  self_pay_count: number;
+  warn_count: number;
+  open_appeal_count: number;
+  pre_order_total_count?: number;
+  pre_order_open_count?: number;
+  total_violation_amount: string;
+  unwritten_violation_amount: string;
+}
+
+export interface SelfPayComparisonRow {
+  item_code: string;
+  item_name: string;
+  unit_price: string;
+  qty: string;
+  self_pay_amount: string;
+  charged_at?: string | null;
+  notice_status: "signed" | "unsigned" | string;
+  notice_id?: number | null;
+  signed_at?: string | null;
+  actor_name?: string | null;
+  source?: string | null;
+}
+
+export interface SelfPayComparison {
+  items: SelfPayComparisonRow[];
+  total_count: number;
+  signed_count: number;
+  unsigned_count: number;
+}
+
+export interface DrgPreview {
+  version_code: string;
+  stage: string;
+  mdc_code: string | null;
+  adrg_code: string | null;
+  drg_code: string | null;
+  drg_name: string;
+  rw_weight: string;
+  standard_fee: string;
+  actual_fee: string;
+  profit_loss: string;
+  cost_ratio: string;
+  overrun_flag: boolean;
+  evaluated_at?: string | null;
+}
+
+export interface RiskSignal {
+  code: string;
+  severity: "high" | "medium" | "info" | string;
+  title: string;
+  detail: string;
+  metrics?: Record<string, unknown>;
+}
+
+export interface EmrStatus {
+  doc_count: number;
+  fact_count: number;
+  missing_emr: boolean;
+}
+
+export interface WorkbenchData {
+  approval_badges?: ApprovalBadges;
+  drg_applies?: DrgApplyRow[];
+  clinical_vitals?: {
+    stay_days: number | null;
+    total_amount: string;
+    pending_deduct: string;
+    is_pre_discharge_blocked: boolean;
+    key_facts: Array<{ code: string; value: string }>;
+  };
+  drg_preview?: DrgPreview | null;
+  risk_signals?: RiskSignal[];
+  emr_status?: EmrStatus;
+  encounter: {
+    id: number;
+    visit_no: string;
+    visit_type?: string;
+    patient_type?: string;
+    patient_name_masked: string | null;
+    gender: string | null;
+    age_years: number | null;
+    dept_code?: string | null;
+    dept_name: string | null;
+    doctor_name?: string | null;
+    primary_diag_code: string | null;
+    primary_diag_name: string | null;
+    diag_codes?: string[];
+    diag_entries?: DiagEntry[];
+    total_amount: string;
+    status: string;
+    admit_at?: string | null;
+    discharge_at?: string | null;
+    stay_days?: number | null;
+  };
+  summary?: WorkbenchSummary;
+  budget?: WorkbenchBudget;
+  self_pay_comparison?: SelfPayComparison;
+  pagination?: { page: number; page_size: number; total: number; grouped: boolean };
+  charges?: ChargeRow[];
+  findings: WorkbenchFinding[];
+  finding_groups?: WorkbenchFinding[];
+  emr_facts: EmrFactRow[];
+  emr_documents?: EmrDocumentRow[];
+  special_approvals: SpecialApprovalRow[];
+}
+
+export const SEVERITY_META: Record<string, { label: string; cls: string }> = {
+  block: { label: "硬规则·拦截", cls: "pill-red" },
+  violation: { label: "硬规则·拦截", cls: "pill-red" },
+  self_pay: { label: "建议转自费", cls: "pill-purple" },
+  warn: { label: "硬规则·警示", cls: "pill-amber" },
+  info: { label: "告知提示", cls: "pill-blue" },
+};
+
+export const APPEAL_STATUS_LABEL: Record<string, string> = {
+  open: "待处置",
+  appealing: "申诉中",
+  doctor_appealed: "申诉中",
+  dept_approved: "科室已批",
+  insur_approved: "已核准",
+  rejected: "已驳回",
+  doctor_self_pay: "已转自费",
+};
+
+export const SPECIAL_TYPE_LABEL: Record<string, string> = {
+  repeat_hospitalization: "非计划再入院/重复住院特批",
+  repeat_admission: "重复住院特批(历史)",
+  special_item: "高值耗材/限用药品特批",
+  fixed_appr: "定点特批备案(历史)",
+  disease_quota: "特定病种超限额特批",
+};
+
+export const QUICK_REASONS_DOCTOR = ["符合二线指征", "危重抢救必需", "已签自费告知"];
+export const QUICK_REASONS_AUDITOR = ["病历指征充分，准予通过", "证据不足，驳回重申", "不符合报销范围，转自费"];
+export const QUICK_REASONS_REJECT = [
+  "证据不足，驳回重申",
+  "不符合报销范围，转自费",
+  "缺少客观检验/检查依据",
+  "超限定适应症用药/诊疗",
+];
+export const QUICK_REASONS_PRE_ORDER_PASS = [
+  "临床指征充分，登记通过",
+  "已核实 HIS 诊断/病历，登记通过",
+  "不符合报销条件，登记通过并转自费",
+];
+
+export const QUICK_REASONS_PASS = [
+  "病历指征充分，准予通过",
+  "危重抢救必需",
+  "符合二线用药指征",
+];
+export const QUICK_REASONS_SELF_PAY = [
+  "不符合医保限定支付范围，已与患者沟通转自费",
+  "超限价/自费目录项目，患者知情同意自费",
+  "患者自愿要求使用自费项目",
+];
+export const QUICK_REASONS_APPLY_INSUR = [
+  "属临床抢救/治疗必需",
+  "已补齐相关诊断及检查依据",
+  "误转自费申请恢复医保",
+];
+export const QUICK_REASONS_APPEAL = [
+  "符合二线用药/诊疗临床指征",
+  "危重抢救必需，病历已有客观记录",
+  "已补齐相关检验/检查依据",
+];
+export const QUICK_REASONS_DEPT_APPROVE = [
+  "科主任初审同意，符合临床指南指征",
+  "危重/疑难病例科室讨论通过，呈报医保办复核",
+  "已核查病历客观依据完整，同意上报",
+];
+export const QUICK_REASONS_INP_REPEAT = [
+  "病情急性加重再入院",
+  "分期手术计划再入院",
+  "不同病种入院",
+];
+
+export interface TraceCheckItem {
+  ok: boolean;
+  label: string;
+  detail: string;
+}
+
+export interface EvalTraceSummary {
+  summaryText: string;
+  tone: "fail" | "ok" | "warn";
+  checks: TraceCheckItem[];
+}
+
+const NODE_TYPE_CN: Record<string, string> = {
+  Diagnosis: "诊断核验",
+  EmrMatch: "病历核验",
+  Compare: "条件校验",
+  Range: "区间校验",
+  Aggregate: "累计核验",
+  BuiltinOperator: "精算核验",
+  Not: "否定条件",
+  WorkflowGuard: "特批豁免",
+};
+
+function humanizeAstDetailCn(detail: string): string {
+  const cleaned = detail.replace(/\|semantic_fallback_eligible/g, "").trim();
+  if (!cleaned) return "未满足核验条件";
+  let m = cleaned.match(/matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+diagnosis\s+entries/);
+  if (m) {
+    return m[1]
+      ? `未命中所需诊断【${m[1]}】(共核验${m[2]}条诊断)`
+      : `未命中所需诊断(共核验${m[2]}条诊断)`;
+  }
+  m = cleaned.match(/excluded_by='([^']*)'\s+unit='([^']*)'\s+across\s+(\d+)\s+diagnosis\s+entries/);
+  if (m) {
+    return `诊断【${m[2]}】命中排除词【${m[1]}】(共核验${m[3]}条诊断)`;
+  }
+  m = cleaned.match(/regex matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+EMR\s+texts/);
+  if (m) {
+    return m[1]
+      ? `病历文书未检出【${m[1]}】(共核验${m[2]}份文书)`
+      : `病历文书未检出所需临床描述(共核验${m[2]}份文书)`;
+  }
+  m = cleaned.match(/negated_in_emr_text(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+EMR\s+texts/);
+  if (m) {
+    return m[1]
+      ? `病历中对【${m[1]}】为否定描述（排除阳性指征，共核验${m[2]}份文书）`
+      : `病历中为否定描述（排除阳性指征，共核验${m[2]}份文书）`;
+  }
+  m = cleaned.match(/no_docs_for_bucket=([^\s|]+)/);
+  if (m) return `缺少对应病历文书(${m[1]})`;
+  m = cleaned.match(/no_docs_for_date=([^\s|]+)/);
+  if (m) return `收费当日(${m[1]})缺少病历记录`;
+  if (cleaned.includes("no emr_facts or emr_texts available")) return "病历文书尚未同步/无可用文本";
+  if (cleaned.includes("no diagnosis info in context")) return "上下文缺少诊断信息";
+  if (cleaned === "unresolved term") return "未解析的规则词条";
+  return cleaned;
+}
+
+function parseLegacyMessageChecks(legacyMsg: string, legacyWordId: string): TraceCheckItem[] {
+  const words = legacyWordId
+    .split(/[,\uFF0C]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const parts = legacyMsg
+    .split(/\[且\]|\[或\]|[;；\n]+/)
+    .map((s) => s.replace(/^[(\uFF08\s]+|[)\uFF09\s]+$/g, "").trim())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return [{ ok: false, label: legacyWordId || "拦截原因", detail: legacyMsg }];
+  }
+  return parts.map((part, idx) => {
+    const inferredLabel = part.includes("-") ? part.split("-", 1)[0].trim() : "";
+    const wordLabel = words[idx] || "";
+    const label = wordLabel || (inferredLabel ? `${inferredLabel}核验` : "规则条件");
+    return { ok: false, label, detail: part };
+  });
+}
+
+export function summarizeEvalTrace(
+  trace: EvalTraceNode | Record<string, unknown> | null | undefined,
+  ruleMemo?: string | null,
+  isWrittenOff?: boolean,
+  interceptionReason?: string | null
+): EvalTraceSummary {
+  const checks: TraceCheckItem[] = [];
+  const raw = trace && typeof trace === "object" ? (trace as Record<string, unknown>) : null;
+
+  // Handle legacy ETL non-AST traces (`{"level": "1", "result": "2", "legacy_message": "...", "legacy_word_id": "..."}`)
+  if (raw && !raw.node_type && ("result" in raw || "legacy_batch_id" in raw || "data_id" in raw)) {
+    const code = String(raw.result ?? "").trim();
+    const memo = (ruleMemo || "").trim();
+    const legacyMsg = String(raw.legacy_message ?? interceptionReason ?? "").trim();
+    const legacyWordId = String(raw.legacy_word_id ?? "").trim();
+    if (isWrittenOff) {
+      return {
+        summaryText: "✓ 已核销豁免：已完成人工审核/转自费处置",
+        tone: "ok",
+        checks: legacyMsg
+          ? parseLegacyMessageChecks(legacyMsg, legacyWordId).map((c) => ({ ...c, ok: true }))
+          : [{ ok: true, label: "核销状态", detail: memo || "已完成人工核销" }],
+      };
+    }
+    if (legacyMsg) {
+      const clipped = legacyMsg.length > 96 ? `${legacyMsg.slice(0, 96)}…` : legacyMsg;
+      return {
+        summaryText: `✕ ${clipped}`,
+        tone: code === "8" || code === "4" ? "warn" : "fail",
+        checks: parseLegacyMessageChecks(legacyMsg, legacyWordId),
+      };
+    }
+    if (code === "8") {
+      const detail = memo || "请核对《自费项目告知书》签署情况";
+      return {
+        summaryText: `⚠ 自费告知核查：${detail}`.slice(0, 88),
+        tone: "warn",
+        checks: [{ ok: false, label: "自费项目告知书核查", detail: memo || "审核标识：自费项目告知核查 (result=8)" }],
+      };
+    }
+    if (code === "0") {
+      const detail = memo || "禁止医保支付，请核查临床依据或转自费";
+      return {
+        summaryText: `✕ 硬规则拦截：${detail}`.slice(0, 88),
+        tone: "fail",
+        checks: [{ ok: false, label: "硬规则拦截", detail: memo || "审核标识：禁止/硬拦截 (result=0)" }],
+      };
+    }
+    if (code === "2") {
+      const detail = memo || "触发规则预警，请核查病历/诊断依据";
+      return {
+        summaryText: `⚠ 合规规则预警：${detail}`.slice(0, 88),
+        tone: "fail",
+        checks: [{ ok: false, label: "合规规则预警", detail: memo || "审核标识：规则预警 (result=2)" }],
+      };
+    }
+    if (code === "4") {
+      const detail = memo || "建议转自费支付并签署告知书";
+      return {
+        summaryText: `⚠ 建议转自费：${detail}`.slice(0, 88),
+        tone: "warn",
+        checks: [{ ok: false, label: "建议转自费", detail: memo || "审核标识：建议转自费 (result=4)" }],
+      };
+    }
+    if (code === "1") {
+      return {
+        summaryText: memo ? `ℹ 历史留痕：${memo}`.slice(0, 88) : "✓ 历史校验通过（正常计费留痕）",
+        tone: "ok",
+        checks: [{ ok: true, label: "历史校验状态", detail: memo || "历史审核状态：校验通过 (result=1)" }],
+      };
+    }
+    return {
+      summaryText: memo ? `⚠ ${memo}`.slice(0, 88) : "⚠ 点击查看规则详情与病历证据",
+      tone: "warn",
+      checks: memo ? [{ ok: false, label: "审核提示", detail: memo }] : [],
+    };
+  }
+
+  const walk = (node: EvalTraceNode | null | undefined, negated = false): void => {
+    if (!node || typeof node !== "object") return;
+    const nt = String(node.node_type || "");
+    if (nt === "Not") {
+      const child = (node as unknown as { child?: EvalTraceNode }).child;
+      if (child) {
+        walk(child, !negated);
+        return;
+      }
+      if (Array.isArray(node.children)) {
+        node.children.forEach((ch) => walk(ch, !negated));
+        return;
+      }
+    }
+    if (Array.isArray(node.children) && node.children.length > 0 && (nt === "And" || nt === "Or")) {
+      node.children.forEach((ch) => walk(ch, negated));
+      return;
+    }
+    const res = String(node.result || "");
+    if (!nt && !res) return;
+    const isHit = res === "TRUE" || res === "SHORT_CIRCUIT";
+    const ok = negated ? !isHit : isHit;
+    const fieldLabel = node.field ? ` [${node.field}]` : "";
+    const label = `${node.term_name || NODE_TYPE_CN[nt] || nt}${fieldLabel}`;
+    const rawDetail = String(node.detail || res || "");
+    const cnDetail = humanizeAstDetailCn(rawDetail);
+    const detail = negated && isHit ? `命中了禁止/排除条件（${cnDetail}）` : cnDetail;
+    checks.push({ ok, label, detail });
+  };
+
+  if (trace && typeof trace === "object") {
+    walk(trace as EvalTraceNode);
+  }
+
+  if (isWrittenOff) {
+    const woReason = String(raw?.writeoff_reason ?? "").trim();
+    if (woReason === "pre_order_his_reverify_passed") {
+      return {
+        summaryText: "✓ HIS重验通过：已从 HIS 抓取最新数据重新校验通过",
+        tone: "ok",
+        checks,
+      };
+    }
+    if (woReason === "pre_order_manual_pass" || woReason === "pre_order_manual_self_pay") {
+      const mp = raw?.manual_pass && typeof raw.manual_pass === "object"
+        ? (raw.manual_pass as Record<string, unknown>)
+        : null;
+      const mpReason = String(mp?.reason ?? "").trim();
+      const revertedFromSelfPay = woReason === "pre_order_manual_pass" && mp?.reverted_from_self_pay === true;
+      const prefix = woReason === "pre_order_manual_self_pay"
+        ? "登记通过（转自费）"
+        : revertedFromSelfPay
+          ? "登记通过（已由自费转回医保）"
+          : "登记通过";
+      return {
+        summaryText: mpReason ? `✓ ${prefix}：${mpReason}`.slice(0, 96) : `✓ ${prefix}：已人工核销放行`,
+        tone: "ok",
+        checks,
+      };
+    }
+    if (woReason === "item_verify_passed") {
+      return {
+        summaryText: "✓ 核验通过：重新核验已消除风险",
+        tone: "ok",
+        checks,
+      };
+    }
+    return {
+      summaryText: "✓ 已核销豁免：已完成人工审核/转自费处置",
+      tone: "ok",
+      checks,
+    };
+  }
+
+  const cleanReason = (interceptionReason || "").trim();
+  const failed = checks.find((c) => !c.ok);
+  if (failed) {
+    const rawSum = cleanReason || `${failed.label}：${failed.detail || "未满足条件"}`;
+    const clipped = rawSum.length > 96 ? `${rawSum.slice(0, 96)}…` : rawSum;
+    return {
+      summaryText: `✕ ${clipped}`,
+      tone: "fail",
+      checks,
+    };
+  }
+
+  if (cleanReason) {
+    const clipped = cleanReason.length > 96 ? `${cleanReason.slice(0, 96)}…` : cleanReason;
+    return {
+      summaryText: `✕ ${clipped}`,
+      tone: "fail",
+      checks,
+    };
+  }
+
+  const passed = checks.find((c) => c.ok);
+  if (passed) {
+    return {
+      summaryText: `✓ ${passed.label}：${passed.detail || "条件命中"}`.slice(0, 88),
+      tone: "warn",
+      checks,
+    };
+  }
+
+  return {
+    summaryText: ruleMemo ? `⚠ ${ruleMemo}`.slice(0, 88) : "⚠ 点击查看规则详情与病历证据",
+    tone: "warn",
+    checks,
+  };
+}
+
+export function isBlockingSeverity(severity: string): boolean {
+  return severity === "block" || severity === "violation";
+}
+
+export function fmtMoney(val: string | number | null | undefined): string {
+  const num = Number(val ?? 0);
+  if (Number.isNaN(num)) return "0.00";
+  return num.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
