@@ -267,6 +267,16 @@ export const AuditWorkbench: React.FC<{
           { signal: ac.signal }
         );
         if (reqSeq !== wbReqSeqRef.current) return;
+        const respTotal = Number(data.pagination?.total ?? 0);
+        const maxPage = Math.max(1, Math.ceil(respTotal / findingPageSize));
+        if (effPage > maxPage && (data.findings || []).length === 0 && respTotal > 0) {
+          setFindingPage(maxPage);
+          void loadWorkbench(encounterId, { ...opts, page: maxPage });
+          return;
+        }
+        if (opts?.page !== undefined && opts.page !== findingPage) {
+          setFindingPage(opts.page);
+        }
         setWb(data);
         setWbLoadedScene(effSceneMode);
         const list = data.findings || [];
@@ -289,7 +299,8 @@ export const AuditWorkbench: React.FC<{
   );
 
   const loadQueue = useCallback(
-    async (preferEncId?: number | null) => {
+    async (preferEncId?: number | null, opts?: { refreshWorkbench?: boolean }) => {
+      const shouldRefreshWb = opts?.refreshWorkbench ?? true;
       setQueueLoading(true);
       try {
         const qs = new URLSearchParams({
@@ -311,6 +322,11 @@ export const AuditWorkbench: React.FC<{
         setQueueTotal(res.total ?? res.counts[filterTab] ?? res.items.length);
         setEncounters(res.items);
 
+        if (!shouldRefreshWb) {
+          if (preferEncId) setSelectedEncId(preferEncId);
+          return;
+        }
+
         const desired = preferEncId ?? focusEncounterId ?? selectedEncId;
         const targetId =
           desired && res.items.some((x) => x.encounter_id === desired)
@@ -318,8 +334,14 @@ export const AuditWorkbench: React.FC<{
             : res.items[0]?.encounter_id ?? null;
 
         if (targetId !== null) {
+          const encChanged = targetId !== selectedEncId;
           setSelectedEncId(targetId);
-          await loadWorkbench(targetId, { page: 1 });
+          if (encChanged) {
+            setFindingPage(1);
+            await loadWorkbench(targetId, { page: 1 });
+          } else {
+            await loadWorkbench(targetId);
+          }
           if (centerTab === "logs" || centerTab === "sync") void loadEvents(targetId);
         } else if (!preferEncId) {
           setSelectedEncId(null);
@@ -563,7 +585,7 @@ export const AuditWorkbench: React.FC<{
         }
         setToast(msg);
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         if (centerTab === "logs" || centerTab === "sync") {
           void loadEvents(wb.encounter.id);
         }
@@ -571,7 +593,7 @@ export const AuditWorkbench: React.FC<{
         if (e instanceof ApiError && e.status === 409) {
           setErr("该疑点已被其他人员更新，已自动刷新最新状态");
           await loadWorkbench(wb.encounter.id);
-          await loadQueue(wb.encounter.id);
+          await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         } else {
           setErr(e instanceof Error ? e.message : "处置操作失败");
         }
@@ -721,7 +743,7 @@ export const AuditWorkbench: React.FC<{
         };
         setToast(`${map[action]}（状态=${res.status}）`);
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
         return true;
       } catch (e) {
@@ -833,7 +855,7 @@ export const AuditWorkbench: React.FC<{
         setToast(`在院监测校验完成 (${re.latency_ms}ms)：命中 ${re.rule_hit_count} 条，结论=${re.decision}${deltaHint}${diagHint}`);
       }
       await loadWorkbench(wb.encounter.id);
-      await loadQueue(wb.encounter.id);
+      await loadQueue(wb.encounter.id, { refreshWorkbench: false });
       if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "病例重算失败");
@@ -891,13 +913,13 @@ export const AuditWorkbench: React.FC<{
           setToast(`${res.message}${suffix}`);
         }
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
           setErr(e.message || "事中审核明细[审核状态已经改变，请刷新后操作]");
           await loadWorkbench(wb.encounter.id);
-          await loadQueue(wb.encounter.id);
+          await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         } else {
           setErr(e instanceof Error ? e.message : "明细校验失败");
         }
@@ -947,7 +969,7 @@ export const AuditWorkbench: React.FC<{
           setToast(msg);
         }
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         setPreOrderDetailRefreshKey((k) => k + 1);
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
       } catch (e) {
@@ -984,7 +1006,7 @@ export const AuditWorkbench: React.FC<{
         );
         setToast(res.message);
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         setPreOrderDetailRefreshKey((k) => k + 1);
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
       } catch (e) {
@@ -1014,7 +1036,7 @@ export const AuditWorkbench: React.FC<{
         );
         setToast(res.message);
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         setPreOrderDetailRefreshKey((k) => k + 1);
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
       } catch (e) {
@@ -1041,12 +1063,32 @@ export const AuditWorkbench: React.FC<{
 
   const preOrderReverifySingle = useCallback(
     (f: WorkbenchFinding) => {
-      const fids =
-        f.open_finding_ids && f.open_finding_ids.length > 0
-          ? f.open_finding_ids
-          : f.finding_ids && f.finding_ids.length > 0
-            ? f.finding_ids
-            : [f.id];
+      const PROTECTED = new Set([
+        "his_popup_self_pay",
+        "his_popup_cancelled",
+        "manual_pass",
+        "manual_self_pay",
+        "self_pay_to_insur",
+        "special_approval",
+        "insur_approved",
+        "doctor_self_pay",
+      ]);
+      let fids: number[];
+      if (f.open_finding_ids && f.open_finding_ids.length > 0) {
+        fids = f.open_finding_ids;
+      } else if (f.sub_findings && f.sub_findings.length > 0) {
+        const eligible = f.sub_findings
+          .filter((sf) => !sf.is_written_off || !sf.handle_method || !PROTECTED.has(sf.handle_method))
+          .map((sf) => sf.id);
+        fids =
+          eligible.length > 0
+            ? eligible
+            : f.finding_ids && f.finding_ids.length > 0
+              ? f.finding_ids
+              : [f.id];
+      } else {
+        fids = f.finding_ids && f.finding_ids.length > 0 ? f.finding_ids : [f.id];
+      }
       void reverifyPreOrderFindings(fids, `po_reverify:${keyOf(f)}`);
     },
     [reverifyPreOrderFindings]
@@ -1097,7 +1139,7 @@ export const AuditWorkbench: React.FC<{
         );
         setToast(res.message);
         await loadWorkbench(wb.encounter.id);
-        await loadQueue(wb.encounter.id);
+        await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
       } catch (e) {
         setErr(e instanceof Error ? e.message : "自费项目重新转医保失败");
@@ -1213,7 +1255,7 @@ export const AuditWorkbench: React.FC<{
       );
       setToast(`已同步 ${res.visit_no} 最新 HIS 费用（新增 ${res.charges_pulled} 笔）并完成校验`);
       await loadWorkbench(res.encounter_id);
-      await loadQueue(res.encounter_id);
+      await loadQueue(res.encounter_id, { refreshWorkbench: false });
       if (centerTab === "logs" || centerTab === "sync") void loadEvents(res.encounter_id);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "同步当前患者 HIS 费用失败");
@@ -1257,7 +1299,7 @@ export const AuditWorkbench: React.FC<{
       }
       setToast(msg);
       await loadWorkbench(wb.encounter.id);
-      await loadQueue(wb.encounter.id);
+      await loadQueue(wb.encounter.id, { refreshWorkbench: false });
       if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "登记特批失败");
@@ -1286,7 +1328,7 @@ export const AuditWorkbench: React.FC<{
       }
       setToast(msg);
       await loadWorkbench(wb.encounter.id);
-      await loadQueue(wb.encounter.id);
+      await loadQueue(wb.encounter.id, { refreshWorkbench: false });
       if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "撤消特批失败");
@@ -1316,7 +1358,7 @@ export const AuditWorkbench: React.FC<{
       setFilterTab("all");
       setSelectedEncId(res.encounter_id);
       await loadWorkbench(res.encounter_id, { page: 1 });
-      await loadQueue(res.encounter_id);
+      await loadQueue(res.encounter_id, { refreshWorkbench: false });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "从 HIS 拉取病例失败");
     } finally {
@@ -1586,7 +1628,7 @@ export const AuditWorkbench: React.FC<{
           if (msg) setToast(msg);
           if (selectedEncId) {
             void loadWorkbench(selectedEncId);
-            void loadQueue(selectedEncId);
+            void loadQueue(selectedEncId, { refreshWorkbench: false });
           }
         }}
         onOpenDrawer={(f, tab) => {

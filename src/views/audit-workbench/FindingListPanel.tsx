@@ -1734,21 +1734,46 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               批次明细
                             </button>
                           )}
-                          {isPreOrderView && onPreOrderReverifyFinding && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              title={
-                                f.is_written_off
-                                  ? "再次从 HIS 实时抓取最新医嘱与费用复核"
-                                  : "强制从 HIS 抓取最新诊断、病历与费用并重新校验"
-                              }
-                              disabled={Boolean(busy)}
-                              onClick={() => onPreOrderReverifyFinding(f)}
-                            >
-                              {busy === `po_reverify:${k}` ? "重验中..." : f.is_written_off ? "再次重验" : "HIS重验"}
-                            </button>
-                          )}
+                          {isPreOrderView && onPreOrderReverifyFinding && (() => {
+                            const PROTECTED_PO = new Set([
+                              "his_popup_self_pay",
+                              "his_popup_cancelled",
+                              "manual_pass",
+                              "manual_self_pay",
+                              "self_pay_to_insur",
+                              "special_approval",
+                              "insur_approved",
+                              "doctor_self_pay",
+                            ]);
+                            const allProtectedClosed =
+                              f.is_written_off &&
+                              (!f.open_finding_ids || f.open_finding_ids.length === 0) &&
+                              Array.isArray(f.sub_findings) &&
+                              f.sub_findings.length > 0 &&
+                              f.sub_findings.every(
+                                (sf) =>
+                                  sf.is_written_off &&
+                                  Boolean(sf.handle_method) &&
+                                  PROTECTED_PO.has(String(sf.handle_method))
+                              );
+                            return (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                title={
+                                  allProtectedClosed
+                                    ? "已通过弹窗转自费/人工登记闭环，无需重复 HIS 重验"
+                                    : f.is_written_off
+                                      ? "再次从 HIS 实时抓取最新医嘱与费用复核"
+                                      : "强制从 HIS 抓取最新诊断、病历与费用并重新校验"
+                                }
+                                disabled={Boolean(busy) || allProtectedClosed}
+                                onClick={() => onPreOrderReverifyFinding(f)}
+                              >
+                                {busy === `po_reverify:${k}` ? "重验中..." : f.is_written_off ? "再次重验" : "HIS重验"}
+                              </button>
+                            );
+                          })()}
                           {isPreOrderView && !f.is_written_off && role === "auditor" && onPreOrderManualPassFinding && (
                             <button
                               type="button"
