@@ -108,10 +108,7 @@ function formatPayType(payType: string | undefined): string {
 }
 
 function initialSelfPay(it: PopupDetailItem): boolean {
-  const pt = String(it.PayType ?? it.payType ?? "");
-  const spf = String(it.SelfPayFlag ?? "");
-  const sp = String(it.SelfPay ?? "");
-  return pt === "3" || spf === "1" || sp === "1" || it.Result === 3 || it.Result === 8;
+  return it.Result === 3 || it.Result === 8 || it.SysSelfPay === 1;
 }
 
 function dispatchToHost(exchange: {
@@ -218,6 +215,11 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
     () => rows.filter((r) => r.Result !== 1),
     [rows]
   );
+
+  const selectedSelfPayCount = useMemo(() => {
+    const list = abnormalRows.length > 0 ? abnormalRows : rows;
+    return list.filter((r) => r._selfPay).length;
+  }, [abnormalRows, rows]);
 
   const summaryCounts = useMemo(() => {
     const out = { block: 0, warn: 0, selfPay: 0, info: 0 };
@@ -432,7 +434,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
               opacity: disableForceExec ? 0.65 : 1
             }}
           >
-            强制执行
+            {selectedSelfPayCount > 0 ? `强制执行（含 ${selectedSelfPayCount} 项转自费）` : "强制执行"}
           </button>
           <button
             type="button"

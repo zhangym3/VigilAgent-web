@@ -850,7 +850,10 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   <span style={{ fontSize: 11, color: "#64748B" }}>累计费用</span>
                   <b className="tabular" style={{ fontSize: 13 }}>¥{fmtMoney(clinicalVitals.total_amount)}</b>
                 </div>
-                <div style={{ background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <div
+                  title="仅统计硬阻断/转自费等建议核减项金额；含警示在内的全部待审违规见上方「待审违规」"
+                  style={{ background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}
+                >
                   <span style={{ fontSize: 11, color: "#B45309" }}>待核减</span>
                   <b className="tabular" style={{ fontSize: 13, color: "#B45309" }}>¥{fmtMoney(clinicalVitals.pending_deduct)}</b>
                 </div>
@@ -1402,10 +1405,10 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                             marginBottom: 6,
                             padding: "4px 9px",
                             borderRadius: 6,
-                            background: f.pre_order_confirm.self_pay ? "#F5F3FF" : "#ECFDF5",
-                            border: `1px solid ${f.pre_order_confirm.self_pay ? "#C4B5FD" : "#A7F3D0"}`,
+                            background: f.pre_order_confirm.self_pay ? "#F5F3FF" : "#FFFBEB",
+                            border: `1px solid ${f.pre_order_confirm.self_pay ? "#C4B5FD" : "#FCD34D"}`,
                             fontSize: 11.5,
-                            color: f.pre_order_confirm.self_pay ? "#5B21B6" : "#065F46",
+                            color: f.pre_order_confirm.self_pay ? "#5B21B6" : "#92400E",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
@@ -1414,7 +1417,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           }}
                         >
                           <span>
-                            <strong>{f.pre_order_confirm.self_pay ? "弹窗已确认 · 转自费" : "弹窗已确认"}</strong>
+                            <strong>{f.pre_order_confirm.self_pay ? "弹窗已确认 · 转自费" : "弹窗已确认 · 强制执行"}</strong>
                             {(f.pre_order_confirm.actor_name || f.pre_order_confirm.confirmed_at) && (
                               <>
                                 {"（"}

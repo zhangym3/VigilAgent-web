@@ -654,6 +654,7 @@ export interface WorkbenchSummary {
   pre_order_open_count?: number;
   total_violation_amount: string;
   unwritten_violation_amount: string;
+  unwritten_deduct_amount?: string;
 }
 
 export interface SelfPayComparisonRow {
@@ -714,6 +715,7 @@ export interface WorkbenchData {
     stay_days: number | null;
     total_amount: string;
     pending_deduct: string;
+    pending_violation?: string;
     is_pre_discharge_blocked: boolean;
     key_facts: Array<{ code: string; value: string }>;
   };
