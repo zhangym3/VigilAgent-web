@@ -325,6 +325,18 @@ export interface WorkbenchDispositionItem {
   count: number;
 }
 
+export interface HisLatestSnapshot {
+  status: "removed" | "self_pay" | "updated" | "unchanged" | string;
+  source?: string | null;
+  qty?: string | null;
+  unit_price?: string | null;
+  amount?: string | null;
+  is_self_pay?: boolean;
+  orig_qty?: string | null;
+  order_sheet_no?: string | null;
+  checked_at?: string | null;
+}
+
 export interface WorkbenchFinding {
   id: number;
   group_key?: string;
@@ -381,6 +393,7 @@ export interface WorkbenchFinding {
   handled_at?: string | null;
   handled_by?: string | null;
   writeoff_reason?: string | null;
+  his_latest?: HisLatestSnapshot | null;
   sub_findings?: PreOrderSubFinding[] | null;
   eval_trace?: EvalTraceNode | Record<string, unknown>;
   appeal: FindingAppeal | null;
@@ -422,6 +435,8 @@ export interface PreOrderSubFinding {
   } | null;
   last_verified_at?: string | null;
   verify_result?: string | null;
+  reverify_clear_reason?: string | null;
+  his_latest?: HisLatestSnapshot | null;
   his_live?: boolean | null;
 }
 

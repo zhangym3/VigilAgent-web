@@ -1979,11 +1979,65 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                                         {sf.interception_reason || sf.rule_memo || "—"}
                                       </span>
                                     </div>
-                                    <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0, flexWrap: "wrap" }}>
                                       {sf.qty && sf.unit_price && (
                                         <span className="tabular" style={{ fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>
-                                          {fmtQty(sf.qty)} × ¥{fmtUnitPrice(sf.unit_price)}
+                                          拦截 {fmtQty(sf.qty)}×¥{fmtUnitPrice(sf.unit_price)}
                                         </span>
+                                      )}
+                                      {sf.his_latest && (
+                                        sf.his_latest.status === "removed" ? (
+                                          <span className="pill pill-green" style={{ fontSize: 10, padding: "0 6px" }}>
+                                            HIS已移除
+                                          </span>
+                                        ) : sf.his_latest.status === "self_pay" ? (
+                                          <span
+                                            className="tabular"
+                                            style={{
+                                              fontSize: 10,
+                                              padding: "1px 6px",
+                                              borderRadius: 999,
+                                              background: "#F5F3FF",
+                                              color: "#6D28D9",
+                                              border: "1px solid #DDD6FE",
+                                              fontWeight: 600,
+                                              whiteSpace: "nowrap",
+                                            }}
+                                          >
+                                            HIS最新 {fmtQty(sf.his_latest.qty)}{sf.his_latest.unit_price ? `×¥${fmtUnitPrice(sf.his_latest.unit_price)}` : ""} (自费)
+                                          </span>
+                                        ) : sf.his_latest.status === "updated" ? (
+                                          <span
+                                            className="tabular"
+                                            style={{
+                                              fontSize: 10,
+                                              padding: "1px 6px",
+                                              borderRadius: 999,
+                                              background: "#EFF6FF",
+                                              color: "#1D4ED8",
+                                              border: "1px solid #BFDBFE",
+                                              fontWeight: 700,
+                                              whiteSpace: "nowrap",
+                                            }}
+                                          >
+                                            HIS最新 {fmtQty(sf.his_latest.qty)}{sf.his_latest.unit_price ? `×¥${fmtUnitPrice(sf.his_latest.unit_price)}` : ""}
+                                          </span>
+                                        ) : (
+                                          <span
+                                            className="tabular"
+                                            style={{
+                                              fontSize: 10,
+                                              padding: "1px 6px",
+                                              borderRadius: 999,
+                                              background: "#F1F5F9",
+                                              color: "#475569",
+                                              border: "1px solid #E2E8F0",
+                                              whiteSpace: "nowrap",
+                                            }}
+                                          >
+                                            HIS最新 {fmtQty(sf.his_latest.qty)}{sf.his_latest.unit_price ? `×¥${fmtUnitPrice(sf.his_latest.unit_price)}` : ""}
+                                          </span>
+                                        )
                                       )}
                                       <strong
                                         className="tabular"
