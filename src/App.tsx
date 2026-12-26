@@ -28,10 +28,31 @@ function parseHashNav(): NavTarget {
   try {
     const raw = window.location.hash.replace(/^#\/?/, "").trim();
     if (!raw) return { tab: "module_hub", subTab: "overview" };
-    const [modPart, subPart] = raw.split("/");
+    const qIdx = raw.indexOf("?");
+    const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+    const qsPart = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
+    const [modPart, subPart] = pathPart.split("/");
     if (modPart && modPart in MODULE_DEFS) {
       const modId = modPart as ModuleId;
-      return { tab: modId, subTab: subPart || MODULE_DEFS[modId].defaultSubTab };
+      const target: NavTarget = {
+        tab: modId,
+        subTab: subPart || MODULE_DEFS[modId].defaultSubTab
+      };
+      if (qsPart) {
+        const qs = new URLSearchParams(qsPart);
+        const encRaw = qs.get("encounterId") || qs.get("entityId");
+        if (encRaw) {
+          const num = Number(encRaw);
+          if (Number.isInteger(num) && num > 0) {
+            target.entityId = num;
+          }
+        }
+        const sceneRaw = (qs.get("scene") || "").trim();
+        if (sceneRaw) {
+          target.scene = sceneRaw;
+        }
+      }
+      return target;
     }
   } catch {
     // fallback below

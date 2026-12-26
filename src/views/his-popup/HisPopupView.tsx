@@ -79,6 +79,7 @@ interface PopupSnapshot {
   InterName?: string;
   OrgCode?: string;
   VisitNo?: string;
+  EncounterId?: number | null;
   PatName?: string;
   PatDept?: string;
   PatSex?: string;
@@ -436,6 +437,37 @@ function dispatchToHost(exchange: {
   return posted ? "postMessage" : "standalone";
 }
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  const clean = String(text || "").trim();
+  if (!clean) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(clean);
+      return true;
+    }
+  } catch {
+    // Fall through to legacy textarea copy for HTTP / embedded WebView
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = clean;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, clean.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function defaultTitleByRoute(route: HisPopupRouteName): string {
   if (route === "HIS01") return "预出院审核";
   if (route === "HIS03") return "特殊医嘱校验";
@@ -466,6 +498,8 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
     kind: "warn" | "ok" | "err";
     text: string;
     showFixBlockBtn?: boolean;
+    actionUrl?: string;
+    actionLabel?: string;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedBusiNo, setCopiedBusiNo] = useState(false);
@@ -882,22 +916,62 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleAction, submitting]);
 
-  const handleCopyBusiNo = () => {
+  const handleCopyBusiNo = async () => {
     if (!busiNo) return;
-    void navigator.clipboard?.writeText(busiNo).then(() => {
+    const copied = await copyTextSafe(busiNo);
+    if (copied) {
       setCopiedBusiNo(true);
       setTimeout(() => setCopiedBusiNo(false), 1800);
-    });
+    } else {
+      setNotice({ kind: "warn", text: `浏览器限制自动复制，请手动复制流水号：${busiNo}` });
+    }
   };
 
-  const handleCopyVisitNo = () => {
+  const handleCopyVisitNo = async () => {
     const vn = snapshot?.VisitNo;
     if (!vn) return;
-    void navigator.clipboard?.writeText(vn).then(() => {
+    const copied = await copyTextSafe(vn);
+    if (copied) {
       setCopiedVisitNo(true);
       setNotice({ kind: "ok", text: `已复制就诊号 ${vn}，请在智医审工作台搜索并处理对应门禁项。` });
       setTimeout(() => setCopiedVisitNo(false), 1800);
-    });
+    } else {
+      setNotice({ kind: "warn", text: `浏览器限制自动复制，请手动复制就诊号：${vn}` });
+    }
+  };
+
+  const handleOpenWorkbench = async (groupId: string, groupTitle: string) => {
+    const qs = new URLSearchParams();
+    if (snapshot?.EncounterId) qs.set("encounterId", String(snapshot.EncounterId));
+    if (groupId === "preorder") qs.set("scene", "pre_order");
+    const wbUrl = `${window.location.origin}/#audit/workbench${qs.toString() ? `?${qs.toString()}` : ""}`;
+    const vn = snapshot?.VisitNo || "";
+    const copied = vn ? await copyTextSafe(vn) : false;
+    if (copied && vn) {
+      setCopiedVisitNo(true);
+      setTimeout(() => setCopiedVisitNo(false), 1800);
+    }
+    let openedWin: Window | null = null;
+    try {
+      openedWin = window.open(wbUrl, "_blank", "noopener,noreferrer");
+    } catch {
+      openedWin = null;
+    }
+    if (openedWin) {
+      setNotice({
+        kind: "ok",
+        text: `已在新窗口打开智医审工作台${copied && vn ? `（就诊号 ${vn} 已复制）` : ""}。`,
+        actionUrl: wbUrl,
+        actionLabel: "重新打开工作台"
+      });
+    } else {
+      setNotice({
+        kind: "warn",
+        text: `${copied && vn ? `已复制就诊号 ${vn}；` : ""}当前嵌窗环境限制弹出新窗口，请点击右侧按钮或在浏览器打开工作台处理「${groupTitle}」`,
+        actionUrl: wbUrl,
+        actionLabel: "打开工作台"
+      });
+    }
   };
 
   const titleSuffix = snapshot?.InterName || defaultTitleByRoute(route);
@@ -1419,7 +1493,54 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           }}
         >
           <span style={{ lineHeight: 1.5 }}>{notice.text}</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
+            {notice.actionUrl && (
+              <>
+                <a
+                  href={notice.actionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    borderRadius: 6,
+                    background: "#4F46E5",
+                    color: "#FFFFFF",
+                    padding: "4px 10px",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    textDecoration: "none",
+                    cursor: "pointer"
+                  }}
+                >
+                  {notice.actionLabel || "打开工作台"} ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyTextSafe(notice.actionUrl || "").then((ok) => {
+                      if (ok) {
+                        setNotice((prev) =>
+                          prev ? { ...prev, kind: "ok", text: `已复制工作台链接：${prev.actionUrl}` } : prev
+                        );
+                      }
+                    });
+                  }}
+                  style={{
+                    border: "1px solid #CBD5E1",
+                    borderRadius: 6,
+                    background: "#FFFFFF",
+                    color: "#334155",
+                    padding: "3px 9px",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer"
+                  }}
+                >
+                  复制链接
+                </button>
+              </>
+            )}
             {notice.showFixBlockBtn && (
               <button
                 type="button"
@@ -1707,8 +1828,8 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                           <button
                             type="button"
                             onClick={() => {
-                              if (g.actionKind === "workbench" && snapshot?.VisitNo) {
-                                handleCopyVisitNo();
+                              if (g.actionKind === "workbench") {
+                                void handleOpenWorkbench(g.id, g.title);
                               } else {
                                 setNotice({
                                   kind: "warn",
