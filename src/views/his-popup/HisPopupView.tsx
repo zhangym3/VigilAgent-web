@@ -36,6 +36,30 @@ interface PopupDetailItem {
   ViolationAmount?: string;
 }
 
+interface EvalTraceNode {
+  node_type?: string;
+  result?: string;
+  term_code?: string | null;
+  term_name?: string | null;
+  field?: string | null;
+  detail?: string | null;
+  children?: EvalTraceNode[];
+}
+
+interface PopupResultItem {
+  rule_id?: number | null;
+  rule_code?: string | null;
+  rule_name?: string | null;
+  severity?: string | null;
+  item_code?: string | null;
+  item_name?: string | null;
+  rule_memo?: string | null;
+  eval_trace?: {
+    trace?: EvalTraceNode;
+    failed_terms?: string[];
+  } | null;
+}
+
 interface PopupSnapshot {
   Code?: number;
   Result?: number;
@@ -63,6 +87,7 @@ interface PopupSnapshot {
   BlockingItems?: string[];
   HitCount?: number;
   Detail?: PopupDetailItem[];
+  ResultList?: PopupResultItem[];
 }
 
 interface EditableRow extends PopupDetailItem {
@@ -218,26 +243,67 @@ function fmtUnitPrice(raw: string | number | undefined): string | null {
   return `¥${fixed4.replace(/0+$/, "")}`;
 }
 
-function formatClinicalReason(r: PopupDetailItem): string {
-  const raw = String(r.Message || r.RuleName || r.WordID || "").trim();
-  if (!raw) return "触发医保合规规则校验";
+function formatSingleClause(rawClause: string, termName?: string, field?: string): string {
+  let clause = String(rawClause || "").trim();
+  if (!clause) return "";
+
+  const effTerm = String(termName || "").trim();
+  const effField = String(field || "").trim();
+
+  // Strip leading "termName：" prefix only when it is not wrapped inside `（实测：...）`
+  let body = clause;
+  const colonIdx = clause.indexOf("：");
+  const openParenIdx = clause.search(/[（(]/);
+  let prefixTerm = effTerm;
+  const hasTopLevelPrefix = colonIdx > 0 && colonIdx < 24 && (openParenIdx === -1 || colonIdx < openParenIdx);
+  if (hasTopLevelPrefix) {
+    const maybePrefix = clause.slice(0, colonIdx).trim();
+    if (!prefixTerm) prefixTerm = maybePrefix;
+    body = clause.slice(colonIdx + 1).trim();
+  }
+
+  // Friendly translations for pre-discharge / settlement / transfer state gates
+  if (
+    (effField === "POutState" || prefixTerm.includes("完成预出院前费用审核") || clause.includes("完成预出院前费用审核")) &&
+    /actual\s*=\s*['"]?1['"]?\s*等于\s*['"]?2['"]?/i.test(body)
+  ) {
+    return "住院科室尚未完成预出院前费用审核";
+  }
+  if (
+    (effField === "OutSettlement" || prefixTerm.includes("出院结算")) &&
+    /actual\s*=\s*['"]?1['"]?/i.test(body)
+  ) {
+    return "尚未完成出院结算审核";
+  }
+  if (
+    (effField === "OutDepartment" || prefixTerm.includes("转科前费用审核")) &&
+    /actual\s*=\s*['"]?1['"]?/i.test(body)
+  ) {
+    return "尚未完成转科前费用审核";
+  }
+
+  // Strip redundant "物价-护理费合规：护理费异常：..." prefix
+  if (/^物价-(?:护理|诊查|诊察|床位|医疗废物处置)费合规$/.test(prefixTerm) && /^(?:护理|诊查|诊察|床位|医疗废物处置)费异常/.test(body)) {
+    return body;
+  }
 
   // Pattern: actual=Decimal('4.0000') 小于等于 '1'
-  const aggMatch = raw.match(/actual\s*=\s*(?:Decimal\()?['"]?([\d.]+)['"]?\)?\s*(小于等于|小于|大于等于|大于|等于)\s*['"]?([\d.]+)['"]?/i);
+  const aggMatch = body.match(/actual\s*=\s*(?:Decimal\()?['"]?([\d.]+)['"]?\)?\s*(小于等于|小于|大于等于|大于|等于)\s*['"]?([\d.]+)['"]?/i);
   if (aggMatch) {
     const actualVal = Number(aggMatch[1]);
     const op = aggMatch[2];
     const limitVal = Number(aggMatch[3]);
     const actStr = Number.isFinite(actualVal) ? formatTrimNum(actualVal) : aggMatch[1];
     const limStr = Number.isFinite(limitVal) ? formatTrimNum(limitVal) : aggMatch[3];
-    if (op === "小于等于" || op === "小于") {
-      return `实测 ${actStr}，超出规则上限 ${limStr}`;
-    }
-    return `实测 ${actStr}，不符合要求（需${op} ${limStr}）`;
+    const formatted =
+      op === "小于等于" || op === "小于"
+        ? `实测 ${actStr}，超出规则上限 ${limStr}`
+        : `实测 ${actStr}，不符合要求（需${op} ${limStr}）`;
+    return prefixTerm && hasTopLevelPrefix ? `${prefixTerm}：${formatted}` : formatted;
   }
 
   // Pattern: matched=False pattern='高磷血症|高磷酸盐血症'
-  const diagMatch = raw.match(/matched\s*=\s*False\s+pattern\s*=\s*['"]([^'"]+)['"]/i);
+  const diagMatch = body.match(/matched\s*=\s*False\s+pattern\s*=\s*['"]([^'"]+)['"]/i);
   if (diagMatch) {
     const terms = diagMatch[1].split("|").map((s) => s.trim()).filter(Boolean).slice(0, 4);
     if (terms.length > 0) {
@@ -245,9 +311,94 @@ function formatClinicalReason(r: PopupDetailItem): string {
     }
   }
 
+  return clause;
+}
+
+function formatCompoundMessage(raw: string): string {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  const m = txt.match(/^(.*?)[（(]实测[：:]\s*(.*)[）)]$/s);
+  if (m) {
+    const head = m[1].trim();
+    const inner = m[2].trim();
+    const parts = inner
+      .split("；")
+      .map((p) => formatSingleClause(p))
+      .filter(Boolean);
+    if (parts.length > 0) {
+      return head ? `${head}（${parts.join("；")}）` : parts.join("；");
+    }
+  }
+  return formatSingleClause(txt);
+}
+
+function formatClinicalReason(r: PopupDetailItem): string {
+  const raw = String(r.Message || r.RuleName || r.WordID || "").trim();
+  if (!raw) return "触发医保合规规则校验";
+
+  // Compound message with multiple `；`-separated clauses inside `（实测：...）`
+  const compoundMatch = raw.match(/[（(]实测[：:]\s*(.*)[）)]$/s);
+  if (compoundMatch && compoundMatch[1].includes("；")) {
+    const parts = compoundMatch[1]
+      .split("；")
+      .map((p) => formatSingleClause(p))
+      .filter(Boolean);
+    if (parts.length > 0) {
+      return parts.join("；");
+    }
+  }
+
+  // Single-clause formatting
+  const single = formatSingleClause(raw);
+  if (single && single !== raw) return single;
+
   // Strip verbose parenthetical Decimal technical details if preceded by readable Chinese summary
   const cleaned = raw.replace(/[（(]实测[：:]\s*[^）)]*Decimal\([^)]*\)[^）)]*[）)]/g, "").trim();
   return cleaned || raw;
+}
+
+function extractFailedTraceLeaves(
+  snapshot: PopupSnapshot | null,
+  row: PopupDetailItem
+): Array<{ termName: string; detail: string; field: string; termCode: string }> {
+  const list = Array.isArray(snapshot?.ResultList) ? snapshot.ResultList : [];
+  if (list.length === 0) return [];
+  const rowRule = String(row.Rule || "").trim();
+  const rowItem = String(row.ItemCode || row.Code || "").trim();
+  const matched = list.find(
+    (it) =>
+      (!rowRule || String(it.rule_code || "").trim() === rowRule) &&
+      (!rowItem || String(it.item_code || "").trim() === rowItem)
+  );
+  const root = matched?.eval_trace?.trace;
+  if (!root) return [];
+
+  const out: Array<{ termName: string; detail: string; field: string; termCode: string }> = [];
+  const seen = new Set<string>();
+  const walk = (node: EvalTraceNode | undefined) => {
+    if (!node) return;
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (children.length === 0) {
+      if (String(node.result || "").toUpperCase() === "FALSE") {
+        const termName = String(node.term_name || node.field || node.term_code || "规则项").trim();
+        const field = String(node.field || "").trim();
+        const termCode = String(node.term_code || "").trim();
+        const rawDetail = String(node.detail || "").trim();
+        const detail = formatSingleClause(rawDetail, termName, field) || "未通过校验";
+        const sig = `${termCode}|${termName}|${detail}`;
+        if (!seen.has(sig)) {
+          seen.add(sig);
+          out.push({ termName, detail, field, termCode });
+        }
+      }
+      return;
+    }
+    for (const ch of children) {
+      walk(ch);
+    }
+  };
+  walk(root);
+  return out;
 }
 
 function dispatchToHost(exchange: {
@@ -1121,17 +1272,23 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                 )}
               </div>
               <div style={{ fontSize: 13, lineHeight: 1.6, color: "#1E293B" }}>
-                {snapshot?.Message || snapshot?.Msg || "-"}
+                {formatCompoundMessage(snapshot?.Message || snapshot?.Msg || "-")}
               </div>
-              {Array.isArray(snapshot?.BlockingItems) && snapshot.BlockingItems.length > 0 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-                  {snapshot.BlockingItems.map((bi, idx) => (
-                    <span key={`${bi}-${idx}`} style={pillStyle("#FFFFFF", "#B91C1C", "#FCA5A5")}>
-                      {bi}
-                    </span>
-                  ))}
-                </div>
-              )}
+              {Array.isArray(snapshot?.BlockingItems) && snapshot.BlockingItems.length > 0 && (() => {
+                const displayBlockItems = abnormalRows.length > 0
+                  ? snapshot.BlockingItems.filter((bi) => !String(bi || "").startsWith("IFACE_"))
+                  : snapshot.BlockingItems;
+                if (displayBlockItems.length === 0) return null;
+                return (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                    {displayBlockItems.map((bi, idx) => (
+                      <span key={`${bi}-${idx}`} style={pillStyle("#FFFFFF", "#B91C1C", "#FCA5A5")}>
+                        {bi}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             {abnormalRows.length > 0 && (
@@ -1148,18 +1305,102 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                 >
                   待处理阻断与警示明细（共 {abnormalRows.length} 项）
                 </div>
-                {abnormalRows.map((r, rIdx) => (
-                  <PopupItemRow
-                    key={r._rowKey}
-                    index={rIdx + 1}
-                    row={r}
-                    showRuleInfo
-                    readOnly
-                    highlighted={false}
-                    onToggleSelfPay={() => undefined}
-                    onReasonChange={() => undefined}
-                  />
-                ))}
+                {abnormalRows.map((r, rIdx) => {
+                  const itemCodeStr = String(r.ItemCode || r.Code || "").trim();
+                  const isIface = itemCodeStr.startsWith("IFACE_");
+                  const failedLeaves = isIface ? extractFailedTraceLeaves(snapshot, r) : [];
+                  if (isIface && failedLeaves.length > 0) {
+                    const badge = getResultBadge(r.Result);
+                    return (
+                      <div
+                        key={r._rowKey}
+                        style={{
+                          borderTop: rIdx > 0 ? "1px solid #F1F5F9" : undefined,
+                          padding: "12px 14px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <span style={{ ...pillStyle(badge.bg, badge.color, badge.border), flexShrink: 0 }}>
+                            {badge.label}
+                          </span>
+                          {r.Rule && (
+                            <span
+                              style={{
+                                fontFamily: "ui-monospace, Consolas, monospace",
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: "#475569",
+                                background: "#F1F5F9",
+                                padding: "1px 6px",
+                                borderRadius: 4
+                              }}
+                            >
+                              {r.Rule}
+                            </span>
+                          )}
+                          <span style={{ fontWeight: 600, fontSize: 13, color: "#0F172A" }}>
+                            {r.RuleName || r.Name || r.ItemName || "-"}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                            paddingLeft: 8,
+                            borderLeft: "2px solid #FCA5A5"
+                          }}
+                        >
+                          {failedLeaves.map((leaf, lIdx) => (
+                            <div
+                              key={`${leaf.termCode || leaf.termName}-${lIdx}`}
+                              style={{
+                                display: "flex",
+                                alignItems: "baseline",
+                                gap: 8,
+                                flexWrap: "wrap",
+                                fontSize: 12.5,
+                                lineHeight: 1.5
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: "inline-block",
+                                  padding: "1px 7px",
+                                  borderRadius: 4,
+                                  background: "#FEF2F2",
+                                  border: "1px solid #FECACA",
+                                  color: "#B91C1C",
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                {leaf.termName}
+                              </span>
+                              <span style={{ color: "#1E293B" }}>{leaf.detail}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <PopupItemRow
+                      key={r._rowKey}
+                      index={rIdx + 1}
+                      row={r}
+                      showRuleInfo
+                      readOnly
+                      highlighted={false}
+                      onToggleSelfPay={() => undefined}
+                      onReasonChange={() => undefined}
+                    />
+                  );
+                })}
               </div>
             )}
           </>
@@ -1749,16 +1990,18 @@ const PopupItemRow: React.FC<{
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
-          <div className="va-popup-tab" style={{ textAlign: "right", minWidth: 74 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: row._selfPay && !readOnly ? "#6D28D9" : "#0F172A" }}>
-              {fmtYuan(amtCents)}
-            </div>
-            {showQtyPrice && (
-              <div style={{ fontSize: 11.5, color: "#64748B" }}>
-                {formatTrimNum(qtyNum)} × {unitPriceStr}
+          {!(readOnly && amtCents === 0 && String(row.ItemCode || row.Code || "").trim().startsWith("IFACE_")) && (
+            <div className="va-popup-tab" style={{ textAlign: "right", minWidth: 74 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: row._selfPay && !readOnly ? "#6D28D9" : "#0F172A" }}>
+                {fmtYuan(amtCents)}
               </div>
-            )}
-          </div>
+              {showQtyPrice && (
+                <div style={{ fontSize: 11.5, color: "#64748B" }}>
+                  {formatTrimNum(qtyNum)} × {unitPriceStr}
+                </div>
+              )}
+            </div>
+          )}
           {!readOnly && (
             <button
               type="button"
