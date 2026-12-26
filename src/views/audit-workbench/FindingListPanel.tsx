@@ -1681,15 +1681,21 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
 
                         {/* Zone 3: Amount & Single-Click Actions */}
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                          <div
+                          <button
+                            type="button"
                             onClick={() => onOpenDrawer(f, "insur")}
-                            title={amtBasis.detailText || "点击查看费用拆解"}
+                            title={amtBasis.detailText || "点击查看费用与拦截明细"}
                             style={{
                               display: "flex",
                               flexDirection: "column",
                               alignItems: "flex-end",
                               marginRight: 4,
+                              padding: "4px 8px",
+                              borderRadius: 6,
+                              border: "1px dashed #CBD5E1",
+                              background: "#F8FAFC",
                               cursor: "pointer",
+                              textAlign: "right",
                             }}
                           >
                             <strong
@@ -1707,21 +1713,18 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                             >
                               ¥{fmtMoney(f.violation_amount)}
                             </strong>
-                            {amtBasis.shortLabel && (
-                              <span
-                                className="tabular"
-                                style={{ fontSize: 10.5, color: "#64748B", lineHeight: 1.25, whiteSpace: "nowrap" }}
-                              >
-                                {amtBasis.shortLabel}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => onOpenDrawer(f, isPreOrderView ? "rule" : "emr")}
-                          >
-                            {isPreOrderView ? "查看明细" : "查看"}
+                            <span
+                              className="tabular"
+                              style={{ fontSize: 10.5, color: "#64748B", lineHeight: 1.25, whiteSpace: "nowrap" }}
+                            >
+                              {amtBasis.shortLabel ? (
+                                <>
+                                  {amtBasis.shortLabel} · <span style={{ color: "#2563EB", fontWeight: 600 }}>明细 ›</span>
+                                </>
+                              ) : (
+                                <span style={{ color: "#2563EB", fontWeight: 600 }}>查看明细 ›</span>
+                              )}
+                            </span>
                           </button>
                           {isPreOrderView && f.audit_run_id && onOpenPreOrderRunDetail && (
                             <button
