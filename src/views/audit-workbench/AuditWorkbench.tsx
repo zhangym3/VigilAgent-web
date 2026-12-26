@@ -81,6 +81,17 @@ const DEPT_REVIEWER_ROLE_SET = new Set([
   ...AUDITOR_ROLE_SET,
 ]);
 
+const PROTECTED_PRE_ORDER_HANDLE_METHODS = new Set([
+  "his_popup_self_pay",
+  "his_popup_cancelled",
+  "manual_pass",
+  "manual_self_pay",
+  "self_pay_to_insur",
+  "special_approval",
+  "insur_approved",
+  "doctor_self_pay",
+]);
+
 export const AuditWorkbench: React.FC<{
   focusEncounterId?: number;
   initialDeptCode?: string;
@@ -389,8 +400,9 @@ export const AuditWorkbench: React.FC<{
 
   const findings = wb?.findings || [];
 
-  const { selectedFindingIds, selectedViolSum } = useMemo(() => {
+  const { selectedFindingIds, selectedViolSum, selectedPreOrderReverifyIds } = useMemo(() => {
     const ids: number[] = [];
+    const poIds: number[] = [];
     let sum = 0;
     for (const f of findings) {
       if (checkedKeys.includes(keyOf(f))) {
@@ -398,10 +410,35 @@ export const AuditWorkbench: React.FC<{
         for (const id of fids) {
           if (!ids.includes(id)) ids.push(id);
         }
+        if (f.sub_findings && f.sub_findings.length > 0) {
+          for (const sf of f.sub_findings) {
+            const isProt =
+              sf.is_written_off &&
+              Boolean(sf.handle_method) &&
+              PROTECTED_PRE_ORDER_HANDLE_METHODS.has(String(sf.handle_method));
+            if (!isProt && !poIds.includes(sf.id)) {
+              poIds.push(sf.id);
+            }
+          }
+        } else {
+          const isProt =
+            f.is_written_off &&
+            Boolean(f.handle_method) &&
+            PROTECTED_PRE_ORDER_HANDLE_METHODS.has(String(f.handle_method));
+          if (!isProt) {
+            for (const id of fids) {
+              if (!poIds.includes(id)) poIds.push(id);
+            }
+          }
+        }
         sum += Number(f.violation_amount || 0);
       }
     }
-    return { selectedFindingIds: ids, selectedViolSum: sum.toFixed(2) };
+    return {
+      selectedFindingIds: ids,
+      selectedViolSum: sum.toFixed(2),
+      selectedPreOrderReverifyIds: poIds,
+    };
   }, [findings, checkedKeys]);
 
   const loadFindingAttachments = useCallback(async (findingId: number | null) => {
@@ -943,7 +980,11 @@ export const AuditWorkbench: React.FC<{
   }, [verifyFindings, selectedFindingIds]);
 
   const reverifyPreOrderFindings = useCallback(
-    async (findingIds: number[] | null, busyKey: string) => {
+    async (
+      findingIds: number[] | null,
+      busyKey: string,
+      opts?: { includeReverifyPassed?: boolean; clearSelection?: boolean }
+    ) => {
       if (!wb?.encounter.id) return;
       if (findingIds !== null && findingIds.length === 0) return;
       setBusy(busyKey);
@@ -955,6 +996,7 @@ export const AuditWorkbench: React.FC<{
             method: "POST",
             body: JSON.stringify({
               finding_ids: findingIds ? Array.from(new Set(findingIds)) : null,
+              include_reverify_passed: Boolean(opts?.includeReverifyPassed),
             }),
           }
         );
@@ -967,6 +1009,9 @@ export const AuditWorkbench: React.FC<{
           setErr(msg);
         } else {
           setToast(msg);
+        }
+        if (opts?.clearSelection) {
+          setCheckedKeys([]);
         }
         await loadWorkbench(wb.encounter.id);
         await loadQueue(wb.encounter.id, { refreshWorkbench: false });
@@ -1063,22 +1108,17 @@ export const AuditWorkbench: React.FC<{
 
   const preOrderReverifySingle = useCallback(
     (f: WorkbenchFinding) => {
-      const PROTECTED = new Set([
-        "his_popup_self_pay",
-        "his_popup_cancelled",
-        "manual_pass",
-        "manual_self_pay",
-        "self_pay_to_insur",
-        "special_approval",
-        "insur_approved",
-        "doctor_self_pay",
-      ]);
       let fids: number[];
       if (f.open_finding_ids && f.open_finding_ids.length > 0) {
         fids = f.open_finding_ids;
       } else if (f.sub_findings && f.sub_findings.length > 0) {
         const eligible = f.sub_findings
-          .filter((sf) => !sf.is_written_off || !sf.handle_method || !PROTECTED.has(sf.handle_method))
+          .filter(
+            (sf) =>
+              !sf.is_written_off ||
+              !sf.handle_method ||
+              !PROTECTED_PRE_ORDER_HANDLE_METHODS.has(sf.handle_method)
+          )
           .map((sf) => sf.id);
         fids =
           eligible.length > 0
@@ -1095,12 +1135,25 @@ export const AuditWorkbench: React.FC<{
   );
 
   const preOrderReverifyBatch = useCallback(() => {
-    void reverifyPreOrderFindings(selectedFindingIds, "po_reverify_batch");
-  }, [reverifyPreOrderFindings, selectedFindingIds]);
+    if (selectedPreOrderReverifyIds.length === 0) {
+      setToast("所选记录均已通过弹窗转自费/人工登记闭环，无需重复 HIS 重验");
+      return;
+    }
+    void reverifyPreOrderFindings(selectedPreOrderReverifyIds, "po_reverify_batch", {
+      clearSelection: true,
+    });
+  }, [reverifyPreOrderFindings, selectedPreOrderReverifyIds]);
 
-  const preOrderReverifyAll = useCallback(() => {
-    void reverifyPreOrderFindings(null, "po_reverify_all");
-  }, [reverifyPreOrderFindings]);
+  const preOrderReverifyAll = useCallback(
+    (includeReverifyPassed = false) => {
+      void reverifyPreOrderFindings(
+        null,
+        includeReverifyPassed ? "po_reverify_all_passed" : "po_reverify_all",
+        { includeReverifyPassed, clearSelection: true }
+      );
+    },
+    [reverifyPreOrderFindings]
+  );
 
   const preOrderManualPassSingle = useCallback(
     (f: WorkbenchFinding) => {
@@ -1592,6 +1645,7 @@ export const AuditWorkbench: React.FC<{
         onSelectSameKind={selectSameKind}
         onClearSelection={() => setCheckedKeys([])}
         selectedFindingIdsCount={selectedFindingIds.length}
+        selectedPreOrderReverifyCount={selectedPreOrderReverifyIds.length}
         selectedViolSum={selectedViolSum}
         quotaAmountInput={quotaAmountInput}
         onQuotaAmountChange={setQuotaAmountInput}

@@ -78,6 +78,7 @@ interface FindingListPanelProps {
   onSelectSameKind: () => void;
   onClearSelection: () => void;
   selectedFindingIdsCount: number;
+  selectedPreOrderReverifyCount?: number;
   selectedViolSum: string;
   quotaAmountInput: string;
   onQuotaAmountChange: (v: string) => void;
@@ -89,7 +90,7 @@ interface FindingListPanelProps {
   onVerifyBatch: () => void;
   onPreOrderReverifyFinding?: (f: WorkbenchFinding) => void;
   onPreOrderReverifyBatch?: () => void;
-  onPreOrderReverifyAll?: () => void;
+  onPreOrderReverifyAll?: (includeReverifyPassed?: boolean) => void;
   onPreOrderManualPassFinding?: (f: WorkbenchFinding) => void;
   onPreOrderManualPassBatch?: () => void;
   onPreOrderRevokePassFinding?: (f: WorkbenchFinding) => void;
@@ -168,6 +169,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   onSelectSameKind,
   onClearSelection,
   selectedFindingIdsCount,
+  selectedPreOrderReverifyCount,
   selectedViolSum,
   quotaAmountInput,
   onQuotaAmountChange,
@@ -1297,15 +1299,65 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     当前查看该患者「事前开单实时拦截」记录（<strong>出院预审前须全部处理完毕</strong>）；支持<strong>从 HIS 抓取最新数据重新校验</strong>或<strong>登记通过</strong>（可标记为转自费）。
                   </span>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {(summary?.pre_order_open_count ?? 0) > 0 && onPreOrderReverifyAll && (
+                    {checkedKeys.length > 0 && onPreOrderReverifyBatch && (
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
-                        disabled={Boolean(busy)}
-                        onClick={onPreOrderReverifyAll}
+                        style={{ background: "#2563eb", borderColor: "#2563eb" }}
+                        disabled={Boolean(busy) || (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0}
+                        title={
+                          (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0
+                            ? "所选记录均已通过弹窗转自费/人工登记闭环，无需重复 HIS 重验"
+                            : "仅从 HIS 实时抓取最新数据批量重验所选记录（自动跳过受保护闭环子项）"
+                        }
+                        onClick={onPreOrderReverifyBatch}
                       >
-                        <RefreshCw size={12} /> {busy === "po_reverify_all" ? "HIS重验中..." : "从 HIS 抓数重验全部"}
+                        <RefreshCw size={12} />{" "}
+                        {busy === "po_reverify_batch"
+                          ? "批量重验中..."
+                          : `批量重验（已选 ${checkedKeys.length} 组）`}
                       </button>
+                    )}
+                    {onPreOrderReverifyAll && ((summary?.pre_order_open_count ?? 0) > 0 || rows.length > 0 || totalFiltered > 0) && (
+                      (summary?.pre_order_open_count ?? 0) > 0 ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={Boolean(busy)}
+                            title="从 HIS 抓取最新数据批量重验全部待处理记录"
+                            onClick={() => onPreOrderReverifyAll(false)}
+                          >
+                            <RefreshCw size={12} />{" "}
+                            {busy === "po_reverify_all"
+                              ? "HIS重验中..."
+                              : `批量重验待处理（${summary?.pre_order_open_count ?? 0}）`}
+                          </button>
+                          {(totalFiltered > (summary?.pre_order_open_count ?? 0) || rows.some((r) => r.is_written_off)) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ background: "#fff", borderColor: "#93c5fd", color: "#1d4ed8" }}
+                              disabled={Boolean(busy)}
+                              title="从 HIS 实时抓取最新数据批量复核本患者全部可重验记录（自动保留弹窗转自费/人工闭环记录）"
+                              onClick={() => onPreOrderReverifyAll(true)}
+                            >
+                              {busy === "po_reverify_all_passed" ? "重验中..." : "重验全部（含已通过）"}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={Boolean(busy)}
+                          title="从 HIS 实时抓取最新数据批量复核本患者全部可重验记录（自动保留弹窗转自费/人工闭环记录）"
+                          onClick={() => onPreOrderReverifyAll(true)}
+                        >
+                          <RefreshCw size={12} />{" "}
+                          {busy === "po_reverify_all_passed" ? "批量重验中..." : "批量重验全部"}
+                        </button>
+                      )
                     )}
                     <button
                       type="button"
@@ -2184,10 +2236,15 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         <button
                           type="button"
                           className="btn btn-sm"
+                          title={
+                            (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0
+                              ? "所选记录均已通过弹窗转自费/人工登记闭环，无需重复 HIS 重验"
+                              : "从 HIS 实时抓取最新数据批量重验所选记录（自动跳过受保护闭环子项）"
+                          }
                           onClick={onPreOrderReverifyBatch}
-                          disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                          disabled={Boolean(busy) || (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0}
                         >
-                          {busy === "po_reverify_batch" ? "重验中..." : "批量HIS重验"}
+                          {busy === "po_reverify_batch" ? "重验中..." : "批量重验"}
                         </button>
                       )}
                       {role === "auditor" && onPreOrderManualPassBatch && (
