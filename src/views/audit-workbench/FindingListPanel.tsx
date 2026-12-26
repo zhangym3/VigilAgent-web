@@ -290,6 +290,16 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
       ),
     [rows, checkedKeys]
   );
+  const hasNonIfaceSelected = useMemo(
+    () =>
+      rows.some(
+        (r) =>
+          checkedKeys.includes(r.group_key || String(r.id)) &&
+          !String(r.item_code || "").startsWith("IFACE_") &&
+          String(r.item_code || "") !== "ENCOUNTER"
+      ),
+    [rows, checkedKeys]
+  );
 
   const blockingCount = summary?.blocking_count ?? 0;
   const staleBlockedState = blockingCount === 0 && preOrderOpenCount === 0 && wb?.encounter.status === "blocked";
@@ -1523,12 +1533,35 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     f.interception_reason
                   );
                   const amtBasis = summarizeViolationAmountBasis(f, charges);
+                  const effectiveTone =
+                    ifaceModel && ifaceModel.allItems.length > 0
+                      ? f.is_written_off
+                        ? "ok"
+                        : ifaceModel.blockCount > 0 || isBlockingSeverity(f.severity)
+                          ? "fail"
+                          : "warn"
+                      : traceInfo.tone;
                   const stripBg =
-                    traceInfo.tone === "fail" ? "#fef2f2" : traceInfo.tone === "ok" ? "#ecfdf5" : "#fffbeb";
+                    effectiveTone === "fail" ? "#fef2f2" : effectiveTone === "ok" ? "#ecfdf5" : "#fffbeb";
                   const stripBorder =
-                    traceInfo.tone === "fail" ? "#fecaca" : traceInfo.tone === "ok" ? "#a7f3d0" : "#fde68a";
+                    effectiveTone === "fail" ? "#fecaca" : effectiveTone === "ok" ? "#a7f3d0" : "#fde68a";
                   const stripColor =
-                    traceInfo.tone === "fail" ? "#991b1b" : traceInfo.tone === "ok" ? "#047857" : "#92400e";
+                    effectiveTone === "fail" ? "#991b1b" : effectiveTone === "ok" ? "#047857" : "#92400e";
+                  const ifaceTitleMap: Record<string, string> = {
+                    IFACE_1010: "预出院审核门禁",
+                    IFACE_1011: "转科审核门禁",
+                    IFACE_1012: "出院结算门禁",
+                  };
+                  const ifaceCode = String(f.item_code || "").trim();
+                  const displayTitle = isIfaceFinding
+                    ? ifaceTitleMap[ifaceCode] || f.item_name || f.rule_name || "审核门禁"
+                    : f.item_name || f.item_code || "医嘱项目";
+                  const ifaceDividerColor =
+                    effectiveTone === "fail"
+                      ? "rgba(220, 38, 38, 0.12)"
+                      : effectiveTone === "ok"
+                        ? "rgba(5, 150, 105, 0.15)"
+                        : "rgba(217, 119, 6, 0.15)";
 
                   return (
                     <div
@@ -1688,7 +1721,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       <div
                         style={{
                           display: "grid",
-                          gridTemplateColumns: "minmax(260px, 1.25fr) minmax(220px, 1fr) auto",
+                          gridTemplateColumns: isIfaceFinding
+                            ? "minmax(230px, 310px) minmax(360px, 1fr) auto"
+                            : "minmax(250px, 390px) minmax(280px, 1fr) auto",
                           gap: 12,
                           alignItems: "center",
                         }}
@@ -1703,7 +1738,27 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                              <strong style={{ fontSize: 13.5 }}>{f.item_name || f.item_code || "医嘱项目"}</strong>
+                              <strong style={{ fontSize: 13.5 }}>{displayTitle}</strong>
+                              {isIfaceFinding && ifaceCode && (
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontFamily: "ui-monospace, Consolas, monospace",
+                                    background: "#F1F5F9",
+                                    color: "#64748B",
+                                    padding: "1px 6px",
+                                    borderRadius: 4,
+                                    border: "1px solid #E2E8F0",
+                                  }}
+                                >
+                                  {ifaceCode}
+                                </span>
+                              )}
+                              {isIfaceFinding && ifaceModel && ifaceModel.blockCount > 0 && !f.is_written_off && (
+                                <span className="pill pill-red tabular" style={{ fontSize: 10.5, padding: "1px 6px" }}>
+                                  阻断 {ifaceModel.blockCount} 项
+                                </span>
+                              )}
                               {hitCnt > 1 && (
                                 grouped && isPreOrderView && f.sub_findings && f.sub_findings.length > 0 ? (
                                   <button
@@ -1796,37 +1851,106 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                             fontSize: 12,
                             lineHeight: 1.45,
                             cursor: "pointer",
+                            width: "100%",
                           }}
                         >
                           {ifaceModel && ifaceModel.allItems.length > 0 ? (
-                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                              {ifaceModel.allItems.map((gi) => (
-                                <div key={gi.id} style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+                              {ifaceModel.allItems.map((gi, idx) => (
+                                <div
+                                  key={gi.id}
+                                  style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "134px minmax(0, 1fr)",
+                                    gap: "6px 10px",
+                                    alignItems: "center",
+                                    padding: idx === 0 ? "0 0 5px" : "5px 0",
+                                    borderTop: idx > 0 ? `1px solid ${ifaceDividerColor}` : "none",
+                                  }}
+                                >
                                   <span
+                                    title={gi.name}
                                     style={{
-                                      display: "inline-block",
-                                      padding: "0 5px",
-                                      borderRadius: 4,
-                                      background: gi.severity === "block" ? "#FEE2E2" : "#FEF3C7",
-                                      color: gi.severity === "block" ? "#B91C1C" : "#92400E",
-                                      fontSize: 10.5,
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 6,
+                                      minWidth: 0,
+                                      fontSize: 11.5,
                                       fontWeight: 700,
+                                      color: gi.severity === "block" ? "#991B1B" : "#92400E",
                                       whiteSpace: "nowrap",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
                                     }}
                                   >
-                                    {gi.name}
+                                    <span
+                                      style={{
+                                        width: 6,
+                                        height: 6,
+                                        borderRadius: "50%",
+                                        background: gi.severity === "block" ? "#DC2626" : "#D97706",
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                                      {gi.name}
+                                    </span>
                                   </span>
                                   {gi.ranges.length > 0 ? (
-                                    <span className="tabular" style={{ color: "#1E293B" }}>
-                                      {gi.ranges
-                                        .map((r) => `${r.label} ${r.start === r.end ? r.start : `${r.start}~${r.end}`}（共${r.count}${r.unit}）`)
-                                        .join("；")}
-                                    </span>
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                                      {gi.ranges.map((r, rIdx) => {
+                                        const isAmber = r.tone === "amber";
+                                        return (
+                                          <span
+                                            key={`${gi.id}-r-${rIdx}`}
+                                            style={{
+                                              display: "inline-flex",
+                                              alignItems: "center",
+                                              gap: 4,
+                                              padding: "1px 7px",
+                                              borderRadius: 5,
+                                              fontSize: 11.5,
+                                              background: isAmber ? "#FFFBEB" : "#FFFFFF",
+                                              border: `1px solid ${isAmber ? "#FDE68A" : "#FECACA"}`,
+                                              color: isAmber ? "#92400E" : "#991B1B",
+                                              whiteSpace: "nowrap",
+                                            }}
+                                          >
+                                            <strong>{r.label}</strong>
+                                            <span className="tabular">
+                                              {r.start === r.end ? r.start : `${r.start}~${r.end}`}
+                                            </span>
+                                            <span>
+                                              （共{r.count}
+                                              {r.unit}）
+                                            </span>
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
                                   ) : (
-                                    <span style={{ color: "#1E293B" }}>{gi.summary}</span>
+                                    <span style={{ color: "#334155", fontSize: 12 }}>{gi.summary}</span>
                                   )}
                                 </div>
                               ))}
+                              {ifaceModel.passedItems.length > 0 && (
+                                <div
+                                  style={{
+                                    marginTop: 5,
+                                    paddingTop: 5,
+                                    borderTop: "1px dashed rgba(148, 163, 184, 0.35)",
+                                    fontSize: 11,
+                                    color: "#047857",
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "center",
+                                    gap: 8,
+                                  }}
+                                >
+                                  <span>✓ 其余 {ifaceModel.passedItems.length} 项校验已通过</span>
+                                  <span style={{ color: "#64748B" }}>点击展开完整判定轨迹 ›</span>
+                                </div>
+                              )}
                             </div>
                           ) : (
                             traceInfo.summaryText
@@ -1838,17 +1962,13 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           {isIfaceFinding ? (
                             <button
                               type="button"
+                              className="btn btn-sm"
                               onClick={() => onOpenDrawer(f, "rule")}
                               style={{
-                                marginRight: 4,
-                                padding: "5px 9px",
-                                borderRadius: 6,
-                                border: "1px dashed #CBD5E1",
-                                background: "#F8FAFC",
-                                color: "#2563EB",
-                                fontSize: 11.5,
+                                color: "#1D4ED8",
+                                borderColor: "#BFDBFE",
+                                background: "#EFF6FF",
                                 fontWeight: 600,
-                                cursor: "pointer",
                                 whiteSpace: "nowrap",
                               }}
                             >
@@ -2415,8 +2535,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         type="button"
                         className="btn btn-sm"
                         style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                        title={!hasNonIfaceSelected ? "接口/整案门禁项不支持转自费或转医保" : undefined}
                         onClick={() => onRunBatch("self_pay")}
-                        disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                        disabled={Boolean(busy) || selectedFindingIdsCount === 0 || !hasNonIfaceSelected}
                       >
                         转成自费
                       </button>
@@ -2424,8 +2545,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         type="button"
                         className="btn btn-sm"
                         style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
+                        title={!hasNonIfaceSelected ? "接口/整案门禁项不支持转自费或转医保" : undefined}
                         onClick={() => onRunBatch("to_insur")}
-                        disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                        disabled={Boolean(busy) || selectedFindingIdsCount === 0 || !hasNonIfaceSelected}
                       >
                         转成医保
                       </button>
@@ -2476,8 +2598,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         type="button"
                         className="btn btn-sm"
                         style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                        title={!hasNonIfaceSelected ? "接口/整案门禁项不支持转自费或转医保" : undefined}
                         onClick={() => onRunBatch("self_pay")}
-                        disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                        disabled={Boolean(busy) || selectedFindingIdsCount === 0 || !hasNonIfaceSelected}
                       >
                         批量转自费 [A]
                       </button>
@@ -2485,8 +2608,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         type="button"
                         className="btn btn-sm"
                         style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
+                        title={!hasNonIfaceSelected ? "接口/整案门禁项不支持转自费或转医保" : undefined}
                         onClick={() => onRunBatch("apply_insur")}
-                        disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                        disabled={Boolean(busy) || selectedFindingIdsCount === 0 || !hasNonIfaceSelected}
                       >
                         申请自费转医保
                       </button>

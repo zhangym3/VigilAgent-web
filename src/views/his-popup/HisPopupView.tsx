@@ -1800,28 +1800,42 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                           flexWrap: "wrap"
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-                          <span style={pillStyle(pillBg, pillColor, borderClr)}>
-                            {isBlock ? "禁用" : "警示"}
-                          </span>
-                          <strong style={{ fontSize: 13.5, color: "#0F172A" }}>{g.title}</strong>
-                          <span className="va-popup-tab" style={{ fontSize: 12, color: "#64748B" }}>
-                            {g.items.length} 项
-                          </span>
-                          {g.ruleCode && (
-                            <span
+                        <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                            <span style={pillStyle(pillBg, pillColor, borderClr)}>
+                              {isBlock ? "禁用" : "警示"}
+                            </span>
+                            <strong style={{ fontSize: 13.5, color: "#0F172A" }}>{g.title}</strong>
+                            <span className="va-popup-tab" style={{ fontSize: 12, color: "#64748B" }}>
+                              {g.items.length} 项
+                            </span>
+                            {g.ruleCode && (
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  color: "#475569",
+                                  background: "rgba(255,255,255,0.85)",
+                                  border: "1px solid #E2E8F0",
+                                  borderRadius: 4,
+                                  padding: "0 6px",
+                                  fontFamily: "ui-monospace, Consolas, monospace"
+                                }}
+                              >
+                                {g.ruleCode}
+                              </span>
+                            )}
+                          </div>
+                          {g.desc && (
+                            <div
                               style={{
                                 fontSize: 11.5,
-                                color: "#475569",
-                                background: "rgba(255,255,255,0.85)",
-                                border: "1px solid #E2E8F0",
-                                borderRadius: 4,
-                                padding: "0 6px",
-                                fontFamily: "ui-monospace, Consolas, monospace"
+                                color: "#64748B",
+                                marginTop: 3,
+                                lineHeight: 1.4
                               }}
                             >
-                              {g.ruleCode}
-                            </span>
+                              {g.desc}
+                            </div>
                           )}
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
@@ -1877,17 +1891,26 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                       </div>
                       {isExp && (
                         <>
-                          <div
-                            style={{
-                              padding: "6px 14px",
-                              background: "#FFFFFF",
-                              borderTop: "1px solid #F1F5F9",
-                              fontSize: 12,
-                              color: "#64748B"
-                            }}
-                          >
-                            {g.desc}
-                          </div>
+                          {g.groupTip && (
+                            <div
+                              style={{
+                                margin: "8px 14px 4px",
+                                padding: "6px 10px",
+                                borderRadius: 6,
+                                background: "#FFFBEB",
+                                border: "1px solid #FDE68A",
+                                color: "#78350F",
+                                fontSize: 12,
+                                display: "flex",
+                                alignItems: "flex-start",
+                                gap: 6,
+                                lineHeight: 1.5
+                              }}
+                            >
+                              <span>💡</span>
+                              <span>{g.groupTip}</span>
+                            </div>
+                          )}
                           <div>
                             {g.items.map((it, i) => (
                               <His01ItemRow
@@ -1895,6 +1918,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                                 index={i + 1}
                                 item={it}
                                 showGroupTag={false}
+                                showTipCallout={false}
                                 memoOpen={Boolean(his01ExpandedMemo[it.id])}
                                 onToggleMemo={() =>
                                   setHis01ExpandedMemo((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
@@ -1918,12 +1942,36 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
               </div>
             ) : his01Filter !== "passed" ? (
               <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
+                {(() => {
+                  const firstFlatTip = his01FlatItems.find((x) => x.tipCallout)?.tipCallout;
+                  return firstFlatTip ? (
+                    <div
+                      style={{
+                        margin: "8px 14px 4px",
+                        padding: "6px 10px",
+                        borderRadius: 6,
+                        background: "#FFFBEB",
+                        border: "1px solid #FDE68A",
+                        color: "#78350F",
+                        fontSize: 12,
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 6,
+                        lineHeight: 1.5
+                      }}
+                    >
+                      <span>💡</span>
+                      <span>{firstFlatTip}</span>
+                    </div>
+                  ) : null;
+                })()}
                 {his01FlatItems.map((it, i) => (
                   <His01ItemRow
                     key={it.id}
                     index={i + 1}
                     item={it}
                     showGroupTag
+                    showTipCallout={false}
                     memoOpen={Boolean(his01ExpandedMemo[it.id])}
                     onToggleMemo={() =>
                       setHis01ExpandedMemo((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
@@ -2676,6 +2724,7 @@ const His01ItemRow: React.FC<{
   index: number;
   item: His01GateItem;
   showGroupTag: boolean;
+  showTipCallout?: boolean;
   memoOpen: boolean;
   onToggleMemo: () => void;
   expandedDates: Record<string, boolean>;
@@ -2686,6 +2735,7 @@ const His01ItemRow: React.FC<{
   index,
   item,
   showGroupTag,
+  showTipCallout = true,
   memoOpen,
   onToggleMemo,
   expandedDates,
@@ -2695,13 +2745,14 @@ const His01ItemRow: React.FC<{
 }) => {
   const isBlock = item.severity === "block";
   const hasMemo = Boolean(item.policyMemo || item.exemptionNote || item.rawTrace);
+  const hasRanges = item.ranges.length > 0;
 
   return (
     <div
       className="va-popup-row"
       style={{
         borderTop: "1px solid #F1F5F9",
-        padding: "10px 14px"
+        padding: "9px 14px"
       }}
     >
       <div
@@ -2759,7 +2810,7 @@ const His01ItemRow: React.FC<{
                   {item.code}
                 </span>
               )}
-              {item.badgeExtra && (
+              {!hasRanges && item.badgeExtra && (
                 <span
                   className="va-popup-tab"
                   style={{
@@ -2774,16 +2825,12 @@ const His01ItemRow: React.FC<{
                   {item.badgeExtra}
                 </span>
               )}
-            </div>
-
-            <div style={{ fontSize: 12, color: "#475569", marginTop: 4, lineHeight: 1.55 }}>
-              <span>{item.summary}</span>
-              {hasMemo && (
+              {hasRanges && hasMemo && (
                 <button
                   type="button"
                   onClick={onToggleMemo}
                   style={{
-                    marginLeft: 8,
+                    marginLeft: 4,
                     border: 0,
                     background: "transparent",
                     padding: 0,
@@ -2798,68 +2845,116 @@ const His01ItemRow: React.FC<{
               )}
             </div>
 
+            {!hasRanges ? (
+              <div style={{ fontSize: 12, color: "#475569", marginTop: 4, lineHeight: 1.55 }}>
+                <span>{item.summary}</span>
+                {hasMemo && (
+                  <button
+                    type="button"
+                    onClick={onToggleMemo}
+                    style={{
+                      marginLeft: 8,
+                      border: 0,
+                      background: "transparent",
+                      padding: 0,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: "#4F46E5",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {memoOpen ? "收起判定依据 ▲" : "查看判定依据 ▾"}
+                  </button>
+                )}
+              </div>
+            ) : item.extraNotes && item.extraNotes.length > 0 ? (
+              <div style={{ fontSize: 12, color: "#475569", marginTop: 4, lineHeight: 1.55 }}>
+                {item.extraNotes.join("；")}
+              </div>
+            ) : null}
+
             {item.metaLine && (
               <div style={{ fontSize: 11.5, color: "#94A3B8", fontFamily: "ui-monospace, Consolas, monospace", marginTop: 2 }}>
                 {item.metaLine}
               </div>
             )}
 
-            {/* Compressed multi-day date range pills */}
-            {item.ranges.map((r, rIdx) => {
-              const dKey = `${item.id}-${rIdx}`;
-              const isMulti = r.dates.length > 3;
-              const isExp = Boolean(expandedDates[dKey]);
-              const isAll = Boolean(showAllDates[dKey]);
-              const isRed = r.tone === "red";
-              const cap = isAll ? r.dates.length : 24;
-              const shown = r.dates.slice(0, cap);
-              const remain = r.dates.length - shown.length;
-
-              return (
-                <div key={dKey} style={{ marginTop: 6 }}>
-                  <div
-                    className="va-popup-tab"
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 7,
-                      flexWrap: "wrap",
-                      padding: "3px 9px",
-                      borderRadius: 6,
-                      border: `1px solid ${isRed ? "#FECACA" : "#FDE68A"}`,
-                      background: isRed ? "#FEF2F2" : "#FFFBEB",
-                      color: isRed ? "#991B1B" : "#92400E",
-                      fontSize: 12
-                    }}
-                  >
-                    <span style={{ fontWeight: 600 }}>{r.label}</span>
-                    <strong style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
-                      {r.start === r.end ? r.start : `${r.start} ~ ${r.end}`}
-                    </strong>
-                    <span>
-                      共 <strong>{r.count}</strong> {r.unit}
-                    </span>
-                    {isMulti && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleDates(dKey)}
+            {/* Compressed multi-day date range pills laid out horizontally */}
+            {hasRanges && (
+              <>
+                <div
+                  style={{
+                    marginTop: 6,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 6
+                  }}
+                >
+                  {item.ranges.map((r, rIdx) => {
+                    const dKey = `${item.id}-${rIdx}`;
+                    const isMulti = r.dates.length > 3;
+                    const isExp = Boolean(expandedDates[dKey]);
+                    const isRed = r.tone === "red";
+                    return (
+                      <div
+                        key={dKey}
+                        className="va-popup-tab"
                         style={{
-                          marginLeft: 2,
-                          border: 0,
-                          background: "transparent",
-                          padding: 0,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          color: "#4338CA",
-                          cursor: "pointer"
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 7,
+                          flexWrap: "wrap",
+                          padding: "3px 9px",
+                          borderRadius: 6,
+                          border: `1px solid ${isRed ? "#FECACA" : "#FDE68A"}`,
+                          background: isRed ? "#FEF2F2" : "#FFFBEB",
+                          color: isRed ? "#991B1B" : "#92400E",
+                          fontSize: 12
                         }}
                       >
-                        {isExp ? "收起明细 ▲" : `展开逐日明细 (${r.dates.length}${r.unit}) ▾`}
-                      </button>
-                    )}
-                  </div>
-                  {isMulti && isExp && (
+                        <span style={{ fontWeight: 600 }}>{r.label}</span>
+                        <strong style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
+                          {r.start === r.end ? r.start : `${r.start} ~ ${r.end}`}
+                        </strong>
+                        <span>
+                          共 <strong>{r.count}</strong> {r.unit}
+                        </span>
+                        {isMulti && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleDates(dKey)}
+                            style={{
+                              marginLeft: 2,
+                              border: 0,
+                              background: "transparent",
+                              padding: 0,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              color: "#4338CA",
+                              cursor: "pointer"
+                            }}
+                          >
+                            {isExp ? "收起明细 ▲" : `展开逐日明细 (${r.dates.length}${r.unit}) ▾`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {item.ranges.map((r, rIdx) => {
+                  const dKey = `${item.id}-${rIdx}`;
+                  const isMulti = r.dates.length > 3;
+                  const isExp = Boolean(expandedDates[dKey]);
+                  if (!isMulti || !isExp) return null;
+                  const isAll = Boolean(showAllDates[dKey]);
+                  const isRed = r.tone === "red";
+                  const cap = isAll ? r.dates.length : 24;
+                  const shown = r.dates.slice(0, cap);
+                  const remain = r.dates.length - shown.length;
+                  return (
                     <div
+                      key={`${dKey}-panel`}
                       style={{
                         marginTop: 6,
                         padding: "9px 10px",
@@ -2925,12 +3020,12 @@ const His01ItemRow: React.FC<{
                         </button>
                       )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                  );
+                })}
+              </>
+            )}
 
-            {item.tipCallout && (
+            {showTipCallout && item.tipCallout && (
               <div
                 style={{
                   marginTop: 6,
@@ -3004,12 +3099,12 @@ const His01ItemRow: React.FC<{
           {item.actionTip && (
             <span
               style={{
-                padding: "4px 9px",
-                borderRadius: 6,
+                padding: "2px 9px",
+                borderRadius: 999,
                 border: "1px solid #E2E8F0",
-                background: "#FFFFFF",
-                color: "#334155",
-                fontSize: 12,
+                background: "#F8FAFC",
+                color: "#64748B",
+                fontSize: 11.5,
                 fontWeight: 500,
                 whiteSpace: "nowrap"
               }}
@@ -3208,9 +3303,9 @@ const disabledExecBtnStyle: React.CSSProperties = {
   fontSize: 13,
   fontWeight: 600,
   cursor: "not-allowed",
-  border: "1px solid #FECACA",
-  background: "#FEF2F2",
-  color: "#FCA5A5"
+  border: "1px solid #E2E8F0",
+  background: "#F1F5F9",
+  color: "#94A3B8"
 };
 
 function pillStyle(bg: string, color: string, border = "transparent"): React.CSSProperties {

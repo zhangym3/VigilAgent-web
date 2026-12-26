@@ -86,6 +86,7 @@ export interface His01GateItem {
   summary: string;
   metaLine?: string;
   ranges: His01DateRange[];
+  extraNotes?: string[];
   tipCallout?: string;
   exemptionNote?: string;
   policyMemo?: string;
@@ -107,6 +108,7 @@ export interface His01GateGroup {
   actionLabel: string;
   actionKind: "workbench" | "his";
   desc: string;
+  groupTip?: string;
   items: His01GateItem[];
 }
 
@@ -493,11 +495,13 @@ export function buildHis01ViewModel(
 
             let summary = formatSingleClause(rawDetail, termName, field) || "未通过校验";
             let ranges: His01DateRange[] = [];
+            let extraNotes: string[] = [];
             let badgeExtra = "";
             let tipCallout = "";
             if (field === "OutAmount" && /异常[：:]/.test(rawDetail)) {
               const parsed = parseFixedStayRanges(rawDetail, termName, out);
               ranges = parsed.ranges;
+              extraNotes = parsed.extraNotes;
               badgeExtra = parsed.badgeExtra;
               tipCallout = parsed.tipCallout;
               summary = parsed.summary;
@@ -511,6 +515,7 @@ export function buildHis01ViewModel(
               badgeExtra: badgeExtra || undefined,
               summary,
               ranges,
+              extraNotes: extraNotes.length > 0 ? extraNotes : undefined,
               tipCallout: tipCallout || undefined,
               exemptionNote: extraExemption || undefined,
               policyMemo: policyMemo || undefined,
@@ -635,6 +640,7 @@ export function buildHis01ViewModel(
     const items = bucketItems[meta.id];
     if (items.length === 0) continue;
     const grpSev: "block" | "warn" = items.some((x) => x.severity === "block") ? "block" : "warn";
+    const groupTip = items.find((x) => x.tipCallout)?.tipCallout;
     groups.push({
       id: meta.id,
       title: meta.title,
@@ -643,6 +649,7 @@ export function buildHis01ViewModel(
       actionLabel: meta.actionLabel,
       actionKind: meta.actionKind,
       desc: meta.desc,
+      groupTip,
       items
     });
   }
