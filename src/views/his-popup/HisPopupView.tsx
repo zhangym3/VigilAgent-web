@@ -166,11 +166,12 @@ function getResultBadge(result: number | undefined): {
   };
 }
 
-function formatPayType(payType: string | undefined): string {
-  if (payType === "1") return "甲类";
-  if (payType === "2") return "乙类";
-  if (payType === "3") return "丙类";
-  return payType || "-";
+function formatPayType(payType: string | undefined): string | null {
+  const s = String(payType || "").trim();
+  if (!s) return null;
+  // Numeric codes from HIS `PayType` (e.g. "3" fallback when SelfPayFlag="1") are ambiguous and must NOT be mislabeled as "丙类"
+  if (s.includes("甲") || s.includes("乙") || s.includes("丙")) return s;
+  return null;
 }
 
 function initialSelfPay(it: PopupDetailItem): boolean {
@@ -856,14 +857,19 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           background: "#FFFFFF",
           borderBottom: "1px solid #E2E8F0",
           padding: "10px 16px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          flexWrap: "wrap",
           boxShadow: "0 1px 3px rgba(15,23,42,.04)"
         }}
       >
+        <div
+          style={{
+            ...innerContainerStyle,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap"
+          }}
+        >
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           <span
             style={{
@@ -946,14 +952,15 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             })}
           </div>
         )}
+        </div>
       </header>
 
       {/* Notice / Blocking Feedback Banner */}
       {notice && (
+        <div style={{ flexShrink: 0, padding: "10px 16px 0" }}>
         <div
           style={{
-            flexShrink: 0,
-            margin: "10px 16px 0",
+            ...innerContainerStyle,
             padding: "9px 14px",
             borderRadius: 8,
             fontSize: 12.5,
@@ -1009,6 +1016,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             </button>
           </div>
         </div>
+        </div>
       )}
 
       {/* 2. Scrollable Middle Area */}
@@ -1017,12 +1025,17 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           flex: 1,
           minHeight: 0,
           overflowY: "auto",
-          padding: 14,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12
+          padding: 16
         }}
       >
+        <div
+          style={{
+            ...innerContainerStyle,
+            display: "flex",
+            flexDirection: "column",
+            gap: 12
+          }}
+        >
         {loading && (
           <div style={cardStyle}>正在加载当次校验结果...</div>
         )}
@@ -1135,9 +1148,10 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                 >
                   待处理阻断与警示明细（共 {abnormalRows.length} 项）
                 </div>
-                {abnormalRows.map((r) => (
+                {abnormalRows.map((r, rIdx) => (
                   <PopupItemRow
                     key={r._rowKey}
+                    index={rIdx + 1}
                     row={r}
                     showRuleInfo
                     readOnly
@@ -1248,7 +1262,8 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                       const allGrpSp = grpSpCount === g.items.length;
                       const isExp = expandedGroups[g.key] !== false;
                       const showAll = Boolean(showAllInGroup[g.key]);
-                      const visibleItems = showAll ? g.items : g.items.slice(0, GROUP_COLLAPSE_LIMIT);
+                      const collapseLimit = groups.length === 1 ? 15 : GROUP_COLLAPSE_LIMIT;
+                      const visibleItems = showAll ? g.items : g.items.slice(0, collapseLimit);
                       const hiddenCount = Math.max(0, g.items.length - visibleItems.length);
                       const policyOpen = Boolean(expandedPolicy[g.key]);
 
@@ -1409,9 +1424,10 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                           {/* Group Items */}
                           {isExp && (
                             <div>
-                              {visibleItems.map((it) => (
+                              {visibleItems.map((it, itIdx) => (
                                 <PopupItemRow
                                   key={it._rowKey}
+                                  index={itIdx + 1}
                                   row={it}
                                   showRuleInfo={false}
                                   readOnly={false}
@@ -1441,7 +1457,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                                   ▼ 展开其余 {hiddenCount} 项（共 {g.items.length} 项）
                                 </button>
                               ) : (
-                                g.items.length > GROUP_COLLAPSE_LIMIT && (
+                                g.items.length > collapseLimit && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1458,7 +1474,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                                       cursor: "pointer"
                                     }}
                                   >
-                                    ▲ 仅显示前 {GROUP_COLLAPSE_LIMIT} 项
+                                    ▲ 仅显示前 {collapseLimit} 项
                                   </button>
                                 )
                               )}
@@ -1470,9 +1486,10 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                   </div>
                 ) : (
                   <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
-                    {filteredRows.map((r) => (
+                    {filteredRows.map((r, rIdx) => (
                       <PopupItemRow
                         key={r._rowKey}
+                        index={rIdx + 1}
                         row={r}
                         showRuleInfo
                         readOnly={false}
@@ -1540,6 +1557,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             )}
           </>
         )}
+        </div>
       </main>
 
       {/* 3. Fixed Bottom Decision Footer */}
@@ -1549,14 +1567,19 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           background: "#FFFFFF",
           borderTop: "1px solid #E2E8F0",
           padding: "10px 16px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          flexWrap: "wrap",
           boxShadow: "0 -2px 8px rgba(15,23,42,.04)"
         }}
       >
+        <div
+          style={{
+            ...innerContainerStyle,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap"
+          }}
+        >
         {route === "HIS01" || route === "HIS99" ? (
           <div style={{ fontSize: 12, color: route === "HIS99" ? "#991B1B" : isHis01HardBlocked ? "#B91C1C" : "#475569", fontWeight: 500 }}>
             {route === "HIS99"
@@ -1619,24 +1642,27 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             {route === "HIS01" || route === "HIS99" ? "返回处理 (Esc)" : "返回修改医嘱 (Esc)"}
           </button>
         </div>
+        </div>
       </footer>
     </div>
   );
 };
 
 const PopupItemRow: React.FC<{
+  index: number;
   row: EditableRow;
   showRuleInfo: boolean;
   readOnly: boolean;
   highlighted: boolean;
   onToggleSelfPay: (val: boolean) => void;
   onReasonChange: (val: string) => void;
-}> = ({ row, showRuleInfo, readOnly, highlighted, onToggleSelfPay, onReasonChange }) => {
+}> = ({ index, row, showRuleInfo, readOnly, highlighted, onToggleSelfPay, onReasonChange }) => {
   const badge = getResultBadge(row.Result);
   const amtCents = getRowAmountCents(row);
   const unitPriceStr = fmtUnitPrice(row.Price);
   const qtyNum = toNum(row.Amount);
   const showQtyPrice = unitPriceStr !== null && qtyNum !== null && qtyNum > 0;
+  const payTypeLabel = formatPayType(row.PayType ?? row.payType);
 
   return (
     <div
@@ -1662,12 +1688,20 @@ const PopupItemRow: React.FC<{
       >
         <div style={{ display: "flex", alignItems: "flex-start", gap: 9, flex: 1, minWidth: 220 }}>
           {!readOnly ? (
-            <input
-              type="checkbox"
-              checked={row._selfPay}
-              onChange={(e) => onToggleSelfPay(e.target.checked)}
-              style={{ marginTop: 3, width: 15, height: 15, accentColor: "#7C3AED", cursor: "pointer", flexShrink: 0 }}
-            />
+            <span
+              className="va-popup-tab"
+              style={{
+                width: 22,
+                textAlign: "center",
+                fontSize: 12,
+                color: "#94A3B8",
+                fontWeight: 500,
+                paddingTop: 2,
+                flexShrink: 0
+              }}
+            >
+              {index}
+            </span>
           ) : (
             <span style={{ ...pillStyle(badge.bg, badge.color, badge.border), flexShrink: 0, marginTop: 1 }}>
               {badge.label}
@@ -1681,17 +1715,19 @@ const PopupItemRow: React.FC<{
               <span style={{ fontWeight: 600, fontSize: 13, color: "#0F172A" }}>
                 {row.Name || row.ItemName || "-"}
               </span>
-              <span
-                style={{
-                  fontSize: 11.5,
-                  color: "#475569",
-                  background: "#F1F5F9",
-                  padding: "0 6px",
-                  borderRadius: 4
-                }}
-              >
-                {formatPayType(row.PayType ?? row.payType)}
-              </span>
+              {payTypeLabel && (
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    color: "#475569",
+                    background: "#F1F5F9",
+                    padding: "0 6px",
+                    borderRadius: 4
+                  }}
+                >
+                  {payTypeLabel}
+                </span>
+              )}
               <span style={{ fontSize: 11.5, color: "#94A3B8", fontFamily: "ui-monospace, Consolas, monospace" }}>
                 {row.ItemCode || row.Code || "-"}
               </span>
@@ -1724,12 +1760,16 @@ const PopupItemRow: React.FC<{
             )}
           </div>
           {!readOnly && (
-            <label
+            <button
+              type="button"
+              onClick={() => onToggleSelfPay(!row._selfPay)}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: 4,
-                padding: "4px 10px",
+                gap: 5,
+                padding: "5px 11px",
+                minWidth: 86,
+                justifyContent: "center",
                 borderRadius: 6,
                 fontSize: 12,
                 fontWeight: 600,
@@ -1738,23 +1778,17 @@ const PopupItemRow: React.FC<{
                 whiteSpace: "nowrap",
                 border: `1px solid ${row._selfPay ? "#6D28D9" : "#CBD5E1"}`,
                 background: row._selfPay ? "#7C3AED" : "#FFFFFF",
-                color: row._selfPay ? "#FFFFFF" : "#475569"
+                color: row._selfPay ? "#FFFFFF" : "#334155"
               }}
             >
-              <input
-                type="checkbox"
-                checked={row._selfPay}
-                onChange={(e) => onToggleSelfPay(e.target.checked)}
-                style={{ display: "none" }}
-              />
-              <span>{row._selfPay ? "✓ 自费" : "转自费"}</span>
-            </label>
+              <span>{row._selfPay ? "✓ 已转自费" : "☐ 转自费"}</span>
+            </button>
           )}
         </div>
       </div>
 
       {!readOnly && showRuleInfo && (
-        <div style={{ paddingLeft: 24, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ paddingLeft: 31, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <input
             value={row._reason}
             onChange={(e) => onReasonChange(e.target.value)}
@@ -1775,6 +1809,12 @@ const PopupItemRow: React.FC<{
       )}
     </div>
   );
+};
+
+const innerContainerStyle: React.CSSProperties = {
+  width: "100%",
+  maxWidth: 1200,
+  margin: "0 auto"
 };
 
 const cardStyle: React.CSSProperties = {
