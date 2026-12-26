@@ -519,11 +519,29 @@ export const AuditWorkbench: React.FC<{
       }
     ) => {
       if (!wb?.encounter.id || findingIds.length === 0) return;
+      let effFindingIds = findingIds;
+      if (action === "self_pay") {
+        const ifaceIds = new Set<number>();
+        for (const f of wb.findings || []) {
+          const ic = String(f.item_code || "");
+          if (ic.startsWith("IFACE_") || ic === "ENCOUNTER") {
+            const fids = f.finding_ids && f.finding_ids.length > 0 ? f.finding_ids : [f.id];
+            for (const id of fids) ifaceIds.add(id);
+          }
+        }
+        if (ifaceIds.size > 0) {
+          effFindingIds = findingIds.filter((id) => !ifaceIds.has(id));
+          if (effFindingIds.length === 0) {
+            setErr("接口级门禁事件（如 IFACE_1010）不属于可转自费的收费项目，请先处理对应门禁项后重新校验。");
+            return;
+          }
+        }
+      }
       setBusy(action);
       setErr("");
       try {
         const expectedStatuses: Record<string, string> = {};
-        const targetIdSet = new Set(findingIds);
+        const targetIdSet = new Set(effFindingIds);
         for (const f of wb.findings || []) {
           const fids = f.finding_ids && f.finding_ids.length > 0 ? f.finding_ids : [f.id];
           const st = f.appeal?.status || "none";
@@ -546,7 +564,7 @@ export const AuditWorkbench: React.FC<{
             method: "POST",
             body: JSON.stringify({
               encounter_id: wb.encounter.id,
-              finding_ids: findingIds.slice(0, 500),
+              finding_ids: effFindingIds.slice(0, 500),
               action,
               doctor_reason: opts?.doctorReason?.trim() || null,
               auditor_comment: opts?.auditorComment?.trim() || null,

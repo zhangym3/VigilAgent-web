@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { DrgAppliesInlinePanel, SpecialApprovalsInlinePanel } from "./WorkbenchCategoryPanels";
 import { PaginationBar } from "../../components/PaginationBar";
+import { buildHis01ViewModel } from "../his-popup/his01Model";
 import {
   APPEAL_STATUS_LABEL,
   AuditEventItem,
@@ -44,6 +45,39 @@ import {
   summarizeViolationAmountBasis,
 } from "./auditTypes";
 import type { DrawerTab } from "./EvidenceDrawer";
+
+function formatIfaceSingleClause(rawClause: string, termName?: string, field?: string): string {
+  const clause = String(rawClause || "").trim();
+  if (!clause) return "";
+  const effTerm = String(termName || "").trim();
+  const effField = String(field || "").trim();
+  let body = clause;
+  const colonIdx = clause.indexOf("：");
+  const openParenIdx = clause.search(/[（(]/);
+  let prefixTerm = effTerm;
+  const hasTopLevelPrefix = colonIdx > 0 && colonIdx < 24 && (openParenIdx === -1 || colonIdx < openParenIdx);
+  if (hasTopLevelPrefix) {
+    const maybePrefix = clause.slice(0, colonIdx).trim();
+    if (!prefixTerm) prefixTerm = maybePrefix;
+    body = clause.slice(colonIdx + 1).trim();
+  }
+  if (
+    (effField === "POutState" || prefixTerm.includes("完成预出院前费用审核") || clause.includes("完成预出院前费用审核")) &&
+    /actual\s*=\s*['"]?1['"]?\s*等于\s*['"]?2['"]?/i.test(body)
+  ) {
+    return "住院科室尚未完成预出院前费用审核";
+  }
+  if ((effField === "OutSettlement" || prefixTerm.includes("出院结算")) && /actual\s*=\s*['"]?1['"]?/i.test(body)) {
+    return "尚未完成出院结算审核";
+  }
+  if ((effField === "OutDepartment" || prefixTerm.includes("转科前费用审核")) && /actual\s*=\s*['"]?1['"]?/i.test(body)) {
+    return "尚未完成转科前费用审核";
+  }
+  if (/^物价-(?:护理|诊查|诊察|床位|医疗废物处置)费合规$/.test(prefixTerm) && /^(?:护理|诊查|诊察|床位|医疗废物处置)费异常/.test(body)) {
+    return body;
+  }
+  return clause;
+}
 
 interface FindingListPanelProps {
   wb: WorkbenchData | null;
@@ -1446,6 +1480,42 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               ? { label: "AI辅助线索", cls: "pill-purple" }
                               : SEVERITY_META[f.severity] || { label: f.severity || "警示", cls: "pill-amber" };
                   const hitCnt = f.hit_count || 1;
+                  const isIfaceFinding =
+                    !isPreOrderView &&
+                    (String(f.item_code || "").startsWith("IFACE_") || String(f.item_code || "") === "ENCOUNTER");
+                  const ifaceModel =
+                    isIfaceFinding && f.eval_trace && typeof f.eval_trace === "object" && "trace" in f.eval_trace
+                      ? buildHis01ViewModel(
+                          {
+                            Result: isBlockingSeverity(f.severity) ? 0 : 2,
+                            CanDischarge: isBlockingSeverity(f.severity) ? false : null,
+                            ResultList: [
+                              {
+                                rule_code: f.rule_code,
+                                rule_name: f.rule_name,
+                                item_code: f.item_code,
+                                item_name: f.item_name,
+                                rule_memo: f.rule_memo,
+                                insur_memo: f.insur_memo,
+                                eval_trace: f.eval_trace as { trace?: Record<string, unknown> }
+                              }
+                            ]
+                          },
+                          [
+                            {
+                              _rowKey: String(f.id),
+                              ItemCode: f.item_code || undefined,
+                              ItemName: f.item_name || undefined,
+                              Result: isBlockingSeverity(f.severity) ? 0 : 2,
+                              Rule: f.rule_code || undefined,
+                              RuleName: f.rule_name || undefined,
+                              Message: f.rule_memo || undefined,
+                              InsurMemo: f.insur_memo || undefined
+                            }
+                          ],
+                          formatIfaceSingleClause
+                        )
+                      : null;
                   const traceInfo = summarizeEvalTrace(
                     f.eval_trace,
                     f.rule_memo,
@@ -1728,11 +1798,63 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                             cursor: "pointer",
                           }}
                         >
-                          {traceInfo.summaryText}
+                          {ifaceModel && ifaceModel.allItems.length > 0 ? (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              {ifaceModel.allItems.map((gi) => (
+                                <div key={gi.id} style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "0 5px",
+                                      borderRadius: 4,
+                                      background: gi.severity === "block" ? "#FEE2E2" : "#FEF3C7",
+                                      color: gi.severity === "block" ? "#B91C1C" : "#92400E",
+                                      fontSize: 10.5,
+                                      fontWeight: 700,
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    {gi.name}
+                                  </span>
+                                  {gi.ranges.length > 0 ? (
+                                    <span className="tabular" style={{ color: "#1E293B" }}>
+                                      {gi.ranges
+                                        .map((r) => `${r.label} ${r.start === r.end ? r.start : `${r.start}~${r.end}`}（共${r.count}${r.unit}）`)
+                                        .join("；")}
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: "#1E293B" }}>{gi.summary}</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            traceInfo.summaryText
+                          )}
                         </button>
 
                         {/* Zone 3: Amount & Single-Click Actions */}
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          {isIfaceFinding ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenDrawer(f, "rule")}
+                              style={{
+                                marginRight: 4,
+                                padding: "5px 9px",
+                                borderRadius: 6,
+                                border: "1px dashed #CBD5E1",
+                                background: "#F8FAFC",
+                                color: "#2563EB",
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              门禁明细 ›
+                            </button>
+                          ) : (
                           <button
                             type="button"
                             onClick={() => onOpenDrawer(f, "insur")}
@@ -1778,6 +1900,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               )}
                             </span>
                           </button>
+                          )}
                           {isPreOrderView && f.audit_run_id && onOpenPreOrderRunDetail && (
                             <button
                               type="button"
@@ -1889,15 +2012,17 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                                   通过
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
-                                disabled={Boolean(busy)}
-                                onClick={() => onSingleAction(f, "self_pay")}
-                              >
-                                转自费
-                              </button>
+                              {!isIfaceFinding && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                                  disabled={Boolean(busy)}
+                                  onClick={() => onSingleAction(f, "self_pay")}
+                                >
+                                  转自费
+                                </button>
+                              )}
                               {(apStatus === "appealing" || apStatus === "dept_approved") && (
                                 <button
                                   type="button"
@@ -1913,15 +2038,17 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           )}
                           {!isPreOrderView && !f.is_written_off && role === "doctor" && (
                             <>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
-                                disabled={Boolean(busy)}
-                                onClick={() => onSingleAction(f, "self_pay")}
-                              >
-                                转自费
-                              </button>
+                              {!isIfaceFinding && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                                  disabled={Boolean(busy)}
+                                  onClick={() => onSingleAction(f, "self_pay")}
+                                >
+                                  转自费
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="btn btn-sm"
