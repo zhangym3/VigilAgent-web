@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
+import {
+  buildHis01ViewModel,
+  type His01GateGroup,
+  type His01GateItem,
+  type His01OpenPreOrderItem
+} from "./his01Model";
 
 export type HisPopupRouteName = "HIS01" | "HIS02" | "HIS03" | "HIS99";
 
@@ -86,6 +92,12 @@ interface PopupSnapshot {
   CanDischarge?: boolean | null;
   BlockingItems?: string[];
   HitCount?: number;
+  AdmitTime?: string;
+  OutTime?: string;
+  StayDays?: number | null;
+  MaxChargeDate?: string;
+  OpenPreOrderCount?: number;
+  OpenPreOrderItems?: His01OpenPreOrderItem[];
   Detail?: PopupDetailItem[];
   ResultList?: PopupResultItem[];
 }
@@ -457,6 +469,17 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedBusiNo, setCopiedBusiNo] = useState(false);
+  const [copiedVisitNo, setCopiedVisitNo] = useState(false);
+
+  // HIS01-specific UI state
+  const [his01Filter, setHis01Filter] = useState<"all" | "block" | "warn" | "passed">("all");
+  const [his01ViewMode, setHis01ViewMode] = useState<"grouped" | "flat">("grouped");
+  const [his01Keyword, setHis01Keyword] = useState("");
+  const [his01ExpandedGroups, setHis01ExpandedGroups] = useState<Record<string, boolean>>({});
+  const [his01ExpandedMemo, setHis01ExpandedMemo] = useState<Record<string, boolean>>({});
+  const [his01ExpandedDates, setHis01ExpandedDates] = useState<Record<string, boolean>>({});
+  const [his01ShowAllDates, setHis01ShowAllDates] = useState<Record<string, boolean>>({});
+  const [his01PassedOpen, setHis01PassedOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -470,6 +493,14 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
       setShowAllInGroup({});
       setExpandedPolicy({});
       setHighlightRowKey(null);
+      setHis01Filter("all");
+      setHis01ViewMode("grouped");
+      setHis01Keyword("");
+      setHis01ExpandedGroups({});
+      setHis01ExpandedMemo({});
+      setHis01ExpandedDates({});
+      setHis01ShowAllDates({});
+      setHis01PassedOpen(false);
       if (!busiNo || !ticket) {
         setErrorMsg("缺少校验流水号或访问票据参数（BusiNo / t）");
         setLoading(false);
@@ -609,6 +640,60 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
 
   const isHis01HardBlocked =
     route === "HIS01" && (snapshot?.Result === 0 || snapshot?.CanDischarge === false);
+
+  const his01Model = useMemo(
+    () => (route === "HIS01" ? buildHis01ViewModel(snapshot, abnormalRows, formatSingleClause) : null),
+    [route, snapshot, abnormalRows]
+  );
+
+  const his01FilteredGroups = useMemo<His01GateGroup[]>(() => {
+    if (!his01Model || his01Filter === "passed") return [];
+    const kw = his01Keyword.trim().toLowerCase();
+    return his01Model.groups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((it) => {
+          if (his01Filter === "block" && it.severity !== "block") return false;
+          if (his01Filter === "warn" && it.severity !== "warn") return false;
+          if (!kw) return true;
+          const hay = [
+            g.title,
+            g.ruleCode,
+            it.name,
+            it.code,
+            it.summary,
+            it.badgeExtra,
+            it.metaLine,
+            it.rawTrace,
+            ...it.ranges.map((r) => `${r.label} ${r.start} ${r.end}`)
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(kw);
+        })
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [his01Model, his01Filter, his01Keyword]);
+
+  const his01FlatItems = useMemo<His01GateItem[]>(
+    () => his01FilteredGroups.flatMap((g) => g.items),
+    [his01FilteredGroups]
+  );
+
+  const his01PassedGrouped = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const p of his01Model?.passedItems || []) {
+      const arr = map.get(p.group);
+      if (arr) arr.push(p.label);
+      else map.set(p.group, [p.label]);
+    }
+    return Array.from(map.entries());
+  }, [his01Model]);
+
+  const his01AllGroupsExpanded =
+    his01FilteredGroups.length > 0 &&
+    his01FilteredGroups.every((g) => his01ExpandedGroups[g.id] !== false);
 
   const updateRow = useCallback((rowKey: string, patch: Partial<EditableRow>) => {
     setRows((prev) => prev.map((r) => (r._rowKey === rowKey ? { ...r, ...patch } : r)));
@@ -802,6 +887,16 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
     void navigator.clipboard?.writeText(busiNo).then(() => {
       setCopiedBusiNo(true);
       setTimeout(() => setCopiedBusiNo(false), 1800);
+    });
+  };
+
+  const handleCopyVisitNo = () => {
+    const vn = snapshot?.VisitNo;
+    if (!vn) return;
+    void navigator.clipboard?.writeText(vn).then(() => {
+      setCopiedVisitNo(true);
+      setNotice({ kind: "ok", text: `已复制就诊号 ${vn}，请在智医审工作台搜索并处理对应门禁项。` });
+      setTimeout(() => setCopiedVisitNo(false), 1800);
     });
   };
 
@@ -1021,14 +1116,24 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             flexWrap: "wrap"
           }}
         >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
           <span
             style={{
               width: 4,
-              height: 28,
+              height: route === "HIS01" && his01Model?.period ? 46 : 28,
               borderRadius: 4,
-              background: isHis01HardBlocked || route === "HIS99" ? "#DC2626" : "#4F46E5",
-              flexShrink: 0
+              background:
+                route === "HIS01" && his01Model
+                  ? his01Model.statusKind === "block"
+                    ? "#DC2626"
+                    : his01Model.statusKind === "pass"
+                      ? "#059669"
+                      : "#D97706"
+                  : isHis01HardBlocked || route === "HIS99"
+                    ? "#DC2626"
+                    : "#4F46E5",
+              flexShrink: 0,
+              marginTop: route === "HIS01" ? 2 : 0
             }}
           />
           <div style={{ minWidth: 0 }}>
@@ -1036,19 +1141,58 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
               <strong style={{ fontSize: 15, color: "#0F172A", whiteSpace: "nowrap" }}>
                 智医审 · {titleSuffix}
               </strong>
-              <span
-                style={{
-                  fontSize: 11.5,
-                  color: "#475569",
-                  background: "#F1F5F9",
-                  padding: "1px 7px",
-                  borderRadius: 5,
-                  fontFamily: "ui-monospace, Consolas, monospace"
-                }}
-              >
-                {busiNo || "-"}
-              </span>
-              {!loading && !errorMsg && abnormalRows.length === 0 && route !== "HIS99" && (
+              {route === "HIS01" && busiNo ? (
+                <button
+                  type="button"
+                  onClick={handleCopyBusiNo}
+                  title="点击复制流水号"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 11.5,
+                    color: "#334155",
+                    background: "#F1F5F9",
+                    border: "1px solid #E2E8F0",
+                    padding: "1px 7px",
+                    borderRadius: 5,
+                    fontFamily: "ui-monospace, Consolas, monospace",
+                    cursor: "pointer"
+                  }}
+                >
+                  <span>{busiNo}</span>
+                  {copiedBusiNo ? <Check size={11} color="#059669" /> : <Copy size={11} color="#94A3B8" />}
+                </button>
+              ) : (
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    color: "#475569",
+                    background: "#F1F5F9",
+                    padding: "1px 7px",
+                    borderRadius: 5,
+                    fontFamily: "ui-monospace, Consolas, monospace"
+                  }}
+                >
+                  {busiNo || "-"}
+                </span>
+              )}
+              {!loading && !errorMsg && route === "HIS01" && his01Model && (
+                <span
+                  style={pillStyle(
+                    his01Model.statusKind === "block"
+                      ? "#DC2626"
+                      : his01Model.statusKind === "pass"
+                        ? "#059669"
+                        : "#D97706",
+                    "#FFFFFF",
+                    "transparent"
+                  )}
+                >
+                  {his01Model.statusLabel}
+                </span>
+              )}
+              {!loading && !errorMsg && abnormalRows.length === 0 && route !== "HIS99" && route !== "HIS01" && (
                 <span style={pillStyle("#ECFDF5", "#047857", "#A7F3D0")}>通过检查</span>
               )}
             </div>
@@ -1064,18 +1208,162 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                   marginTop: 2
                 }}
               >
-                {patInfoParts.map((part, idx) => (
-                  <span key={idx} style={{ whiteSpace: "nowrap" }}>
-                    {part}
+                {patInfoParts.map((part, idx) => {
+                  const isVisit = route === "HIS01" && snapshot?.VisitNo && part.startsWith("就诊号 ");
+                  if (isVisit) {
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={handleCopyVisitNo}
+                        title="点击复制就诊号"
+                        style={{
+                          border: 0,
+                          background: "transparent",
+                          padding: 0,
+                          fontSize: 12,
+                          color: copiedVisitNo ? "#059669" : "#64748B",
+                          fontFamily: "ui-monospace, Consolas, monospace",
+                          cursor: "pointer",
+                          whiteSpace: "nowrap"
+                        }}
+                      >
+                        {copiedVisitNo ? `已复制 ${snapshot?.VisitNo}` : part}
+                      </button>
+                    );
+                  }
+                  return (
+                    <span key={idx} style={{ whiteSpace: "nowrap" }}>
+                      {part}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {!loading && !errorMsg && route === "HIS01" && his01Model?.period && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, marginTop: 4 }}>
+                <span
+                  className="va-popup-tab"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    flexWrap: "wrap",
+                    padding: "2px 8px",
+                    borderRadius: 5,
+                    background: "#F1F5F9",
+                    color: "#334155"
+                  }}
+                >
+                  <span style={{ color: "#64748B" }}>核验周期</span>
+                  {his01Model.period.admit && (
+                    <strong style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
+                      {his01Model.period.admit}
+                    </strong>
+                  )}
+                  {his01Model.period.admit && his01Model.period.out && (
+                    <span style={{ color: "#94A3B8" }}>→</span>
+                  )}
+                  {his01Model.period.out && (
+                    <strong style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
+                      {his01Model.period.out}
+                    </strong>
+                  )}
+                  {his01Model.period.days !== null && (
+                    <span style={{ color: "#64748B" }}>（住院 {his01Model.period.days} 日）</span>
+                  )}
+                </span>
+                {his01Model.period.warnHint && (
+                  <span
+                    style={{
+                      padding: "2px 8px",
+                      borderRadius: 5,
+                      background: "#FFFBEB",
+                      border: "1px solid #FDE68A",
+                      color: "#92400E",
+                      fontWeight: 500
+                    }}
+                  >
+                    ⚠ {his01Model.period.warnHint}
                   </span>
-                ))}
+                )}
               </div>
             )}
           </div>
         </div>
 
         {/* Clickable Severity Filter Pills */}
-        {!loading && !errorMsg && abnormalRows.length > 0 && route !== "HIS99" && (
+        {!loading && !errorMsg && route === "HIS01" && his01Model && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            {[
+              {
+                key: "all" as const,
+                label: `全部 ${his01Model.allItems.length}`,
+                show: true,
+                activeBg: "#0F172A",
+                idleBg: "#F1F5F9",
+                idleColor: "#334155",
+                idleBorder: "#CBD5E1"
+              },
+              {
+                key: "block" as const,
+                label: `阻断 ${his01Model.blockCount}`,
+                show: his01Model.blockCount > 0,
+                activeBg: "#DC2626",
+                idleBg: "#FEF2F2",
+                idleColor: "#B91C1C",
+                idleBorder: "#FECACA"
+              },
+              {
+                key: "warn" as const,
+                label: `警示 ${his01Model.warnCount}`,
+                show: his01Model.warnCount > 0,
+                activeBg: "#D97706",
+                idleBg: "#FFFBEB",
+                idleColor: "#B45309",
+                idleBorder: "#FDE68A"
+              },
+              {
+                key: "passed" as const,
+                label: `已通过 ${his01Model.passedItems.length}`,
+                show: his01Model.passedItems.length > 0,
+                activeBg: "#059669",
+                idleBg: "#ECFDF5",
+                idleColor: "#047857",
+                idleBorder: "#A7F3D0"
+              }
+            ]
+              .filter((p) => p.show)
+              .map((pl) => {
+                const active = his01Filter === pl.key;
+                return (
+                  <button
+                    key={pl.key}
+                    type="button"
+                    onClick={() => {
+                      setHis01Filter(pl.key);
+                      if (pl.key === "passed") setHis01PassedOpen(true);
+                    }}
+                    className="va-popup-tab"
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      border: `1px solid ${active ? pl.activeBg : pl.idleBorder}`,
+                      background: active ? pl.activeBg : pl.idleBg,
+                      color: active ? "#FFFFFF" : pl.idleColor,
+                      whiteSpace: "nowrap"
+                    }}
+                  >
+                    {pl.label}
+                  </button>
+                );
+              })}
+          </div>
+        )}
+        {!loading && !errorMsg && abnormalRows.length > 0 && route !== "HIS99" && route !== "HIS01" && (
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             {filterPills.map((pl) => {
               const active = sevFilter === pl.key;
@@ -1243,165 +1531,378 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           </div>
         )}
 
-        {!loading && !errorMsg && route === "HIS01" && (
+        {!loading && !errorMsg && route === "HIS01" && his01Model && (
           <>
-            <div
-              style={{
-                ...cardStyle,
-                borderColor: isHis01HardBlocked ? "#FCA5A5" : snapshot?.Result === 1 ? "#86EFAC" : "#FCD34D",
-                background: isHis01HardBlocked ? "#FEF2F2" : snapshot?.Result === 1 ? "#F0FDF4" : "#FFFBEB"
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span
-                    style={pillStyle(
-                      isHis01HardBlocked ? "#DC2626" : snapshot?.Result === 1 ? "#059669" : "#D97706",
-                      "#FFFFFF",
-                      "transparent"
-                    )}
+            {/* Toolbar (matches HIS02/HIS03) */}
+            {his01Model.groups.length > 0 && his01Filter !== "passed" && (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                <div style={{ display: "inline-flex", background: "#E2E8F0", padding: 2, borderRadius: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => setHis01ViewMode("grouped")}
+                    style={{
+                      border: 0,
+                      borderRadius: 6,
+                      padding: "5px 12px",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      background: his01ViewMode === "grouped" ? "#FFFFFF" : "transparent",
+                      color: his01ViewMode === "grouped" ? "#4338CA" : "#475569",
+                      boxShadow: his01ViewMode === "grouped" ? "0 1px 2px rgba(15,23,42,.08)" : "none"
+                    }}
                   >
-                    {isHis01HardBlocked ? "禁止办理出院" : snapshot?.Result === 1 ? "通过预出院" : "警示提醒"}
-                  </span>
-                  <strong style={{ fontSize: 14, color: isHis01HardBlocked ? "#7F1D1D" : snapshot?.Result === 1 ? "#14532D" : "#78350F" }}>
-                    {isHis01HardBlocked ? "预出院硬门禁未通过" : snapshot?.Result === 1 ? "当前病案符合出院审核条件" : "请核对以下预出院提示项"}
-                  </strong>
+                    按门禁分类（{his01FilteredGroups.length} 组）
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHis01ViewMode("flat")}
+                    style={{
+                      border: 0,
+                      borderRadius: 6,
+                      padding: "5px 12px",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      background: his01ViewMode === "flat" ? "#FFFFFF" : "transparent",
+                      color: his01ViewMode === "flat" ? "#4338CA" : "#475569",
+                      boxShadow: his01ViewMode === "flat" ? "0 1px 2px rgba(15,23,42,.08)" : "none"
+                    }}
+                  >
+                    全部待办（{his01FlatItems.length} 项）
+                  </button>
                 </div>
-                {snapshot?.WordID && (
-                  <span style={{ fontSize: 12, color: "#64748B" }}>违反规则：{snapshot.WordID}</span>
-                )}
-              </div>
-              <div style={{ fontSize: 13, lineHeight: 1.6, color: "#1E293B" }}>
-                {formatCompoundMessage(snapshot?.Message || snapshot?.Msg || "-")}
-              </div>
-              {Array.isArray(snapshot?.BlockingItems) && snapshot.BlockingItems.length > 0 && (() => {
-                const displayBlockItems = abnormalRows.length > 0
-                  ? snapshot.BlockingItems.filter((bi) => !String(bi || "").startsWith("IFACE_"))
-                  : snapshot.BlockingItems;
-                if (displayBlockItems.length === 0) return null;
-                return (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-                    {displayBlockItems.map((bi, idx) => (
-                      <span key={`${bi}-${idx}`} style={pillStyle("#FFFFFF", "#B91C1C", "#FCA5A5")}>
-                        {bi}
-                      </span>
-                    ))}
-                  </div>
-                );
-              })()}
-            </div>
 
-            {abnormalRows.length > 0 && (
-              <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
-                <div
-                  style={{
-                    padding: "9px 14px",
-                    background: "#F8FAFC",
-                    borderBottom: "1px solid #E2E8F0",
-                    fontSize: 12.5,
-                    fontWeight: 700,
-                    color: "#334155"
-                  }}
-                >
-                  待处理阻断与警示明细（共 {abnormalRows.length} 项）
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <input
+                    type="text"
+                    value={his01Keyword}
+                    onChange={(e) => setHis01Keyword(e.target.value)}
+                    placeholder="搜索门禁 / 规则 / 项目 / 日期..."
+                    style={{
+                      height: 30,
+                      width: 220,
+                      border: "1px solid #CBD5E1",
+                      borderRadius: 8,
+                      padding: "0 10px",
+                      fontSize: 12,
+                      background: "#FFFFFF",
+                      color: "#0F172A"
+                    }}
+                  />
+                  {his01ViewMode === "grouped" && his01FilteredGroups.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !his01AllGroupsExpanded;
+                        const map: Record<string, boolean> = {};
+                        for (const g of his01FilteredGroups) map[g.id] = next;
+                        setHis01ExpandedGroups(map);
+                      }}
+                      style={{
+                        height: 30,
+                        border: "1px solid #CBD5E1",
+                        borderRadius: 8,
+                        padding: "0 10px",
+                        fontSize: 12,
+                        background: "#FFFFFF",
+                        color: "#475569",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap"
+                      }}
+                    >
+                      {his01AllGroupsExpanded ? "全部收起" : "全部展开"}
+                    </button>
+                  )}
                 </div>
-                {abnormalRows.map((r, rIdx) => {
-                  const itemCodeStr = String(r.ItemCode || r.Code || "").trim();
-                  const isIface = itemCodeStr.startsWith("IFACE_");
-                  const failedLeaves = isIface ? extractFailedTraceLeaves(snapshot, r) : [];
-                  if (isIface && failedLeaves.length > 0) {
-                    const badge = getResultBadge(r.Result);
-                    return (
+              </div>
+            )}
+
+            {/* Pass State Card */}
+            {his01Model.allItems.length === 0 ? (
+              <div
+                style={{
+                  ...cardStyle,
+                  borderColor: "#86EFAC",
+                  background: "#F0FDF4",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  flexWrap: "wrap"
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#14532D" }}>
+                    ✓ 当前病案符合全部出院审核条件
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "#166534", marginTop: 3 }}>
+                    预出院流程、床位/护理/诊查费、重点监控药及知情同意书
+                    {his01Model.passedItems.length > 0 ? `共 ${his01Model.passedItems.length} 项` : ""}全部校验通过。
+                  </div>
+                </div>
+                <span style={pillStyle("#059669", "#FFFFFF", "transparent")}>绿灯放行</span>
+              </div>
+            ) : his01Filter !== "passed" && his01FlatItems.length === 0 ? (
+              <div style={{ ...cardStyle, textAlign: "center", color: "#64748B", padding: 32 }}>
+                当前筛选条件下无匹配阻断/警示项。
+              </div>
+            ) : his01Filter !== "passed" && his01ViewMode === "grouped" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {his01FilteredGroups.map((g) => {
+                  const isBlock = g.severity === "block";
+                  const isExp = his01ExpandedGroups[g.id] !== false;
+                  const borderClr = isBlock ? "#FECACA" : "#FCD34D";
+                  const accentClr = isBlock ? "#DC2626" : "#D97706";
+                  const softBg = isBlock ? "#FEF2F2" : "#FFFBEB";
+                  const pillBg = isBlock ? "#FEE2E2" : "#FEF3C7";
+                  const pillColor = isBlock ? "#B91C1C" : "#B45309";
+                  return (
+                    <section
+                      key={g.id}
+                      style={{
+                        background: "#FFFFFF",
+                        border: `1px solid ${borderClr}`,
+                        borderLeft: `4px solid ${accentClr}`,
+                        borderRadius: 10,
+                        overflow: "hidden"
+                      }}
+                    >
                       <div
-                        key={r._rowKey}
                         style={{
-                          borderTop: rIdx > 0 ? "1px solid #F1F5F9" : undefined,
-                          padding: "12px 14px",
+                          padding: "10px 14px",
+                          background: softBg,
                           display: "flex",
-                          flexDirection: "column",
-                          gap: 10
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          flexWrap: "wrap"
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <span style={{ ...pillStyle(badge.bg, badge.color, badge.border), flexShrink: 0 }}>
-                            {badge.label}
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                          <span style={pillStyle(pillBg, pillColor, borderClr)}>
+                            {isBlock ? "禁用" : "警示"}
                           </span>
-                          {r.Rule && (
+                          <strong style={{ fontSize: 13.5, color: "#0F172A" }}>{g.title}</strong>
+                          <span className="va-popup-tab" style={{ fontSize: 12, color: "#64748B" }}>
+                            {g.items.length} 项
+                          </span>
+                          {g.ruleCode && (
                             <span
                               style={{
-                                fontFamily: "ui-monospace, Consolas, monospace",
-                                fontSize: 12,
-                                fontWeight: 700,
+                                fontSize: 11.5,
                                 color: "#475569",
-                                background: "#F1F5F9",
-                                padding: "1px 6px",
-                                borderRadius: 4
+                                background: "rgba(255,255,255,0.85)",
+                                border: "1px solid #E2E8F0",
+                                borderRadius: 4,
+                                padding: "0 6px",
+                                fontFamily: "ui-monospace, Consolas, monospace"
                               }}
                             >
-                              {r.Rule}
+                              {g.ruleCode}
                             </span>
                           )}
-                          <span style={{ fontWeight: 600, fontSize: 13, color: "#0F172A" }}>
-                            {r.RuleName || r.Name || r.ItemName || "-"}
-                          </span>
                         </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 6,
-                            paddingLeft: 8,
-                            borderLeft: "2px solid #FCA5A5"
-                          }}
-                        >
-                          {failedLeaves.map((leaf, lIdx) => (
-                            <div
-                              key={`${leaf.termCode || leaf.termName}-${lIdx}`}
-                              style={{
-                                display: "flex",
-                                alignItems: "baseline",
-                                gap: 8,
-                                flexWrap: "wrap",
-                                fontSize: 12.5,
-                                lineHeight: 1.5
-                              }}
-                            >
-                              <span
-                                style={{
-                                  display: "inline-block",
-                                  padding: "1px 7px",
-                                  borderRadius: 4,
-                                  background: "#FEF2F2",
-                                  border: "1px solid #FECACA",
-                                  color: "#B91C1C",
-                                  fontSize: 11.5,
-                                  fontWeight: 600,
-                                  whiteSpace: "nowrap"
-                                }}
-                              >
-                                {leaf.termName}
-                              </span>
-                              <span style={{ color: "#1E293B" }}>{leaf.detail}</span>
-                            </div>
-                          ))}
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (g.actionKind === "workbench" && snapshot?.VisitNo) {
+                                handleCopyVisitNo();
+                              } else {
+                                setNotice({
+                                  kind: "warn",
+                                  text: `请在 HIS 费用/医嘱界面处理「${g.title}」，完成后重新触发出院审核。`
+                                });
+                              }
+                            }}
+                            style={{
+                              padding: "5px 10px",
+                              borderRadius: 6,
+                              border: `1px solid ${g.actionKind === "workbench" ? "#4F46E5" : "#CBD5E1"}`,
+                              background: g.actionKind === "workbench" ? "#4F46E5" : "#FFFFFF",
+                              color: g.actionKind === "workbench" ? "#FFFFFF" : "#334155",
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {g.actionLabel}
+                            {g.actionKind === "workbench" ? " ↗" : ""}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHis01ExpandedGroups((prev) => ({
+                                ...prev,
+                                [g.id]: prev[g.id] === false ? true : false
+                              }))
+                            }
+                            style={{
+                              padding: "5px 9px",
+                              borderRadius: 6,
+                              border: "1px solid #CBD5E1",
+                              background: "#FFFFFF",
+                              color: "#475569",
+                              fontSize: 12,
+                              cursor: "pointer",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {isExp ? "收起 ▲" : "展开 ▾"}
+                          </button>
                         </div>
                       </div>
-                    );
-                  }
-                  return (
-                    <PopupItemRow
-                      key={r._rowKey}
-                      index={rIdx + 1}
-                      row={r}
-                      showRuleInfo
-                      readOnly
-                      highlighted={false}
-                      onToggleSelfPay={() => undefined}
-                      onReasonChange={() => undefined}
-                    />
+                      {isExp && (
+                        <>
+                          <div
+                            style={{
+                              padding: "6px 14px",
+                              background: "#FFFFFF",
+                              borderTop: "1px solid #F1F5F9",
+                              fontSize: 12,
+                              color: "#64748B"
+                            }}
+                          >
+                            {g.desc}
+                          </div>
+                          <div>
+                            {g.items.map((it, i) => (
+                              <His01ItemRow
+                                key={it.id}
+                                index={i + 1}
+                                item={it}
+                                showGroupTag={false}
+                                memoOpen={Boolean(his01ExpandedMemo[it.id])}
+                                onToggleMemo={() =>
+                                  setHis01ExpandedMemo((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
+                                }
+                                expandedDates={his01ExpandedDates}
+                                showAllDates={his01ShowAllDates}
+                                onToggleDates={(dKey) =>
+                                  setHis01ExpandedDates((prev) => ({ ...prev, [dKey]: !prev[dKey] }))
+                                }
+                                onShowAllDates={(dKey) =>
+                                  setHis01ShowAllDates((prev) => ({ ...prev, [dKey]: true }))
+                                }
+                              />
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </section>
                   );
                 })}
               </div>
+            ) : his01Filter !== "passed" ? (
+              <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
+                {his01FlatItems.map((it, i) => (
+                  <His01ItemRow
+                    key={it.id}
+                    index={i + 1}
+                    item={it}
+                    showGroupTag
+                    memoOpen={Boolean(his01ExpandedMemo[it.id])}
+                    onToggleMemo={() =>
+                      setHis01ExpandedMemo((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
+                    }
+                    expandedDates={his01ExpandedDates}
+                    showAllDates={his01ShowAllDates}
+                    onToggleDates={(dKey) =>
+                      setHis01ExpandedDates((prev) => ({ ...prev, [dKey]: !prev[dKey] }))
+                    }
+                    onShowAllDates={(dKey) =>
+                      setHis01ShowAllDates((prev) => ({ ...prev, [dKey]: true }))
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            {/* Collapsible Passed Checks Panel */}
+            {his01Model.passedItems.length > 0 && (
+              <section
+                style={{
+                  background: "#FFFFFF",
+                  border: "1px solid #A7F3D0",
+                  borderRadius: 10,
+                  overflow: "hidden"
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (his01Filter === "passed") {
+                      setHis01Filter("all");
+                      setHis01PassedOpen(false);
+                    } else {
+                      setHis01PassedOpen((v) => !v);
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    border: 0,
+                    padding: "10px 14px",
+                    background: "#ECFDF5",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
+                    cursor: "pointer",
+                    textAlign: "left"
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                    <span style={pillStyle("#D1FAE5", "#047857", "#A7F3D0")}>
+                      ✓ 已通过 {his01Model.passedItems.length} 项
+                    </span>
+                    <span style={{ color: "#065F46", fontWeight: 500 }}>
+                      {his01PassedGrouped.map(([k, arr]) => `${k} ${arr.length} 项`).join("、")}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: "#047857", whiteSpace: "nowrap" }}>
+                    {his01PassedOpen || his01Filter === "passed" ? "收起 ▲" : "展开查看 ▾"}
+                  </span>
+                </button>
+                {(his01PassedOpen || his01Filter === "passed") && (
+                  <div
+                    style={{
+                      padding: "12px 14px",
+                      borderTop: "1px solid #D1FAE5",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 10
+                    }}
+                  >
+                    {his01PassedGrouped.map(([grpName, list]) => (
+                      <div key={grpName} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>
+                          {grpName}（{list.length}）
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {list.map((lbl, idx) => (
+                            <span
+                              key={`${grpName}-${lbl}-${idx}`}
+                              style={{
+                                padding: "2px 8px",
+                                borderRadius: 6,
+                                background: "#ECFDF5",
+                                border: "1px solid #A7F3D0",
+                                color: "#065F46",
+                                fontSize: 12
+                              }}
+                            >
+                              ✓ {lbl}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             )}
           </>
         )}
@@ -1821,13 +2322,50 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             flexWrap: "wrap"
           }}
         >
-        {route === "HIS01" || route === "HIS99" ? (
-          <div style={{ fontSize: 12, color: route === "HIS99" ? "#991B1B" : isHis01HardBlocked ? "#B91C1C" : "#475569", fontWeight: 500 }}>
-            {route === "HIS99"
-              ? "系统校验异常，请复制流水号联系管理员或返回修改医嘱。"
-              : isHis01HardBlocked
-                ? "请先在 HIS 中退费/修改阻断项，或在审签工作台清零事前拦截记录后再办理出院。"
-                : "确认提示后可继续办理或返回修改。"}
+        {route === "HIS01" && his01Model ? (
+          <div
+            className="va-popup-tab"
+            style={{
+              fontSize: 12.5,
+              fontWeight: 500,
+              color:
+                his01Model.statusKind === "block"
+                  ? "#B91C1C"
+                  : his01Model.statusKind === "pass"
+                    ? "#047857"
+                    : "#92400E"
+            }}
+          >
+            {his01Model.statusKind === "block" ? (
+              <>
+                硬门禁拦截：待清零 <strong>{his01Model.blockCount}</strong> 项阻断
+                {his01Model.groups.length > 0
+                  ? `（${his01Model.groups.map((g) => `${g.title} ${g.items.length}`).join(" · ")}）`
+                  : ""}
+                {his01Model.totalAmtCents > 0 && (
+                  <>
+                    {" "}· 涉及金额 <strong style={{ color: "#0F172A" }}>{fmtYuan(his01Model.totalAmtCents)}</strong>
+                  </>
+                )}
+              </>
+            ) : his01Model.statusKind === "pass" ? (
+              <>
+                ✓ 全部 <strong>{his01Model.passedItems.length}</strong> 项校验通过，准予办理出院
+              </>
+            ) : (
+              <>
+                无硬阻断：共 <strong>{his01Model.warnCount}</strong> 项警示提醒
+                {his01Model.totalAmtCents > 0 && (
+                  <>
+                    {" "}· 涉及金额 <strong style={{ color: "#0F172A" }}>{fmtYuan(his01Model.totalAmtCents)}</strong>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        ) : route === "HIS99" ? (
+          <div style={{ fontSize: 12, color: "#991B1B", fontWeight: 500 }}>
+            系统校验异常，请复制流水号联系管理员或返回修改医嘱。
           </div>
         ) : (
           <div className="va-popup-tab" style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", fontSize: 12.5 }}>
@@ -1863,28 +2401,503 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
         )}
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          {renderExecButton()}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => void handleAction(0)}
-            style={{
-              padding: "8px 18px",
-              borderRadius: 8,
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: submitting ? "not-allowed" : "pointer",
-              border: "1px solid #2563EB",
-              background: "#2563EB",
-              color: "#FFFFFF",
-              boxShadow: "0 1px 2px rgba(37,99,235,.25)"
-            }}
-          >
-            {route === "HIS01" || route === "HIS99" ? "返回处理 (Esc)" : "返回修改医嘱 (Esc)"}
-          </button>
+          {route === "HIS01" && his01Model ? (
+            his01Model.statusKind === "block" ? (
+              <>
+                <button type="button" disabled style={disabledExecBtnStyle}>
+                  禁止强制放行
+                </button>
+                {busiNo && (
+                  <button
+                    type="button"
+                    onClick={handleCopyBusiNo}
+                    style={{
+                      padding: "8px 14px",
+                      borderRadius: 8,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      border: "1px solid #CBD5E1",
+                      background: "#FFFFFF",
+                      color: "#334155"
+                    }}
+                  >
+                    {copiedBusiNo ? "已复制流水号" : "复制流水号"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleAction(0)}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: submitting ? "not-allowed" : "pointer",
+                    border: "1px solid #2563EB",
+                    background: "#2563EB",
+                    color: "#FFFFFF",
+                    boxShadow: "0 1px 2px rgba(37,99,235,.25)"
+                  }}
+                >
+                  返回处理 (Esc)
+                </button>
+              </>
+            ) : his01Model.statusKind === "pass" ? (
+              <>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleAction(0)}
+                  style={{
+                    padding: "8px 16px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: submitting ? "not-allowed" : "pointer",
+                    border: "1px solid #CBD5E1",
+                    background: "#FFFFFF",
+                    color: "#334155"
+                  }}
+                >
+                  关闭 (Esc)
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting || loading}
+                  onClick={() => void handleAction(1)}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: submitting || loading ? "not-allowed" : "pointer",
+                    border: "1px solid #059669",
+                    background: "#059669",
+                    color: "#FFFFFF",
+                    boxShadow: "0 1px 2px rgba(5,150,105,.25)"
+                  }}
+                >
+                  {submitting ? "提交中..." : "确认并办理出院"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={submitting || loading}
+                  onClick={() => void handleAction(1)}
+                  style={{
+                    padding: "8px 16px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: submitting || loading ? "not-allowed" : "pointer",
+                    border: "1px solid #D97706",
+                    background: "#D97706",
+                    color: "#FFFFFF"
+                  }}
+                >
+                  {submitting ? "提交中..." : "确认警示并继续办理"}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleAction(0)}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: submitting ? "not-allowed" : "pointer",
+                    border: "1px solid #2563EB",
+                    background: "#2563EB",
+                    color: "#FFFFFF",
+                    boxShadow: "0 1px 2px rgba(37,99,235,.25)"
+                  }}
+                >
+                  返回修改 (Esc)
+                </button>
+              </>
+            )
+          ) : (
+            <>
+              {renderExecButton()}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleAction(0)}
+                style={{
+                  padding: "8px 18px",
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: submitting ? "not-allowed" : "pointer",
+                  border: "1px solid #2563EB",
+                  background: "#2563EB",
+                  color: "#FFFFFF",
+                  boxShadow: "0 1px 2px rgba(37,99,235,.25)"
+                }}
+              >
+                {route === "HIS99" ? "返回处理 (Esc)" : "返回修改医嘱 (Esc)"}
+              </button>
+            </>
+          )}
         </div>
         </div>
       </footer>
+    </div>
+  );
+};
+
+const His01ItemRow: React.FC<{
+  index: number;
+  item: His01GateItem;
+  showGroupTag: boolean;
+  memoOpen: boolean;
+  onToggleMemo: () => void;
+  expandedDates: Record<string, boolean>;
+  showAllDates: Record<string, boolean>;
+  onToggleDates: (dKey: string) => void;
+  onShowAllDates: (dKey: string) => void;
+}> = ({
+  index,
+  item,
+  showGroupTag,
+  memoOpen,
+  onToggleMemo,
+  expandedDates,
+  showAllDates,
+  onToggleDates,
+  onShowAllDates
+}) => {
+  const isBlock = item.severity === "block";
+  const hasMemo = Boolean(item.policyMemo || item.exemptionNote || item.rawTrace);
+
+  return (
+    <div
+      className="va-popup-row"
+      style={{
+        borderTop: "1px solid #F1F5F9",
+        padding: "10px 14px"
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap"
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 9, flex: 1, minWidth: 240 }}>
+          <span
+            className="va-popup-tab"
+            style={{
+              width: 20,
+              textAlign: "center",
+              fontSize: 12,
+              color: "#94A3B8",
+              fontWeight: 500,
+              paddingTop: 2,
+              flexShrink: 0
+            }}
+          >
+            {index}
+          </span>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span
+                style={pillStyle(
+                  isBlock ? "#FEF2F2" : "#FFFBEB",
+                  isBlock ? "#B91C1C" : "#B45309",
+                  isBlock ? "#FECACA" : "#FCD34D"
+                )}
+              >
+                {isBlock ? "阻断" : "警示"}
+              </span>
+              {showGroupTag && (
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    color: "#475569",
+                    background: "#F1F5F9",
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                    fontWeight: 500
+                  }}
+                >
+                  {item.groupTitle}
+                </span>
+              )}
+              <span style={{ fontWeight: 600, fontSize: 13, color: "#0F172A" }}>{item.name}</span>
+              {item.code && (
+                <span style={{ fontSize: 11.5, color: "#94A3B8", fontFamily: "ui-monospace, Consolas, monospace" }}>
+                  {item.code}
+                </span>
+              )}
+              {item.badgeExtra && (
+                <span
+                  className="va-popup-tab"
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                    background: "#FEE2E2",
+                    color: "#B91C1C"
+                  }}
+                >
+                  {item.badgeExtra}
+                </span>
+              )}
+            </div>
+
+            <div style={{ fontSize: 12, color: "#475569", marginTop: 4, lineHeight: 1.55 }}>
+              <span>{item.summary}</span>
+              {hasMemo && (
+                <button
+                  type="button"
+                  onClick={onToggleMemo}
+                  style={{
+                    marginLeft: 8,
+                    border: 0,
+                    background: "transparent",
+                    padding: 0,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: "#4F46E5",
+                    cursor: "pointer"
+                  }}
+                >
+                  {memoOpen ? "收起判定依据 ▲" : "查看判定依据 ▾"}
+                </button>
+              )}
+            </div>
+
+            {item.metaLine && (
+              <div style={{ fontSize: 11.5, color: "#94A3B8", fontFamily: "ui-monospace, Consolas, monospace", marginTop: 2 }}>
+                {item.metaLine}
+              </div>
+            )}
+
+            {/* Compressed multi-day date range pills */}
+            {item.ranges.map((r, rIdx) => {
+              const dKey = `${item.id}-${rIdx}`;
+              const isMulti = r.dates.length > 3;
+              const isExp = Boolean(expandedDates[dKey]);
+              const isAll = Boolean(showAllDates[dKey]);
+              const isRed = r.tone === "red";
+              const cap = isAll ? r.dates.length : 24;
+              const shown = r.dates.slice(0, cap);
+              const remain = r.dates.length - shown.length;
+
+              return (
+                <div key={dKey} style={{ marginTop: 6 }}>
+                  <div
+                    className="va-popup-tab"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 7,
+                      flexWrap: "wrap",
+                      padding: "3px 9px",
+                      borderRadius: 6,
+                      border: `1px solid ${isRed ? "#FECACA" : "#FDE68A"}`,
+                      background: isRed ? "#FEF2F2" : "#FFFBEB",
+                      color: isRed ? "#991B1B" : "#92400E",
+                      fontSize: 12
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{r.label}</span>
+                    <strong style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
+                      {r.start === r.end ? r.start : `${r.start} ~ ${r.end}`}
+                    </strong>
+                    <span>
+                      共 <strong>{r.count}</strong> {r.unit}
+                    </span>
+                    {isMulti && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleDates(dKey)}
+                        style={{
+                          marginLeft: 2,
+                          border: 0,
+                          background: "transparent",
+                          padding: 0,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: "#4338CA",
+                          cursor: "pointer"
+                        }}
+                      >
+                        {isExp ? "收起明细 ▲" : `展开逐日明细 (${r.dates.length}${r.unit}) ▾`}
+                      </button>
+                    )}
+                  </div>
+                  {isMulti && isExp && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        padding: "9px 10px",
+                        borderRadius: 7,
+                        background: "#F8FAFC",
+                        border: "1px solid #E2E8F0",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8
+                      }}
+                    >
+                      <div className="va-popup-tab" style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                        {shown.map((dt) => (
+                          <span
+                            key={dt}
+                            style={{
+                              padding: "1px 6px",
+                              borderRadius: 4,
+                              background: "#FFFFFF",
+                              border: `1px solid ${isRed ? "#FECACA" : "#FDE68A"}`,
+                              color: isRed ? "#B91C1C" : "#B45309",
+                              fontSize: 11.5,
+                              fontFamily: "ui-monospace, Consolas, monospace"
+                            }}
+                          >
+                            {dt}
+                          </span>
+                        ))}
+                      </div>
+                      {remain > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => onShowAllDates(dKey)}
+                          style={{
+                            alignSelf: "flex-start",
+                            border: 0,
+                            background: "transparent",
+                            padding: 0,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: "#4F46E5",
+                            cursor: "pointer"
+                          }}
+                        >
+                          展开剩余 {remain} {r.unit}（共 {r.dates.length} {r.unit}）▾
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onToggleDates(dKey)}
+                          style={{
+                            alignSelf: "flex-start",
+                            border: 0,
+                            background: "transparent",
+                            padding: 0,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: "#64748B",
+                            cursor: "pointer"
+                          }}
+                        >
+                          收起逐日明细 ▲
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {item.tipCallout && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: "6px 10px",
+                  borderRadius: 6,
+                  background: "#FFFBEB",
+                  border: "1px solid #FDE68A",
+                  color: "#78350F",
+                  fontSize: 12,
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 6,
+                  lineHeight: 1.5
+                }}
+              >
+                <span>💡</span>
+                <span>{item.tipCallout}</span>
+              </div>
+            )}
+
+            {memoOpen && hasMemo && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: "8px 11px",
+                  borderRadius: 7,
+                  background: "#F8FAFC",
+                  border: "1px solid #E2E8F0",
+                  fontSize: 12,
+                  color: "#475569",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                  lineHeight: 1.55
+                }}
+              >
+                {item.policyMemo && (
+                  <div>
+                    <strong style={{ color: "#1E293B" }}>政策依据：</strong>
+                    {item.policyMemo}
+                  </div>
+                )}
+                {item.exemptionNote && (
+                  <div>
+                    <strong style={{ color: "#1E293B" }}>豁免说明：</strong>
+                    {item.exemptionNote}
+                  </div>
+                )}
+                {item.rawTrace && (
+                  <div style={{ fontFamily: "ui-monospace, Consolas, monospace", color: "#64748B", wordBreak: "break-word" }}>
+                    <strong style={{ fontFamily: "inherit", color: "#334155" }}>判定轨迹：</strong>
+                    {item.rawTrace}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+          {item.priceCents !== undefined && item.priceCents > 0 && (
+            <div className="va-popup-tab" style={{ textAlign: "right", minWidth: 74 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{fmtYuan(item.priceCents)}</div>
+              {item.qty !== undefined && item.unitPriceCents !== undefined && (
+                <div style={{ fontSize: 11.5, color: "#64748B" }}>
+                  {formatTrimNum(item.qty)} × {fmtYuan(item.unitPriceCents)}
+                </div>
+              )}
+            </div>
+          )}
+          {item.actionTip && (
+            <span
+              style={{
+                padding: "4px 9px",
+                borderRadius: 6,
+                border: "1px solid #E2E8F0",
+                background: "#FFFFFF",
+                color: "#334155",
+                fontSize: 12,
+                fontWeight: 500,
+                whiteSpace: "nowrap"
+              }}
+            >
+              {item.actionTip}
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
