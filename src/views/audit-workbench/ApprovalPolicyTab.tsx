@@ -23,6 +23,8 @@ const FLOW_LABEL: Record<string, string> = {
   auto_pass: "低风险直通留痕",
   single_insur: "单级医保终审",
   two_step_dept_insur: "二级审（科主任→医保办）",
+  branch_to_primary_insur: "跨院二级审（分院初审→总院终审）",
+  three_step_dept_branch_primary: "跨院三级审（科主任→分院→总院终审）",
 };
 
 const DOMAIN_LABEL: Record<string, string> = {
@@ -43,7 +45,10 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
   const [domain, setDomain] = useState("mid_appeal");
   const [severity, setSeverity] = useState("block");
   const [minAmt, setMinAmt] = useState("");
-  const [flowMode, setFlowMode] = useState<"auto_pass" | "single_insur" | "two_step_dept_insur">("two_step_dept_insur");
+  const [flowMode, setFlowMode] = useState<
+    "auto_pass" | "single_insur" | "two_step_dept_insur" | "branch_to_primary_insur" | "three_step_dept_branch_primary"
+  >("two_step_dept_insur");
+  const [orgLevelFilter, setOrgLevelFilter] = useState("*");
   const [reqAtt, setReqAtt] = useState(false);
   const [reqQuota, setReqQuota] = useState(false);
   const [sla, setSla] = useState("24");
@@ -84,6 +89,7 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
           severity_filter: severity,
           min_amount: minAmt.trim() || null,
           flow_mode: flowMode,
+          org_level_filter: orgLevelFilter || "*",
           require_attachment: reqAtt,
           require_quota_on_approve: reqQuota,
           sla_hours: Number(sla) || 24,
@@ -126,7 +132,7 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
         <div>
           <div style={{ fontWeight: 700, fontSize: 14 }}>声明式分级审批路由策略</div>
           <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
-            按优先级从低到高匹配首个生效规则，替代老系统全局开关与空置工作流引擎；未命中时默认回退为单级医保终审。
+            按优先级从低到高匹配首个生效规则；未命中时默认回退为单级医保终审。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -157,7 +163,18 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
           <select className="select" value={flowMode} onChange={(e) => setFlowMode(e.target.value as typeof flowMode)}>
             <option value="single_insur">单级医保终审</option>
             <option value="two_step_dept_insur">二级审（科主任→医保办）</option>
+            <option value="branch_to_primary_insur">跨院二级审（分院初审→总院终审）</option>
+            <option value="three_step_dept_branch_primary">跨院三级审（科主任→分院→总院终审）</option>
             <option value="auto_pass">低风险直通留痕</option>
+          </select>
+          <select className="select" value={orgLevelFilter} onChange={(e) => setOrgLevelFilter(e.target.value)}>
+            <option value="*">全部医院等级</option>
+            <option value="grade_3a">三级甲等</option>
+            <option value="grade_2a">二级甲等</option>
+            <option value="grade_2b">二级乙等</option>
+            <option value="grade_1">一级医院</option>
+            <option value="township">乡镇卫生院</option>
+            <option value="community">社区卫生服务中心</option>
           </select>
           <input className="input" placeholder="最低金额 (可选)" value={minAmt} onChange={(e) => setMinAmt(e.target.value)} />
           <input className="input" placeholder="优先级 (越小越先)" value={prio} onChange={(e) => setPrio(e.target.value)} />

@@ -12,13 +12,15 @@ import {
   GitBranch,
   Link2,
   MoreHorizontal,
+  PanelRightOpen,
   Plus,
   Save,
   Search,
   Send,
   Sparkles,
   Trash2,
-  Upload
+  Upload,
+  X
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { PaginationBar } from "../../components/PaginationBar";
@@ -30,6 +32,7 @@ import { ComplianceKnowledgeGraph } from "./ComplianceKnowledgeGraph";
 import { WikiFileLibrary } from "./WikiFileLibrary";
 import { TriageLintIssue, WikiTriageInbox } from "./WikiTriageInbox";
 import { WikiCopilotDrawer } from "./WikiCopilotDrawer";
+import { WikiExchangeModal } from "./WikiExchangeModal";
 import "./wikiCenter.css";
 
 const PAGE_TYPE_OPTIONS: Array<{ code: string; label: string }> = [
@@ -115,6 +118,25 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   archived: { label: "已归档", cls: "pill-red" }
 };
 
+const ISSUE_TYPE_LABEL: Record<string, string> = {
+  threshold_drift: "规则阈值漂移",
+  version_drift: "版本漂移",
+  indicator_unconfigured: "指标待配通",
+  dataset_or_contract_broken: "数据集/契约断链",
+  invalid_diag_pattern: "诊断匹配异常",
+  expired_policy: "政策已过期",
+  missing_citation: "缺失原文溯源",
+  orphan_link: "孤立图谱节点",
+  threshold_conflict: "阈值规则冲突",
+  scene_latency_risk: "场景延迟风险",
+  tier_override_target_missing: "覆写目标缺失",
+  tier_override_blocked: "底线锁冲突",
+  tier_override_invalid_direction: "逆向/同级覆写",
+  tier_duplicate_override: "重复覆写冲突",
+  drift: "政策漂移",
+  conflict: "政策冲突"
+};
+
 interface WikiSummary {
   id: number;
   slug: string;
@@ -125,6 +147,14 @@ interface WikiSummary {
   authority_level: number;
   version: number;
   status: string;
+  owner_org_id?: string;
+  is_inherited?: boolean;
+  share_scope?: string;
+  promotion_status?: string | null;
+  has_drift?: boolean;
+  open_issue_count?: number;
+  open_issue_types?: string[];
+  highest_issue_severity?: string | null;
 }
 
 interface WikiLinkItem {
@@ -132,6 +162,7 @@ interface WikiLinkItem {
   target_type: string;
   target_ref: string;
   relation_type: string;
+  resolved_rule_id?: number | null;
 }
 
 interface WikiDetail {
@@ -153,6 +184,11 @@ interface WikiDetail {
   chunk_count?: number;
   citations: WikiCitationItem[];
   links: WikiLinkItem[];
+  owner_org_id?: string;
+  is_inherited?: boolean;
+  share_scope?: string;
+  promotion_status?: string | null;
+  open_lint_issues?: TriageLintIssue[];
 }
 
 interface TreeStats {
@@ -162,6 +198,8 @@ interface TreeStats {
   by_sub_domain?: Record<string, number>;
   open_lint_issues: number;
   drift_pages: number;
+  lint_alert_pages?: number;
+  attention_pages?: number;
 }
 
 interface RevisionItem {
@@ -195,14 +233,16 @@ interface ReadinessOut {
 export const WikiCenter: React.FC<{
   focusPageId?: number;
   externalView?: "kb" | "files" | "triage" | "graph";
+  onViewChange?: (view: "kb" | "files" | "triage" | "graph") => void;
   gov?: GovernanceBanner;
   onOpenRule?: (ruleId: number) => void;
   onOpenAiAuthoring?: (pageId: number) => void;
   onOpenCatalog?: (keyword: string) => void;
   onOpenDatasets?: () => void;
+  onOpenIndicators?: () => void;
   onOpenAudit?: () => void;
   onOpenModuleHub?: () => void;
-}> = ({ focusPageId, externalView, gov, onOpenRule, onOpenAiAuthoring, onOpenCatalog, onOpenDatasets, onOpenAudit, onOpenModuleHub }) => {
+}> = ({ focusPageId, externalView, onViewChange, gov, onOpenRule, onOpenAiAuthoring, onOpenCatalog, onOpenDatasets, onOpenIndicators, onOpenAudit, onOpenModuleHub }) => {
   const { isEnabled } = useModules();
   const aiSlotEnabled = isEnabled("ai_hub");
   const [inlineQ, setInlineQ] = useState("");
@@ -212,6 +252,13 @@ export const WikiCenter: React.FC<{
   useEffect(() => {
     if (externalView) setWorkspaceMode(externalView);
   }, [externalView]);
+  const switchWorkspaceMode = useCallback(
+    (view: "kb" | "files" | "triage" | "graph") => {
+      setWorkspaceMode(view);
+      onViewChange?.(view);
+    },
+    [onViewChange]
+  );
   const [filesRefreshSignal, setFilesRefreshSignal] = useState(0);
   const [autoOutlineRawId, setAutoOutlineRawId] = useState<number | null>(null);
   const [verifyGateOpen, setVerifyGateOpen] = useState(false);
@@ -226,6 +273,19 @@ export const WikiCenter: React.FC<{
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [copilotInitialQ, setCopilotInitialQ] = useState<string>("");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [rightRailOpen, setRightRailOpen] = useState(false);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 1280px)").matches : false
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1280px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrowViewport(e.matches);
+    setIsNarrowViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const [pages, setPages] = useState<WikiSummary[]>([]);
   const [totalWikiPages, setTotalWikiPages] = useState(0);
@@ -284,6 +344,7 @@ export const WikiCenter: React.FC<{
   const [lkRelation, setLkRelation] = useState("limits");
 
   const [draftedRuleId, setDraftedRuleId] = useState<number | null>(null);
+  const [wikiExchangeOpen, setWikiExchangeOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
   const [err, setErr] = useState("");
@@ -332,7 +393,7 @@ export const WikiCenter: React.FC<{
       if (hideCatalogDetails) qs.set("hide_catalog_details", "true");
       if (authFilter) qs.set("authority_level", authFilter);
       if (quickFilter === "verified") qs.set("status", "verified");
-      if (quickFilter === "attention") qs.set("has_drift", "true");
+      if (quickFilter === "attention") qs.set("needs_attention", "true");
 
       const [p, li, st] = await Promise.all([
         apiFetch<{ total?: number; items: WikiSummary[] }>(`/api/v1/wiki/pages?${qs.toString()}`),
@@ -513,8 +574,10 @@ export const WikiCenter: React.FC<{
   };
 
   const triggerLint = async () => {
-    const r = await apiFetch<{ new_issues: number }>("/api/v1/wiki/lint", { method: "POST" });
-    setToast(`已完成全链路巡检，新增 ${r.new_issues} 条告警（已自动幂等去重）`);
+    const r = await apiFetch<{ new_issues: number; auto_resolved?: number }>("/api/v1/wiki/lint", { method: "POST" });
+    setToast(
+      `已完成全链路巡检：新增 ${r.new_issues} 条，自动收敛 ${r.auto_resolved ?? 0} 条（已自动幂等去重）`
+    );
     await loadAll();
   };
 
@@ -599,7 +662,7 @@ export const WikiCenter: React.FC<{
       setUpSubDomains([]);
       setFilesRefreshSignal((n) => n + 1);
       if (openOutlineAfter) {
-        setWorkspaceMode("files");
+        switchWorkspaceMode("files");
         setAutoOutlineRawId(rawId);
         setToast(`源文件 #${rawId} 已入库，正在提取 1→N 专题大纲...`);
         return;
@@ -608,7 +671,7 @@ export const WikiCenter: React.FC<{
         method: "POST",
         body: JSON.stringify({ page_type: upPageType, sub_domain: upSubDomains })
       });
-      setWorkspaceMode("kb");
+      switchWorkspaceMode("kb");
       setDocSubTab("content");
       setToast(`已上传并编译生成草稿「${compiled.title}」(#${compiled.id})`);
       await loadAll();
@@ -646,14 +709,14 @@ export const WikiCenter: React.FC<{
     }
   };
 
-  const navigateLink = (lk: { target_type: string; target_ref: string }) => {
+  const navigateLink = (lk: { target_type: string; target_ref: string; resolved_rule_id?: number | null }) => {
     if (lk.target_type === "rule" && onOpenRule) {
-      const rid = Number(lk.target_ref);
+      const rid = lk.resolved_rule_id ?? Number(lk.target_ref);
       if (Number.isFinite(rid) && rid > 0) onOpenRule(rid);
     } else if (lk.target_type === "wiki_page") {
       const pid = Number(lk.target_ref);
       if (Number.isFinite(pid) && pid > 0) {
-        setWorkspaceMode("kb");
+        switchWorkspaceMode("kb");
         setDocSubTab("content");
         void loadPageDetail(pid);
       }
@@ -674,10 +737,11 @@ export const WikiCenter: React.FC<{
     return s;
   }, [lintIssues]);
 
-  const currentPageIssues = useMemo(
-    () => (detail ? lintIssues.filter((iss) => iss.wiki_page_id === detail.id) : []),
-    [detail, lintIssues]
-  );
+  const currentPageIssues = useMemo(() => {
+    if (!detail) return [];
+    if (Array.isArray(detail.open_lint_issues)) return detail.open_lint_issues;
+    return lintIssues.filter((iss) => iss.wiki_page_id === detail.id);
+  }, [detail, lintIssues]);
 
   const domainOptions = useMemo(() => {
     const agg: Record<string, number> = {
@@ -698,8 +762,8 @@ export const WikiCenter: React.FC<{
   }, [stats]);
 
   const pendingTotal = stats?.by_status.pending_review ?? 0;
-  const todoCount = lintIssues.length + pendingTotal;
-  const attentionCount = (stats?.drift_pages ?? 0) + pendingTotal;
+  const todoCount = (stats?.open_lint_issues ?? lintIssues.length) + pendingTotal;
+  const attentionCount = stats?.attention_pages ?? (stats?.lint_alert_pages ?? stats?.drift_pages ?? 0) + pendingTotal;
   const links = detail?.links || [];
   const ruleLinks = links.filter((lk) => lk.target_type === "rule");
   const otherLinks = links.filter((lk) => lk.target_type !== "rule");
@@ -761,13 +825,13 @@ export const WikiCenter: React.FC<{
             if (message) setToast(message);
             await loadAll();
             if (firstPageId) {
-              setWorkspaceMode("kb");
+              switchWorkspaceMode("kb");
               setDocSubTab("content");
               await loadPageDetail(firstPageId);
             }
           }}
           onOpenPage={(pid) => {
-            setWorkspaceMode("kb");
+            switchWorkspaceMode("kb");
             setDocSubTab("content");
             void loadPageDetail(pid);
           }}
@@ -781,11 +845,13 @@ export const WikiCenter: React.FC<{
           onTriggerLint={triggerLint}
           onResolveIssue={resolveIssue}
           onOpenPolicy={(pid) => {
-            setWorkspaceMode("kb");
+            switchWorkspaceMode("kb");
             setDocSubTab("content");
             void loadPageDetail(pid);
           }}
           onOpenRule={onOpenRule}
+          onOpenDatasets={onOpenDatasets}
+          onOpenIndicators={onOpenIndicators}
           onVerifyPolicy={verifyPage}
           onRefreshAll={loadAll}
         />
@@ -796,7 +862,7 @@ export const WikiCenter: React.FC<{
         <ComplianceKnowledgeGraph
           focusPageId={graphFocusPageId}
           onOpenWikiPage={(pid) => {
-            setWorkspaceMode("kb");
+            switchWorkspaceMode("kb");
             setDocSubTab("content");
             void loadPageDetail(pid);
           }}
@@ -960,7 +1026,11 @@ export const WikiCenter: React.FC<{
               {pages.map((p) => {
                 const active = detail?.id === p.id;
                 const sb = STATUS_BADGE[p.status] || { label: p.status, cls: "pill-gray" };
-                const hasDrift = driftPageIds.has(p.id);
+                const hasDrift = p.has_drift !== undefined ? p.has_drift : driftPageIds.has(p.id);
+                const issueCount = p.open_issue_count ?? (hasDrift ? 1 : 0);
+                const issueTip = (p.open_issue_types || [])
+                  .map((t) => ISSUE_TYPE_LABEL[t] || t)
+                  .join("、");
                 return (
                   <div
                     key={p.id}
@@ -972,7 +1042,19 @@ export const WikiCenter: React.FC<{
                       <span>
                         L{p.authority_level} · {sb.label} v{p.version}
                       </span>
-                      {hasDrift && <span className="wk-tag-drift">漂移</span>}
+                      {hasDrift ? (
+                        <span className="wk-tag-drift" title={issueTip || "政策漂移告警"}>
+                          漂移
+                        </span>
+                      ) : p.highest_issue_severity === "block" ? (
+                        <span className="wk-tag-lint-block" title={issueTip || "体检阻塞异常"}>
+                          异常
+                        </span>
+                      ) : issueCount > 0 ? (
+                        <span className="wk-tag-lint-warn" title={issueTip || "体检提醒"}>
+                          体检 {issueCount}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -996,14 +1078,24 @@ export const WikiCenter: React.FC<{
                 <span style={{ fontSize: 11.5, color: "#64748B" }}>
                   已发布生效 <strong className="tabular" style={{ color: "#059669" }}>{stats?.by_status.verified ?? 0}</strong> 篇
                 </span>
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm"
-                  style={{ height: 24, fontSize: 11, padding: "0 8px", borderColor: "#A7F3D0", color: "#047857", background: "#ECFDF5" }}
-                  onClick={() => setUploadOpen(true)}
-                >
-                  <Plus size={11} /> 上传编译
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm"
+                    style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+                    onClick={() => setWikiExchangeOpen(true)}
+                  >
+                    导入导出
+                  </button>
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm"
+                    style={{ height: 24, fontSize: 11, padding: "0 8px", borderColor: "#A7F3D0", color: "#047857", background: "#ECFDF5" }}
+                    onClick={() => setUploadOpen(true)}
+                  >
+                    <Plus size={11} /> 上传编译
+                  </button>
+                </div>
               </div>
             </div>
           </aside>
@@ -1089,7 +1181,33 @@ export const WikiCenter: React.FC<{
                     >
                       <Sparkles size={13} /> {onOpenAiAuthoring ? "拆解为多条规则 →" : "AI 起草规则"}
                     </button>
-                    {detail.status !== "verified" && (
+                    {detail.share_scope === "consortium" && (
+                      <span className="va-pill va-pill-emerald" style={{ fontSize: 11 }}>
+                        {detail.is_inherited ? "总院共享" : "医共体共享"}
+                      </span>
+                    )}
+                    {!detail.is_inherited && detail.share_scope !== "consortium" && detail.authority_level >= 3 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ fontSize: 11.5 }}
+                        disabled={detail.promotion_status === "pending_primary"}
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`/api/v1/wiki/pages/${detail.id}/promote`, {
+                              method: "POST",
+                              body: JSON.stringify({ action: "request", reason: "申请晋升至医共体公共判例库" })
+                            });
+                            await loadPageDetail(detail.id);
+                          } catch {
+                            // error shown by api layer
+                          }
+                        }}
+                      >
+                        {detail.promotion_status === "pending_primary" ? "已提报待审核" : "提报医共体共享"}
+                      </button>
+                    )}
+                    {detail.status !== "verified" && !detail.is_inherited && (
                       <button className="btn btn-primary btn-sm" onClick={() => void verifyPage()}>
                         <Send size={13} /> 审核发布
                       </button>
@@ -1101,6 +1219,16 @@ export const WikiCenter: React.FC<{
                     >
                       更多 <ChevronDown size={13} />
                     </button>
+                    {isNarrowViewport && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ borderColor: "#C7D2FE", background: "#EEF2FF", color: "#4338CA", fontWeight: 600 }}
+                        onClick={() => setRightRailOpen(true)}
+                      >
+                        <PanelRightOpen size={13} /> 关联规则与 Copilot{ruleLinks.length > 0 ? ` (${ruleLinks.length})` : ""}
+                      </button>
+                    )}
                     {moreOpen && (
                       <div className="wk-more-menu" onMouseLeave={() => setMoreOpen(false)}>
                         <button type="button" className="wk-more-item" onClick={() => void verifyPage()}>
@@ -1165,9 +1293,17 @@ export const WikiCenter: React.FC<{
                 {/* Contextual Inline Drift Alert Banner or Green Lint Pass */}
                 {currentPageIssues.length > 0 ? (
                   <div className="wk-drift-banner">
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
                       <AlertTriangle size={15} style={{ flexShrink: 0, color: "#d97706" }} />
+                      <span className="pill pill-amber" style={{ fontSize: 10.5, padding: "1px 6px", flexShrink: 0 }}>
+                        {ISSUE_TYPE_LABEL[currentPageIssues[0].issue_type] || currentPageIssues[0].issue_type}
+                      </span>
                       <span>{currentPageIssues[0].description}</span>
+                      {currentPageIssues.length > 1 && (
+                        <span style={{ fontSize: 11.5, color: "#92400e", fontWeight: 600 }}>
+                          （共 {currentPageIssues.length} 项待处理）
+                        </span>
+                      )}
                     </div>
                     <div className="wk-drift-actions">
                       {currentPageIssues[0].rule_id && onOpenRule ? (
@@ -1178,13 +1314,14 @@ export const WikiCenter: React.FC<{
                         >
                           去同步规则 →
                         </button>
-                      ) : (
+                      ) : null}
+                      {(currentPageIssues.length > 1 || !currentPageIssues[0].rule_id || !onOpenRule) && (
                         <button
                           type="button"
                           className="wk-link-amber"
-                          onClick={() => setWorkspaceMode("triage")}
+                          onClick={() => switchWorkspaceMode("triage")}
                         >
-                          去待办处理 →
+                          {currentPageIssues.length > 1 ? "查看全部 →" : "去待办处理 →"}
                         </button>
                       )}
                       <button
@@ -1374,7 +1511,7 @@ export const WikiCenter: React.FC<{
                           }}
                           onOpenFullGraph={() => {
                             setGraphFocusPageId(detail.id);
-                            setWorkspaceMode("graph");
+                            switchWorkspaceMode("graph");
                           }}
                         />
                       </div>
@@ -1437,7 +1574,174 @@ export const WikiCenter: React.FC<{
           </section>
 
           {/* Col 3: Right Rail (Linked Rules + Policy-to-Rule + Inline AI Copilot Slot) */}
-          <aside style={{ display: "flex", flexDirection: "column", gap: 12, position: "static", height: "100%", minHeight: 0, maxHeight: "100%", overflow: "hidden", minWidth: 0 }}>
+          {!isNarrowViewport && (
+            <aside style={{ display: "flex", flexDirection: "column", gap: 12, position: "static", height: "100%", minHeight: 0, maxHeight: "100%", overflow: "hidden", minWidth: 0 }}>
+              <div className="va-card" style={{ padding: 15, display: "flex", flexDirection: "column", gap: 11 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0F172A" }}>关联规则与政策转规则</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                  {ruleLinks.map((lk) => (
+                    <button
+                      key={lk.id}
+                      type="button"
+                      className="va-pill va-pill-indigo"
+                      style={{ cursor: "pointer", fontSize: 11 }}
+                      onClick={() => navigateLink(lk)}
+                    >
+                      #{lk.target_ref}
+                    </button>
+                  ))}
+                  {ruleLinks.length === 0 && (
+                    <span style={{ fontSize: 12, color: "#94A3B8" }}>暂未绑定质控规则</span>
+                  )}
+                </div>
+
+                <div style={{ background: "#F8FAFC", border: "1px solid #EEF2F6", borderRadius: 10, padding: "10px 12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 6 }}>
+                    <span style={{ fontWeight: 700, color: "#0F172A" }}>指标就绪度体检</span>
+                    <span className="tabular" style={{ fontWeight: 800, color: "#059669" }}>{readinessPct}%</span>
+                  </div>
+                  <div style={{ height: 7, borderRadius: 999, background: "#E2E8F0", overflow: "hidden" }}>
+                    <div style={{ height: "100%", width: `${readinessPct}%`, borderRadius: 999, background: "linear-gradient(90deg, #059669, #34D399)" }} />
+                  </div>
+                  <div style={{ fontSize: 11, color: "#64748B", marginTop: 6 }}>
+                    {readiness?.items.length
+                      ? `共识别 ${readiness.items.length} 项临床指标依赖`
+                      : "客观指标无额外取数阻断"}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="va-btn va-btn-accent"
+                  style={{ width: "100%" }}
+                  disabled={!detail}
+                  onClick={() => {
+                    if (!detail) return;
+                    if (onOpenAiAuthoring) onOpenAiAuthoring(detail.id);
+                    else setP2rOpen(true);
+                  }}
+                >
+                  <Sparkles size={13} /> Policy-to-Rule 生成规则草稿
+                </button>
+              </div>
+
+              <ExtensionSlot provider="ai_hub" hostLabel="医保政策 Wiki" title="AI智算" className="va-slot-grow" onGoModuleHub={onOpenModuleHub}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <Sparkles size={13} style={{ color: "#D97706" }} /> Wiki Copilot 问答
+                  </span>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minHeight: 160, overflowY: "auto" }}>
+                  {inlineTurns.length === 0 ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      <div style={{ fontSize: 12, color: "#78350F", background: "rgba(255,255,255,0.75)", borderRadius: 9, padding: "11px 11px", lineHeight: 1.55 }}>
+                        针对当前政策条款随时提问，回答基于 L1–L4 已生效快照并保留条款溯源。
+                      </div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: "#92400E", marginTop: 2 }}>快捷追问：</div>
+                      {QUICK_PROMPTS.map((qp) => (
+                        <button
+                          key={qp}
+                          type="button"
+                          disabled={inlineBusy}
+                          onClick={() => void askInlineCopilot(qp)}
+                          style={{
+                            textAlign: "left",
+                            fontSize: 12,
+                            color: "#78350F",
+                            background: "#FFFFFF",
+                            border: "1px solid #FDE68A",
+                            borderRadius: 9,
+                            padding: "8px 11px",
+                            cursor: "pointer",
+                            lineHeight: 1.4
+                          }}
+                        >
+                          {qp} →
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    inlineTurns.map((t, idx) => (
+                      <div key={idx} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div style={{ alignSelf: "flex-end", maxWidth: "90%", background: "#0F172A", color: "#FFFFFF", borderRadius: "10px 10px 2px 10px", padding: "7px 10px", fontSize: 12 }}>
+                          {t.q}
+                        </div>
+                        <div style={{ alignSelf: "flex-start", maxWidth: "95%", background: "#ECFDF5", border: "1px solid #A7F3D0", color: "#065F46", borderRadius: "10px 10px 10px 2px", padding: "8px 10px", fontSize: 12, lineHeight: 1.55 }}>
+                          {t.a}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 6, marginTop: "auto" }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, fontSize: 12, height: 32, padding: "0 10px", background: "#FFFFFF" }}
+                    value={inlineQ}
+                    onChange={(e) => setInlineQ(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void askInlineCopilot();
+                    }}
+                    placeholder="继续追问本政策或引用条款..."
+                  />
+                  <button
+                    type="button"
+                    className="va-btn va-btn-accent"
+                    style={{ width: 34, padding: 0, flexShrink: 0 }}
+                    disabled={inlineBusy || !inlineQ.trim()}
+                    onClick={() => void askInlineCopilot()}
+                    title="发送"
+                  >
+                    <Send size={13} />
+                  </button>
+                </div>
+              </ExtensionSlot>
+            </aside>
+          )}
+        </div>
+      )}
+
+      {/* Narrow-viewport Slide-over Right Rail for WikiCenter */}
+      {workspaceMode === "kb" && isNarrowViewport && rightRailOpen && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 90,
+            display: "flex",
+            justifyContent: "flex-end",
+            background: "rgba(15, 23, 42, 0.28)"
+          }}
+          onClick={() => setRightRailOpen(false)}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 380,
+              maxWidth: "92vw",
+              height: "100%",
+              background: "#F8FAFC",
+              borderLeft: "1px solid var(--border)",
+              boxShadow: "-12px 0 32px rgba(15, 23, 42, 0.14)",
+              padding: 14,
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              overflowY: "auto"
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 14, color: "#0F172A" }}>关联规则与 Wiki Copilot</strong>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: "4px 6px" }}
+                onClick={() => setRightRailOpen(false)}
+                aria-label="关闭侧栏"
+              >
+                <X size={14} />
+              </button>
+            </div>
             <div className="va-card" style={{ padding: 15, display: "flex", flexDirection: "column", gap: 11 }}>
               <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0F172A" }}>关联规则与政策转规则</div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
@@ -1447,7 +1751,10 @@ export const WikiCenter: React.FC<{
                     type="button"
                     className="va-pill va-pill-indigo"
                     style={{ cursor: "pointer", fontSize: 11 }}
-                    onClick={() => navigateLink(lk)}
+                    onClick={() => {
+                      setRightRailOpen(false);
+                      navigateLink(lk);
+                    }}
                   >
                     #{lk.target_ref}
                   </button>
@@ -1479,6 +1786,7 @@ export const WikiCenter: React.FC<{
                 disabled={!detail}
                 onClick={() => {
                   if (!detail) return;
+                  setRightRailOpen(false);
                   if (onOpenAiAuthoring) onOpenAiAuthoring(detail.id);
                   else setP2rOpen(true);
                 }}
@@ -1572,7 +1880,7 @@ export const WikiCenter: React.FC<{
           initialQuestion={copilotInitialQ}
           onClearInitialQuestion={() => setCopilotInitialQ("")}
           onOpenPolicy={(pid) => {
-            setWorkspaceMode("kb");
+            switchWorkspaceMode("kb");
             setDocSubTab("content");
             void loadPageDetail(pid);
           }}
@@ -1743,6 +2051,14 @@ export const WikiCenter: React.FC<{
           </div>
         </div>
       )}
+      <WikiExchangeModal
+        open={wikiExchangeOpen}
+        onClose={() => setWikiExchangeOpen(false)}
+        onImported={(text) => {
+          setToast(text);
+          void loadAll();
+        }}
+      />
     </div>
   );
 };

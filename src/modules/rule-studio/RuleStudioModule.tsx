@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { NavTarget } from "../../shell/moduleRegistry";
 import { ItemGroupManager } from "../../views/catalog-map/ItemGroupManager";
+import { RegionPacksManagerView } from "../../views/rule-studio/RegionPacksManagerView";
 import { RuleStudio } from "../../views/rule-studio/RuleStudio";
 
 export const RuleStudioModule: React.FC<{
@@ -10,6 +11,17 @@ export const RuleStudioModule: React.FC<{
 }> = ({ subTab, nav, onNavigate }) => {
   const [groupTick, setGroupTick] = useState(0);
   const [msg, setMsg] = useState("");
+
+  if (subTab === "region_packs") {
+    return (
+      <RegionPacksManagerView
+        onOpenRule={(id) => onNavigate({ tab: "rules", subTab: "editor", entityId: id })}
+        onOpenGroups={() => onNavigate({ tab: "rules", subTab: "groups" })}
+        onOpenExchange={() => onNavigate({ tab: "catalog", subTab: "exchange" })}
+        onOpenAiAuthoring={() => onNavigate({ tab: "rules", subTab: "ai_authoring" })}
+      />
+    );
+  }
 
   if (subTab === "groups") {
     return (
@@ -46,6 +58,7 @@ export const RuleStudioModule: React.FC<{
       onOpenWiki={(pageId) => onNavigate({ tab: "wiki", subTab: "pages", entityId: pageId })}
       onOpenModuleHub={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
       onOpenSettings={() => onNavigate({ tab: "audit", subTab: "settings" })}
+      onOpenRegionPacks={() => onNavigate({ tab: "rules", subTab: "region_packs" })}
     />
   );
 };

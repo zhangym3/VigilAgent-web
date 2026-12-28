@@ -3,9 +3,11 @@ import { Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, X } from "lucide-r
 import { PermGuard } from "../../components/PermGuard";
 import { apiFetch } from "../../lib/api";
 import { useAuth } from "../../shell/AuthContext";
-import { DATA_SCOPE_LABELS, DeptNode, MENU_TYPE_LABELS, MenuNode, RoleItem } from "./iamTypes";
+import { DATA_SCOPE_LABELS, DeptNode, MENU_TYPE_LABELS, MenuNode, OrgItem, RoleItem } from "./iamTypes";
 
 const SCOPE_PILL_MAP: Record<number, string> = {
+  0: "va-pill-blue",
+  6: "va-pill-indigo",
   1: "va-pill-emerald",
   2: "va-pill-blue",
   3: "va-pill-indigo",
@@ -35,6 +37,7 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
   const [menuTree, setMenuTree] = useState<MenuNode[]>([]);
   const [flatMenus, setFlatMenus] = useState<MenuNode[]>([]);
   const [flatDepts, setFlatDepts] = useState<DeptNode[]>([]);
+  const [consortiumOrgs, setConsortiumOrgs] = useState<OrgItem[]>([]);
   const [roleKeyword, setRoleKeyword] = useState("");
   const [permKeyword, setPermKeyword] = useState("");
   const [selected, setSelected] = useState<RoleItem | null>(null);
@@ -42,6 +45,7 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
   const [checkedMenuIds, setCheckedMenuIds] = useState<Set<number>>(new Set());
   const [scopeValue, setScopeValue] = useState<number>(1);
   const [scopeDeptIds, setScopeDeptIds] = useState<Set<number>>(new Set());
+  const [scopeOrgCodes, setScopeOrgCodes] = useState<Set<string>>(new Set());
   const [msg, setMsg] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [newRole, setNewRole] = useState({ role_code: "", role_name: "", data_scope: 1, remark: "" });
@@ -52,16 +56,18 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
   };
 
   const loadAll = useCallback(async () => {
-    const [rRes, mRes, dRes] = await Promise.all([
+    const [rRes, mRes, dRes, oRes] = await Promise.all([
       apiFetch<{ items: RoleItem[] }>("/api/v1/iam/roles"),
       apiFetch<{ items: MenuNode[]; tree: MenuNode[] }>("/api/v1/iam/menus/tree"),
-      apiFetch<{ items: DeptNode[] }>("/api/v1/iam/depts/tree")
+      apiFetch<{ items: DeptNode[] }>("/api/v1/iam/depts/tree"),
+      apiFetch<{ items: OrgItem[] }>("/api/v1/orgs/accessible").catch(() => ({ items: [] }))
     ]);
     const list = rRes.items || [];
     setRoles(list);
     setMenuTree(mRes.tree || []);
     setFlatMenus(mRes.items || []);
     setFlatDepts(dRes.items || []);
+    setConsortiumOrgs(oRes.items || []);
     setSelected((prev) => {
       if (prev) return list.find((x) => x.id === prev.id) || list[0] || null;
       return list[0] || null;
@@ -74,8 +80,9 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
 
   useEffect(() => {
     if (!selected) return;
-    setScopeValue(selected.data_scope);
+    setScopeValue(selected.data_scope !== undefined && selected.data_scope !== null ? selected.data_scope : 1);
     setScopeDeptIds(new Set(selected.dept_ids || []));
+    setScopeOrgCodes(new Set(selected.org_codes || []));
     void (async () => {
       try {
         const res = await apiFetch<{ menu_ids: number[] }>(`/api/v1/iam/roles/${selected.id}/menus`);
@@ -187,10 +194,11 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
         method: "PUT",
         body: JSON.stringify({
           data_scope: scopeValue,
-          dept_ids: scopeValue === 2 ? Array.from(scopeDeptIds) : []
+          dept_ids: scopeValue === 2 ? Array.from(scopeDeptIds) : [],
+          org_codes: scopeValue === 6 ? Array.from(scopeOrgCodes) : []
         })
       });
-      flash("5 级数据权限范围已保存并刷新 L1 缓存");
+      flash("7 级数据权限范围已保存并刷新 L1 缓存");
       await loadAll();
     } catch (err) {
       flash(err instanceof Error ? err.message : "保存数据范围失败");
@@ -326,7 +334,7 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                   {msg && <span className="va-pill va-pill-blue">{msg}</span>}
                 </div>
                 <div style={{ fontSize: 12, color: "#64748B", marginTop: 3 }}>
-                  {selected.remark || "可配置该角色的功能菜单、操作按钮权限与 5 级病案数据范围"}
+                  {selected.remark || "可配置该角色的功能菜单、操作按钮权限与 7 级医共体/院内数据范围"}
                 </div>
               </div>
 
@@ -344,7 +352,7 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                     className={`va-seg-btn ${panelTab === "scope" ? "active" : ""}`}
                     onClick={() => setPanelTab("scope")}
                   >
-                    5 级数据权限
+                    7 级数据权限
                   </button>
                 </div>
               </div>
@@ -482,10 +490,10 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
               <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", flex: 1 }}>
                 <div>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F172A", marginBottom: 10 }}>
-                    选择病案与统计数据可见范围（5 级粒度）
+                    选择医共体与院内病案数据可见范围（7 级粒度）
                   </div>
                   <div className="iam-scope-grid">
-                    {[1, 2, 3, 4, 5].map((lv) => {
+                    {[0, 6, 1, 2, 3, 4, 5].map((lv) => {
                       const info = DATA_SCOPE_LABELS[lv];
                       const active = scopeValue === lv;
                       return (
@@ -513,6 +521,66 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                     })}
                   </div>
                 </div>
+
+                {scopeValue === 6 && (
+                  <div className="iam-perm-card" style={{ padding: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                      <span style={{ fontSize: 13, fontWeight: 700 }}>
+                        勾选授权访问的医共体成员医院（已选 {scopeOrgCodes.size} 家）
+                      </span>
+                      {canGrant && (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="va-btn va-btn-sm"
+                            onClick={() => setScopeOrgCodes(new Set(consortiumOrgs.map((o) => o.org_code)))}
+                          >
+                            全选
+                          </button>
+                          <button
+                            type="button"
+                            className="va-btn va-btn-sm"
+                            onClick={() => setScopeOrgCodes(new Set())}
+                          >
+                            清空
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="iam-dept-check-grid">
+                      {consortiumOrgs.map((o) => {
+                        const checked = scopeOrgCodes.has(o.org_code);
+                        return (
+                          <label
+                            key={o.org_code}
+                            className={`iam-perm-row ${checked ? "checked" : ""}`}
+                            style={{ border: "1px solid #E6EAF2", padding: "8px 10px" }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!canGrant}
+                              onChange={() => {
+                                setScopeOrgCodes((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(o.org_code)) next.delete(o.org_code);
+                                  else next.add(o.org_code);
+                                  return next;
+                                });
+                              }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 600, fontSize: 12.5 }}>{o.short_name || o.org_name}</div>
+                              <div className="iam-mono" style={{ fontSize: 10.5, color: "#64748B" }}>
+                                {o.org_code} · {o.org_level_label}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {scopeValue === 2 && (
                   <div className="iam-perm-card" style={{ padding: 14 }}>
@@ -577,7 +645,7 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                 <PermGuard perm="iam:role:grant">
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
                     <button type="button" className="va-btn va-btn-accent" onClick={() => void saveScope()}>
-                      <Save size={14} /> 保存 5 级数据权限范围
+                      <Save size={14} /> 保存 7 级数据权限范围
                     </button>
                   </div>
                 </PermGuard>
@@ -630,7 +698,7 @@ export const RoleManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                   value={newRole.data_scope}
                   onChange={(e) => setNewRole({ ...newRole, data_scope: Number(e.target.value) })}
                 >
-                  {[1, 2, 3, 4, 5].map((lv) => (
+                  {[0, 6, 1, 2, 3, 4, 5].map((lv) => (
                     <option key={lv} value={lv}>
                       L{lv} · {DATA_SCOPE_LABELS[lv].label}
                     </option>

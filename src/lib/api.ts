@@ -17,6 +17,36 @@ declare global {
 
 const ACCESS_TOKEN_KEY = "vigil_access_token";
 const REFRESH_TOKEN_KEY = "vigil_refresh_token";
+const ACTIVE_ORG_KEY = "vigil_active_org";
+
+export function getActiveOrgId(): string | null {
+  try {
+    const val = localStorage.getItem(ACTIVE_ORG_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveOrgId(orgCode: string | null): void {
+  try {
+    if (orgCode && orgCode.trim()) {
+      localStorage.setItem(ACTIVE_ORG_KEY, orgCode.trim());
+    } else {
+      localStorage.removeItem(ACTIVE_ORG_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function clearActiveOrgId(): void {
+  try {
+    localStorage.removeItem(ACTIVE_ORG_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export function getAccessToken(): string | null {
   try {
@@ -138,9 +168,11 @@ function buildHeaders(init?: RequestInit, overrideBearer?: string): Record<strin
   const ctx = getHostContext();
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const bearer = overrideBearer || ctx.jwtToken;
+  const activeOrg = getActiveOrgId();
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     "X-Tenant-Org": ctx.tenantOrgId,
+    ...(activeOrg ? { "X-Active-Org": activeOrg } : {}),
     "X-Dept-Code": ctx.deptCode,
     "X-Actor-Id": ctx.actorId,
     "X-Actor-Role": ctx.actorRole,

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ShieldCheck, X, XCircle } from "lucide-react";
 import { apiFetch } from "../../lib/api";
-import { RuleDetail } from "./ruleTypes";
+import { RegionPackItem, RuleDetail, RuleTier } from "./ruleTypes";
+import { RegionPackTreeSelect } from "./RegionPackTreeSelect";
 
 interface PublishCheckResult {
   ready: boolean;
@@ -46,7 +47,10 @@ interface PublishDiffGuardModalProps {
   ruleForm: RuleDetail;
   busyPublish: boolean;
   onClose: () => void;
-  onConfirmPublish: (allowUnbound: boolean) => Promise<void>;
+  onConfirmPublish: (
+    allowUnbound: boolean,
+    targetRegion: { rule_tier: RuleTier; region_pack: string | null }
+  ) => Promise<void>;
   onJumpToScope: () => void;
   onJumpToVerify: () => void;
 }
@@ -65,6 +69,8 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
   const [replayRes, setReplayRes] = useState<DiffReplayResult | null>(null);
   const [preflightErr, setPreflightErr] = useState("");
   const [allowUnbound, setAllowUnbound] = useState(false);
+  const [packs, setPacks] = useState<RegionPackItem[]>([]);
+  const [targetPackKey, setTargetPackKey] = useState<string>("hospital::");
 
   useEffect(() => {
     if (!open) return;
@@ -74,6 +80,24 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
     setAllowUnbound(false);
     setCheckRes(null);
     setReplayRes(null);
+
+    const initTier = ruleForm.rule_tier || ruleForm.action_config?.region_config?.rule_tier || "hospital";
+    const initPack = ruleForm.region_pack || ruleForm.action_config?.region_config?.region_pack || "";
+    if ((initTier === "province" || initTier === "city") && initPack) {
+      setTargetPackKey(`${initTier}::${initPack}`);
+    } else if (initTier === "national") {
+      setTargetPackKey("national::");
+    } else {
+      setTargetPackKey("hospital::");
+    }
+
+    void apiFetch<{ packs: RegionPackItem[] }>("/api/v1/rules/region-packs")
+      .then((res) => {
+        if (!cancelled) setPacks(res.packs || []);
+      })
+      .catch(() => {
+        if (!cancelled) setPacks([]);
+      });
 
     const runPreflight = async () => {
       try {
@@ -143,6 +167,26 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
     preflightErr || (checkRes && !checkRes.ready && !(isOnlyBindingBlocker && allowUnbound))
   );
 
+  const parseTargetPack = (): { rule_tier: RuleTier; region_pack: string | null } => {
+    const [rawTier, rawPack] = targetPackKey.split("::");
+    const tier: RuleTier =
+      rawTier === "province" || rawTier === "city" || rawTier === "national" ? rawTier : "hospital";
+    return {
+      rule_tier: tier,
+      region_pack: tier === "province" || tier === "city" ? rawPack || null : null
+    };
+  };
+  const parsedTarget = parseTargetPack();
+  const selectedRegionMeta = parsedTarget.region_pack
+    ? packs.find((p) => p.pack_code === parsedTarget.region_pack)
+    : undefined;
+  const targetIsActive =
+    parsedTarget.rule_tier === "hospital" ||
+    parsedTarget.rule_tier === "national" ||
+    Boolean(selectedRegionMeta?.is_active);
+  const targetMissingPack =
+    (parsedTarget.rule_tier === "province" || parsedTarget.rule_tier === "city") && !parsedTarget.region_pack;
+
   const changedCases = (replayRes?.sample_cases || []).filter((c) => c.changed);
   const displayCases =
     changedCases.length > 0
@@ -207,6 +251,44 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
 
         {/* Body */}
         <div style={{ padding: 18, overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+          {/* Target package selector */}
+          <div
+            style={{
+              padding: "10px 14px",
+              borderRadius: 8,
+              background: "#F5F3FF",
+              border: "1px solid #DDD6FE",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              fontSize: 12.5
+            }}
+          >
+            <strong style={{ color: "#5B21B6" }}>发布目标规则包 *</strong>
+            <RegionPackTreeSelect
+              variant="input"
+              width={270}
+              ariaLabel="选择发布目标规则包"
+              value={parsedTarget}
+              packs={packs}
+              onChange={(next) =>
+                setTargetPackKey(
+                  next.rule_tier === "province" || next.rule_tier === "city"
+                    ? `${next.rule_tier}::${next.region_pack || ""}`
+                    : `${next.rule_tier}::`
+                )
+              }
+            />
+            {targetIsActive ? (
+              <span className="pill pill-green" style={{ fontSize: 11 }}>发布后立即生效</span>
+            ) : (
+              <span className="pill pill-amber" style={{ fontSize: 11 }}>
+                提示：该包当前未激活，发布后需在「地区规则包」启用才会生效
+              </span>
+            )}
+          </div>
+
           {loading ? (
             <div style={{ padding: "36px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
               正在并发执行发布门禁体检与近 30 例历史病例版本差异回放...
@@ -421,8 +503,8 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={loading || busyPublish || effectiveBlocked}
-              onClick={() => void onConfirmPublish(allowUnbound)}
+              disabled={loading || busyPublish || effectiveBlocked || targetMissingPack}
+              onClick={() => void onConfirmPublish(allowUnbound, parsedTarget)}
             >
               <ShieldCheck size={14} /> {busyPublish ? "保存发布中..." : "确认无误杀，保存并发布生效"}
             </button>

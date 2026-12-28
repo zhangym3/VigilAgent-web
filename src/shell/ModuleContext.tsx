@@ -85,7 +85,9 @@ const DEFAULT_ENABLED: Record<BusinessModuleId, boolean> = {
   data_hub: true,
   api_center: true,
   iam: true,
-  ai_hub: true
+  ai_hub: true,
+  drg: false,
+  insur: false
 };
 
 const DEFAULT_GOV: GovernanceBanner = {
@@ -138,7 +140,8 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
         vector_index_state: c.vector_index_state,
         active_vector_dim: c.active_vector_dim,
         deid_enforced: c.deid_enforced,
-        rerank_enabled: c.rerank_enabled
+        rerank_enabled: c.rerank_enabled,
+        ocr_service_url: c.ocr_service_url ?? null
       });
     } catch {
       setGov(DEFAULT_GOV);

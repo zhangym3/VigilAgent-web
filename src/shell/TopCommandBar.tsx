@@ -4,9 +4,11 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Building2,
   ChevronDown,
   Database,
   KeyRound,
+  Layers,
   LayoutGrid,
   LogOut,
   Network,
@@ -16,7 +18,8 @@ import {
   SlidersHorizontal,
   Sparkles,
   Tag,
-  Users
+  Users,
+  Wallet
 } from "lucide-react";
 import { apiFetch, getHostContext } from "../lib/api";
 import { ChangePasswordModal } from "../views/auth/LoginPage";
@@ -35,15 +38,19 @@ const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   data_hub: <Database size={16} />,
   api_center: <Network size={16} />,
   iam: <Users size={16} />,
-  ai_hub: <Sparkles size={16} />
+  ai_hub: <Sparkles size={16} />,
+  drg: <Layers size={16} />,
+  insur: <Wallet size={16} />
 };
 
 const DATA_SCOPE_SHORT: Record<number, string> = {
+  0: "全医共体",
   1: "全院数据",
   2: "自定义科室",
   3: "本科及下级",
   4: "仅本科室",
-  5: "仅本人"
+  5: "仅本人",
+  6: "指定成员医院"
 };
 
 export const TopCommandBar: React.FC<{
@@ -53,14 +60,47 @@ export const TopCommandBar: React.FC<{
   onContextSwitch: () => void;
 }> = ({ activeModule, activeSubTab, onNavigate, onContextSwitch }) => {
   const { alerts, isEnabled, refreshAll } = useModules();
-  const { user, dataScope, authSource, logout, hasPerm, refreshMe } = useAuth();
+  const {
+    user,
+    dataScope,
+    authSource,
+    logout,
+    hasPerm,
+    refreshMe,
+    homeOrgId,
+    activeOrgId,
+    isConsortiumAggregate,
+    accessibleOrgs,
+    canViewAll,
+    canSwitchOrg,
+    switchActiveOrg
+  } = useAuth();
   const [ctx, setCtx] = useState(() => getHostContext());
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [pingOk, setPingOk] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [orgOpen, setOrgOpen] = useState(false);
   const [pwdOpen, setPwdOpen] = useState(false);
+
+  const activeOrgObj = accessibleOrgs.find((o) => o.org_code === activeOrgId);
+  const activeOrgLabel = isConsortiumAggregate
+    ? "医共体总览"
+    : activeOrgObj?.short_name || activeOrgObj?.org_name || (activeOrgId === "DEFAULT" ? "牵头总院" : activeOrgId);
+  const showOrgSwitcher = canSwitchOrg || accessibleOrgs.length > 1;
+  const isCrossOrgViewing = isConsortiumAggregate || (Boolean(activeOrgId) && activeOrgId !== homeOrgId);
+
+  const handleSwitchOrg = async (orgCode: string) => {
+    setOrgOpen(false);
+    try {
+      await switchActiveOrg(orgCode);
+      void refreshAll();
+      onContextSwitch();
+    } catch {
+      // handled in AuthContext revert
+    }
+  };
 
   const measurePing = useCallback(async () => {
     const t0 = performance.now();
@@ -89,6 +129,7 @@ export const TopCommandBar: React.FC<{
         setSearchOpen(false);
         setCtxOpen(false);
         setBellOpen(false);
+        setOrgOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -177,12 +218,35 @@ export const TopCommandBar: React.FC<{
             {pingOk ? `快通道 ${pingMs ?? "--"}ms` : "快通道离线"}
           </button>
 
+          {showOrgSwitcher && (
+            <button
+              type="button"
+              className="va-ctx-btn"
+              style={{
+                background: isConsortiumAggregate ? "#EFF6FF" : isCrossOrgViewing ? "#FFFBEB" : "#F8FAFC",
+                borderColor: isConsortiumAggregate ? "#93C5FD" : isCrossOrgViewing ? "#FCD34D" : "#E2E8F0",
+                color: isConsortiumAggregate ? "#1D4ED8" : isCrossOrgViewing ? "#B45309" : "#0F172A"
+              }}
+              onClick={() => {
+                setOrgOpen((v) => !v);
+                setCtxOpen(false);
+                setBellOpen(false);
+              }}
+              title="切换医共体成员医院或全局总览视角"
+            >
+              <Building2 size={13} />
+              <span>{activeOrgLabel}</span>
+              <ChevronDown size={12} />
+            </button>
+          )}
+
           <button
             type="button"
             className="va-ctx-btn"
             onClick={() => {
               setCtxOpen((v) => !v);
               setBellOpen(false);
+              setOrgOpen(false);
             }}
           >
             {user?.real_name || ctx.actorName} · {(user?.dept_code || ctx.deptCode) || "全院"}
@@ -212,6 +276,57 @@ export const TopCommandBar: React.FC<{
             >
               <Settings size={16} />
             </button>
+          )}
+
+          {orgOpen && showOrgSwitcher && (
+            <div
+              className="card"
+              style={{
+                position: "absolute",
+                top: 44,
+                right: 160,
+                width: 288,
+                zIndex: 65,
+                boxShadow: "var(--va-shadow-elev)",
+                padding: 10
+              }}
+            >
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: "#64748B", padding: "2px 6px 8px" }}>
+                医共体机构视角切换
+              </div>
+              {canViewAll && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isConsortiumAggregate ? "btn-primary" : ""}`}
+                  style={{ width: "100%", justifyContent: "space-between", marginBottom: 6 }}
+                  onClick={() => void handleSwitchOrg("ALL")}
+                >
+                  <span>医共体总览（全部 {accessibleOrgs.length} 家）</span>
+                  <span style={{ fontSize: 10.5, opacity: 0.8 }}>只读聚合</span>
+                </button>
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 280, overflowY: "auto" }}>
+                {accessibleOrgs.map((org) => {
+                  const isAct = !isConsortiumAggregate && activeOrgId === org.org_code;
+                  return (
+                    <button
+                      key={org.org_code}
+                      type="button"
+                      className={`btn btn-sm ${isAct ? "btn-primary" : ""}`}
+                      style={{ width: "100%", justifyContent: "space-between", textAlign: "left" }}
+                      onClick={() => void handleSwitchOrg(org.org_code)}
+                    >
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {org.short_name || org.org_name}
+                      </span>
+                      <span style={{ fontSize: 10.5, opacity: 0.85, flexShrink: 0, marginLeft: 6 }}>
+                        {org.org_role === "primary" ? "牵头总院" : org.org_level_label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           {ctxOpen && (
@@ -338,6 +453,36 @@ export const TopCommandBar: React.FC<{
           )}
         </div>
       </header>
+
+      {isCrossOrgViewing && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "5px 20px",
+            fontSize: 12,
+            fontWeight: 600,
+            background: isConsortiumAggregate ? "#EFF6FF" : "#FFFBEB",
+            color: isConsortiumAggregate ? "#1E40AF" : "#92400E",
+            borderBottom: `1px solid ${isConsortiumAggregate ? "#BFDBFE" : "#FDE68A"}`
+          }}
+        >
+          <span>
+            {isConsortiumAggregate
+              ? `当前处于医共体全局只读聚合视角（覆盖 ${accessibleOrgs.length} 家医院）；执行业务写操作前请先切换至具体医院。`
+              : `跨院操作提示：当前视角为成员医院【${activeOrgObj?.org_name || activeOrgId}】（${activeOrgObj?.org_level_label || "成员院"}），仅限总院督导与终审。`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ height: 22, padding: "0 10px", fontSize: 11.5 }}
+            onClick={() => void handleSwitchOrg(homeOrgId)}
+          >
+            返回本院
+          </button>
+        </div>
+      )}
 
       <GlobalSearchModal
         open={searchOpen}

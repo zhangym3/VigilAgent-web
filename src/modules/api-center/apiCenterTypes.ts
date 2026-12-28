@@ -30,10 +30,17 @@ export interface ApiCategoryMeta {
   sort_order: number;
   endpoint_count?: number;
   external_count?: number;
+  business_count?: number;
+  ops_count?: number;
   disabled_count?: number;
   calls_window?: number;
   errors_window?: number;
   slow_window?: number;
+}
+
+export interface ApiCatalogFacets {
+  exposure_counts: Record<string, number>;
+  category_counts: Record<string, number>;
 }
 
 export interface ExposureLevelMeta {
@@ -67,6 +74,7 @@ export interface ApiClientSystemItem {
   is_enabled: boolean;
   contact: string;
   remark: string;
+  bound_org_code?: string;
   source: string;
   created_at?: string | null;
   updated_at?: string | null;

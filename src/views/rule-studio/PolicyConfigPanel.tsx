@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Save, Trash2, X } from "lucide-react";
 import { DeptCodePicker, formatDeptLabel, useOrgDeptOptions } from "../../components/DeptCodePicker";
 import { apiFetch } from "../../lib/api";
 import { formatLocalDateTime } from "../../lib/datetime";
+import { RegionPacksPanel } from "./RegionPacksPanel";
 import { PolicyAuditLog, PolicyEntry, RuleSeverity, SEVERITY_META } from "./ruleTypes";
 
 type SelfPayPatientMode = "exempt" | "audit_self_pay_rules" | "full";
@@ -82,7 +83,12 @@ interface PolicyConfigPanelProps {
 const LOG_TYPE_LABEL: Record<string, string> = {
   policy_setting_update: "策略变更",
   rule_category_tree_update: "分类树更新",
-  rule_term_sync: "词条同步"
+  rule_term_sync: "词条同步",
+  "region_pack.created": "新增地区包",
+  "region_pack.updated": "更新地区包",
+  "region_pack.deleted": "删除地区包",
+  "region_pack.active_changed": "切换生效地区",
+  "rule.batch_tier_assigned": "批量归属层级"
 };
 
 export const PolicyConfigPanel: React.FC<PolicyConfigPanelProps> = ({
@@ -1262,7 +1268,7 @@ export const PolicyConfigPanel: React.FC<PolicyConfigPanelProps> = ({
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                    对齐老系统 HISPostInsurCheck (ERuleJudgeType=4) 与 Busi2301.SetDetail 三要素贯标校验
+                    医保结算上传前的明细校验与 2301 三要素贯标校验
                   </div>
                 </div>
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 600 }}>
@@ -1484,6 +1490,7 @@ export const PolicyConfigPanel: React.FC<PolicyConfigPanelProps> = ({
         <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {renderSectionHeader("common")}
           <div className="rs-policy-grid">
+            <RegionPacksPanel onNotify={onNotify} onSnapshotVersion={onSnapshotVersion} />
             {/* Card 6: Org Profile */}
             <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
               <div>

@@ -4,7 +4,8 @@ import { apiFetch } from "../../lib/api";
 import { formatLocalDate } from "../../lib/datetime";
 import { PaginationBar } from "../../components/PaginationBar";
 import { NavTarget } from "../../layout/AppShell";
-import { DashboardData, SelfCheckPlanRow } from "./dashboardTypes";
+import { useAuth } from "../../shell/AuthContext";
+import { DashboardData, SelfCheckOrgResult, SelfCheckPlanRow } from "./dashboardTypes";
 
 type FlyTemplate = "high_fee" | "readmit" | "monthly" | "custom";
 
@@ -35,6 +36,7 @@ export const SelfCheckCard: React.FC<{
   onNotify: (msg: string, isErr?: boolean) => void;
   onNavigate: (target: NavTarget) => void;
 }> = ({ data, deptCode, visitType, aiDisabled, onAfterRun, onNotify, onNavigate }) => {
+  const { canSwitchOrg, accessibleOrgs, activeOrgId } = useAuth();
   const [tpl, setTpl] = useState<FlyTemplate>("high_fee");
   const [minAmount, setMinAmount] = useState("20000");
   const [readmitDays, setReadmitDays] = useState("15");
@@ -45,6 +47,8 @@ export const SelfCheckCard: React.FC<{
   const [dateTo, setDateTo] = useState(() => formatLocalDate(new Date()));
   const [enableAi, setEnableAi] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [selectedTargetOrgs, setSelectedTargetOrgs] = useState<string[]>([]);
+  const [lastOrgResults, setLastOrgResults] = useState<SelfCheckOrgResult[]>([]);
 
   const [plansOpen, setPlansOpen] = useState(false);
   const [plans, setPlans] = useState<SelfCheckPlanRow[]>([]);
@@ -68,23 +72,44 @@ export const SelfCheckCard: React.FC<{
     return sf;
   };
 
+  const showJointPicker = canSwitchOrg && accessibleOrgs.length > 1;
+
+  const toggleTargetOrg = (code: string) => {
+    setSelectedTargetOrgs((prev) =>
+      prev.includes(code) ? prev.filter((x) => x !== code) : [...prev, code]
+    );
+  };
+
   const launchFlyCheck = async () => {
     setLoading(true);
     try {
       const label = TEMPLATES.find((t) => t.key === tpl)?.label || "专项飞检";
       const sf = buildScopeFilter();
+      const body: Record<string, unknown> = {
+        plan_name:
+          selectedTargetOrgs.length > 1
+            ? `医共体联合飞检·${label} (${selectedTargetOrgs.length}院)`
+            : `驾驶舱飞检·${label}`,
+        scope_filter: sf,
+        enable_ai_agent: enableAi && !aiDisabled
+      };
+      if (selectedTargetOrgs.length > 0) {
+        body.target_org_codes = selectedTargetOrgs;
+      }
       const plan = await apiFetch<{ id: number }>("/api/v1/self-check/plans", {
         method: "POST",
-        body: JSON.stringify({
-          plan_name: `驾驶舱飞检·${label}`,
-          scope_filter: sf,
-          enable_ai_agent: enableAi && !aiDisabled
-        })
+        body: JSON.stringify(body)
       });
-      const res = await apiFetch<{ processed_encounters: number; rule_hits: number; ai_advisory_hits: number }>(
+      const res = await apiFetch<{
+        processed_encounters: number;
+        rule_hits: number;
+        ai_advisory_hits: number;
+        org_results?: SelfCheckOrgResult[];
+      }>(
         `/api/v1/self-check/plans/${plan.id}/run`,
         { method: "POST", body: JSON.stringify({ batch_size: 50 }) }
       );
+      setLastOrgResults(Array.isArray(res.org_results) ? res.org_results : []);
       onNotify(
         `已完成「${label}」自查（${formatScopeSummary(sf)}）：扫描 ${res.processed_encounters} 例，硬规则命中 ${res.rule_hits} 条，AI 线索 ${res.ai_advisory_hits} 条`
       );
@@ -213,6 +238,57 @@ export const SelfCheckCard: React.FC<{
             </label>
           </div>
 
+          {showJointPicker && (
+            <div style={{ background: "#F0F9FF", border: "1px solid #BAE6FD", borderRadius: 9, padding: "9px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "#0369A1" }}>
+                  医共体联合飞检医院范围（{selectedTargetOrgs.length > 0 ? `已选 ${selectedTargetOrgs.length} 家` : `默认仅当前院 ${activeOrgId}`}）
+                </span>
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setSelectedTargetOrgs(accessibleOrgs.map((o) => o.org_code))}
+                  >
+                    全选医共体
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setSelectedTargetOrgs([])}
+                  >
+                    仅当前院
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {accessibleOrgs.map((org) => {
+                  const picked = selectedTargetOrgs.includes(org.org_code);
+                  return (
+                    <button
+                      key={org.org_code}
+                      type="button"
+                      onClick={() => toggleTargetOrg(org.org_code)}
+                      style={{
+                        border: `1px solid ${picked ? "#0284C7" : "#CBD5E1"}`,
+                        background: picked ? "#0284C7" : "#FFFFFF",
+                        color: picked ? "#FFFFFF" : "#334155",
+                        borderRadius: 999,
+                        padding: "3px 10px",
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        cursor: "pointer"
+                      }}
+                    >
+                      {org.short_name || org.org_name}
+                      {org.org_role === "primary" ? " (总院)" : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, marginBottom: 6, gap: 8 }}>
               <span style={{ fontWeight: 600 }}>
@@ -263,6 +339,34 @@ export const SelfCheckCard: React.FC<{
               </div>
             </div>
           </div>
+
+          {lastOrgResults.length > 0 && (
+            <div style={{ border: "1px solid #BAE6FD", borderRadius: 9, overflow: "hidden" }}>
+              <div style={{ background: "#F0F9FF", padding: "6px 10px", fontSize: 12, fontWeight: 700, color: "#0369A1" }}>
+                最近一次联合飞检分院命中明细
+              </div>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: "#F8FAFC", textAlign: "left", color: "#475569" }}>
+                    <th style={{ padding: "5px 10px" }}>机构</th>
+                    <th style={{ padding: "5px 10px", textAlign: "right" }}>扫描病例</th>
+                    <th style={{ padding: "5px 10px", textAlign: "right" }}>规则命中</th>
+                    <th style={{ padding: "5px 10px", textAlign: "right" }}>疑似金额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lastOrgResults.map((r) => (
+                    <tr key={r.org_code} style={{ borderTop: "1px solid #F1F5F9" }}>
+                      <td style={{ padding: "5px 10px", fontWeight: 600 }}>{r.org_name} <span style={{ color: "#94A3B8", fontSize: 11 }}>({r.org_code})</span></td>
+                      <td className="tabular" style={{ padding: "5px 10px", textAlign: "right" }}>{r.processed_encounters}/{r.total_encounters}</td>
+                      <td className="tabular" style={{ padding: "5px 10px", textAlign: "right", color: r.rule_hits > 0 ? "#DC2626" : "#64748B", fontWeight: 700 }}>{r.rule_hits}</td>
+                      <td className="tabular" style={{ padding: "5px 10px", textAlign: "right" }}>¥{r.violation_amount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", borderTop: "1px solid var(--border-soft)", paddingTop: 10 }}>
@@ -316,7 +420,10 @@ export const SelfCheckCard: React.FC<{
                       <tr key={p.id}>
                         <td>
                           <strong>#{p.id} {p.plan_name}</strong>
-                          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{p.actor_name_snapshot || "-"}</div>
+                          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                            {p.actor_name_snapshot || "-"}
+                            {p.target_org_codes && p.target_org_codes.length > 0 ? ` · 联合 ${p.target_org_codes.length} 院` : ""}
+                          </div>
                         </td>
                         <td style={{ fontSize: 12, color: "var(--text-sub)" }}>{formatScopeSummary(p.scope_filter)}</td>
                         <td>{p.enable_ai_agent ? "开启" : "纯规则"}</td>

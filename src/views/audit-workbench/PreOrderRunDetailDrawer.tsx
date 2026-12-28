@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
-  CheckCircle2,
   ClipboardList,
   ExternalLink,
   FileText,
@@ -10,7 +9,6 @@ import {
   RotateCcw,
   ShieldAlert,
   X,
-  XCircle,
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { formatLocalDateTime } from "../../lib/datetime";
@@ -20,6 +18,7 @@ import {
   fmtMoney,
   summarizeEvalTrace,
 } from "./auditTypes";
+import { EvalTraceChecklist } from "./EvalTraceChecklist";
 
 type DetailTab = "findings" | "order_items" | "clinical" | "trail";
 
@@ -626,33 +625,7 @@ export const PreOrderRunDetailDrawer: React.FC<PreOrderRunDetailDrawerProps> = (
                       {traceSummary.checks.length > 0 && (
                         <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                           <div style={{ fontSize: 11.5, fontWeight: 700, color: "#334155" }}>中文条件核验清单</div>
-                          {traceSummary.checks.map((ck, idx) => (
-                            <div
-                              key={idx}
-                              style={{
-                                padding: "7px 10px",
-                                borderRadius: 7,
-                                background: ck.ok ? "#ECFDF5" : "#FEF2F2",
-                                border: `1px solid ${ck.ok ? "#A7F3D0" : "#FECACA"}`,
-                                display: "flex",
-                                gap: 7,
-                                alignItems: "flex-start",
-                                fontSize: 11.5,
-                              }}
-                            >
-                              {ck.ok ? (
-                                <CheckCircle2 size={14} style={{ color: "#059669", flexShrink: 0, marginTop: 1 }} />
-                              ) : (
-                                <XCircle size={14} style={{ color: "#DC2626", flexShrink: 0, marginTop: 1 }} />
-                              )}
-                              <div style={{ minWidth: 0 }}>
-                                <div style={{ fontWeight: 600, color: "#0F172A" }}>{ck.label}</div>
-                                {ck.detail && (
-                                  <div style={{ color: "#475569", marginTop: 1, wordBreak: "break-word" }}>{ck.detail}</div>
-                                )}
-                              </div>
-                            </div>
-                          ))}
+                          <EvalTraceChecklist checks={traceSummary.checks} compact />
                         </div>
                       )}
 

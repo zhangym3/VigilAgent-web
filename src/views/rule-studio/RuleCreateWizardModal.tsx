@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -17,6 +15,7 @@ import {
 } from "lucide-react";
 import { DeptCodePicker, formatDeptLabel, useOrgDeptOptions } from "../../components/DeptCodePicker";
 import { apiFetch } from "../../lib/api";
+import { RegionPackTreeSelect } from "./RegionPackTreeSelect";
 import {
   AUDIT_SCENE_OPTIONS,
   AstPayload,
@@ -30,6 +29,8 @@ import {
   EffectiveDateBasis,
   IndicatorItem,
   InterfaceOption,
+  RULE_TIER_META,
+  RegionPackItem,
   RolloutMode,
   RuleBindingRow,
   RuleCategoryNode,
@@ -37,6 +38,7 @@ import {
   RuleSeverity,
   RuleStatus,
   RuleSummary,
+  RuleTier,
   SELF_PAY_POLICY_OPTIONS,
   SEVERITY_META,
   ScopeOption,
@@ -121,13 +123,20 @@ interface RuleCreateWizardModalProps {
   visitScopeOptions?: ScopeOption[];
   patientScopeOptions?: ScopeOption[];
   indicators?: IndicatorItem[];
+  defaultRegionConfig?: {
+    rule_tier: RuleTier;
+    region_pack?: string | null;
+    pack_name?: string | null;
+  };
+  allowRegionSelect?: boolean;
+  regionPacks?: RegionPackItem[];
   onClose: () => void;
   onRuleCreated: (rule: RuleDetail & { snapshot_version?: number; created_group_key?: string | null }) => void;
   onRuleCreatedAndPublish?: (
     rule: RuleDetail & { snapshot_version?: number; created_group_key?: string | null }
   ) => void;
   onOpenAiAuthoring: () => void;
-  onCreateBlankExpert: () => void;
+  onCreateBlankExpert: (regionConfig?: { rule_tier: RuleTier; region_pack?: string | null }) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }
 
@@ -361,6 +370,9 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
   visitScopeOptions = DEFAULT_VISIT_SCOPES,
   patientScopeOptions = DEFAULT_PATIENT_SCOPES,
   indicators = [],
+  defaultRegionConfig,
+  allowRegionSelect = false,
+  regionPacks = [],
   onClose,
   onRuleCreated,
   onRuleCreatedAndPublish,
@@ -371,8 +383,39 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
   const { byCodeMap: deptByCode } = useOrgDeptOptions();
   const [tab, setTab] = useState<WizardTab>("template");
   const [step, setStep] = useState<TemplateStep>(1);
+  const sec1Ref = useRef<HTMLDivElement | null>(null);
+  const sec2Ref = useRef<HTMLDivElement | null>(null);
+  const sec3Ref = useRef<HTMLDivElement | null>(null);
+  const sec4Ref = useRef<HTMLDivElement | null>(null);
+  const scrollToWizSec = useCallback((target: TemplateStep) => {
+    setStep(target);
+    const map: Record<TemplateStep, React.RefObject<HTMLDivElement | null>> = {
+      1: sec1Ref,
+      2: sec2Ref,
+      3: sec3Ref,
+      4: sec4Ref
+    };
+    window.requestAnimationFrame(() => {
+      map[target].current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, []);
   const [busy, setBusy] = useState<"" | "draft" | "publish" | "clone">("");
   const [stepErr, setStepErr] = useState("");
+  const [targetTier, setTargetTier] = useState<RuleTier | "">(defaultRegionConfig?.rule_tier || "");
+  const [targetPack, setTargetPack] = useState<string>(defaultRegionConfig?.region_pack || "");
+  const [loadedPacks, setLoadedPacks] = useState<RegionPackItem[]>([]);
+  const effectivePacks = regionPacks.length > 0 ? regionPacks : loadedPacks;
+
+  useEffect(() => {
+    if (!open) return;
+    setTargetTier(defaultRegionConfig?.rule_tier || "");
+    setTargetPack(defaultRegionConfig?.region_pack || "");
+    if (allowRegionSelect && regionPacks.length === 0) {
+      void apiFetch<{ packs: RegionPackItem[] }>("/api/v1/rules/region-packs")
+        .then((res) => setLoadedPacks(res.packs || []))
+        .catch(() => setLoadedPacks([]));
+    }
+  }, [open, allowRegionSelect, regionPacks.length, defaultRegionConfig?.rule_tier, defaultRegionConfig?.region_pack]);
 
   // Server metadata
   const [templates, setTemplates] = useState<TemplateMeta[]>(FALLBACK_TEMPLATES);
@@ -431,9 +474,9 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
   const [requireNoApproval, setRequireNoApproval] = useState(true);
 
   // 8. compliance_gate
-  const [gateKind, setGateKind] = useState<"insur_code_present" | "key_monitor_drug" | "pre_charge_item">(
-    "insur_code_present"
-  );
+  const [gateKind, setGateKind] = useState<
+    "insur_code_present" | "trace_code_check" | "key_monitor_drug" | "pre_charge_item"
+  >("insur_code_present");
   const [monitorDrugCode, setMonitorDrugCode] = useState("107X01");
 
   // 9. clinical_lab_ratio
@@ -925,6 +968,12 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
           (tplKey === "frequency_cap" && ["merge_stay_qty", "merge_daily_qty"].includes(freqMetric) && bindPeerItems),
         source_wiki_page_id: selectedWiki ? selectedWiki.id : null,
         source_wiki_version: selectedWiki ? selectedWiki.version : null,
+        ...(targetTier
+          ? {
+              rule_tier: targetTier,
+              region_pack: targetTier === "province" || targetTier === "city" ? targetPack || null : null
+            }
+          : {}),
         save,
         status: "draft" as const
       };
@@ -933,6 +982,8 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
       sourceWikiId,
       wikiOptions,
       tplKey,
+      targetTier,
+      targetPack,
       buildTemplateParams,
       ruleName,
       ruleCode,
@@ -957,9 +1008,16 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
     ]
   );
 
-  // Live preview (save=false) when entering Step 4
+  // Live preview (save=false) automatically compiled as user fills Section 2-4
   useEffect(() => {
-    if (!open || tab !== "template" || step !== 4) return;
+    if (!open || tab !== "template") return;
+    const vErr = validateStep2();
+    if (vErr) {
+      setPreview(null);
+      setPreviewErr("");
+      setPreviewLoading(false);
+      return;
+    }
     const seq = ++previewSeqRef.current;
     const t = window.setTimeout(() => {
       setPreviewLoading(true);
@@ -980,9 +1038,10 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
         .finally(() => {
           if (seq === previewSeqRef.current) setPreviewLoading(false);
         });
-    }, 220);
+    }, 350);
     return () => window.clearTimeout(t);
-  }, [open, tab, step, buildCompileRequestBody]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab, buildCompileRequestBody]);
 
   if (!open) return null;
 
@@ -1039,7 +1098,11 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
     const vErr = validateStep2();
     if (vErr) {
       setStepErr(vErr);
-      setStep(2);
+      scrollToWizSec(2);
+      return;
+    }
+    if ((targetTier === "province" || targetTier === "city") && !targetPack) {
+      onNotify("省份层 / 地市层规则必须指定所属地区包", true);
       return;
     }
     setBusy(openPublishGuard ? "publish" : "draft");
@@ -1071,6 +1134,10 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
 
   const handleCloneSubmit = async () => {
     if (!selectedCloneId) return;
+    if ((targetTier === "province" || targetTier === "city") && !targetPack) {
+      onNotify("省份层 / 地市层规则必须指定所属地区包", true);
+      return;
+    }
     setBusy("clone");
     try {
       const qs = new URLSearchParams({ include_bindings: includeBindings ? "true" : "false" });
@@ -1086,6 +1153,19 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
         `/api/v1/rules/${selectedCloneId}/clone?${qs.toString()}`,
         { method: "POST" }
       );
+      if (targetTier && cloned.id) {
+        const normPack = targetTier === "province" || targetTier === "city" ? targetPack || null : null;
+        await apiFetch("/api/v1/rules/batch-tier-assign", {
+          method: "POST",
+          body: JSON.stringify({
+            rule_ids: [cloned.id],
+            rule_tier: targetTier,
+            region_pack: normPack
+          })
+        });
+        cloned.rule_tier = targetTier;
+        cloned.region_pack = normPack;
+      }
       onNotify(`已复用规则生成草稿 [${cloned.rule_code}]`);
       onRuleCreated(cloned);
       onClose();
@@ -1138,8 +1218,8 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
       <div
         className="va-card"
         style={{
-          width: "min(980px, 96vw)",
-          maxHeight: "90vh",
+          width: "min(1320px, 96vw)",
+          maxHeight: "94vh",
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
@@ -1171,6 +1251,41 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
             <X size={14} />
           </button>
         </div>
+
+        {/* Optional Target Package Bar (unified single grouped selector) */}
+        {allowRegionSelect && (
+          <div
+            style={{
+              padding: "8px 18px",
+              borderBottom: "1px solid #E2E8F0",
+              background: "#F5F3FF",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              fontSize: 12
+            }}
+          >
+            <strong style={{ color: "#5B21B6" }}>目标规则包：</strong>
+            <RegionPackTreeSelect
+              variant="input"
+              width={260}
+              ariaLabel="选择目标规则包"
+              value={{
+                rule_tier: (targetTier || "hospital") as RuleTier,
+                region_pack: targetPack || null
+              }}
+              packs={effectivePacks}
+              onChange={(next) => {
+                setTargetTier(next.rule_tier);
+                setTargetPack(next.region_pack || "");
+              }}
+            />
+            <span style={{ color: "#5B21B6", fontSize: 11.5 }}>
+              新建或复用后将自动归入所选规则包
+            </span>
+          </div>
+        )}
 
         {/* Mode Tabs */}
         <div
@@ -1208,52 +1323,10 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
               ③ AI 政策蓝图 / 专家画布
             </button>
           </div>
-
-          {tab === "template" && (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              {([
-                [1, "1 选模板"],
-                [2, "2 配条件"],
-                [3, "3 绑对象与范围"],
-                [4, "4 预览与落库"]
-              ] as const).map(([s, label], idx) => (
-                <React.Fragment key={s}>
-                  {idx > 0 && <span style={{ color: "#CBD5E1", fontSize: 11 }}>→</span>}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (s > 2) {
-                        const errTxt = validateStep2();
-                        if (errTxt) {
-                          setStepErr(errTxt);
-                          setStep(2);
-                          return;
-                        }
-                      }
-                      setStepErr("");
-                      setStep(s);
-                    }}
-                    style={{
-                      border: 0,
-                      borderRadius: 999,
-                      padding: "4px 10px",
-                      fontSize: 11.5,
-                      fontWeight: step === s ? 700 : 600,
-                      background: step === s ? "#4F46E5" : step > s ? "#EEF2FF" : "transparent",
-                      color: step === s ? "#FFFFFF" : step > s ? "#4338CA" : "#64748B",
-                      cursor: "pointer"
-                    }}
-                  >
-                    {label}
-                  </button>
-                </React.Fragment>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Body */}
-        <div style={{ flex: 1, overflowY: "auto", padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
           {/* ================= TAB 1: 9-TEMPLATE 4-STEP WIZARD ================= */}
           {tab === "template" && (
             <>
@@ -1275,51 +1348,49 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                 </div>
               )}
 
-              {/* STEP 1: Choose Template */}
-              {step === 1 && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+              {/* SECTION 1: Compact Horizontal Template Pill Strip */}
+              <div ref={sec1Ref} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginRight: 2 }}>模板：</span>
                   {templates.map((t, idx) => {
                     const active = tplKey === t.template_key;
                     return (
                       <button
                         key={t.template_key}
                         type="button"
-                        className={`va-mode-card ${active ? "active" : ""}`}
-                        style={{
-                          textAlign: "left",
-                          padding: "12px 13px",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                          cursor: "pointer"
-                        }}
                         onClick={() => applyTemplateDefaults(t)}
+                        style={{
+                          padding: "5px 10px",
+                          borderRadius: 999,
+                          fontSize: 12,
+                          fontWeight: active ? 700 : 500,
+                          border: `1px solid ${active ? "#4F46E5" : "#CBD5E1"}`,
+                          background: active ? "#4F46E5" : "#FFFFFF",
+                          color: active ? "#FFFFFF" : "#334155",
+                          cursor: "pointer",
+                          whiteSpace: "nowrap"
+                        }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                          <span className={`va-pill ${active ? "va-pill-indigo" : "va-pill-slate"}`} style={{ fontSize: 10 }}>
-                            {idx + 1}. {t.group || "模板"}
-                          </span>
-                          {t.default_target_type === "interface" && (
-                            <span className="va-pill va-pill-cyan" style={{ fontSize: 10 }}>推荐绑接口</span>
-                          )}
-                        </div>
-                        <div style={{ fontWeight: 700, fontSize: 13, color: "#0F172A" }}>{t.title}</div>
-                        <div style={{ fontSize: 11.5, color: "#64748B", lineHeight: 1.45 }}>{t.subtitle}</div>
+                        {idx + 1}. {t.title}
                       </button>
                     );
                   })}
                 </div>
-              )}
+                <div style={{ fontSize: 11.5, color: "#64748B", paddingLeft: 2 }}>
+                  当前模板：<strong>{currentTpl.title}</strong> — {currentTpl.subtitle}
+                </div>
+              </div>
 
-              {/* STEP 2: Template Business Params */}
-              {step === 2 && (
-                <div style={sectionCardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-                    <strong style={{ fontSize: 13.5, color: "#0F172A" }}>
-                      {currentTpl.title} · 填写业务限制条件
-                    </strong>
-                    <span style={{ fontSize: 11.5, color: "#64748B" }}>编译器将自动推导触发极性（合规/违规）与 AST 节点</span>
-                  </div>
+              {/* Wide 2-column grid: S2 (left top) | S3 (right top) / Meta (left bottom) | Preview (right bottom) */}
+              <div className="va-wiz-2col">
+              {/* SECTION 2: Template Business Params */}
+              <div ref={sec2Ref} className="va-wiz-s2" style={sectionCardStyle}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                  <strong style={{ fontSize: 13.5, color: "#0F172A" }}>
+                    2. {currentTpl.title} · 填写业务限制条件
+                  </strong>
+                  <span style={{ fontSize: 11.5, color: "#64748B" }}>自动推导极性与 AST</span>
+                </div>
 
                   {/* 1. indication_evidence */}
                   {tplKey === "indication_evidence" && (
@@ -1443,7 +1514,7 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                           color: "#4338CA"
                         }}
                       >
-                        限科室建议在下一步「3 绑对象与范围 → 高级范围」中使用结构化科室选择器（支持包含 / 排除与就诊/开单口径）。
+                        限科室建议在下方「3. 绑定对象与适用范围 → 高级范围」中使用结构化科室选择器（支持包含 / 排除与就诊/开单口径）。
                         <button
                           type="button"
                           onClick={() => setShowDeptRegex((v) => !v)}
@@ -1583,7 +1654,7 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
 
                       {relType === "item_depend" ? (
                         <div style={{ padding: "8px 10px", borderRadius: 8, background: "#ECFDF5", border: "1px solid #A7F3D0", color: "#065F46", fontSize: 12 }}>
-                          主从方向说明：<strong>下一步绑定的项目是「加收/从属子项目（sub）」</strong>；下方选择的是<strong>「必须同时存在的主项目（main）」</strong>。
+                          主从方向说明：<strong>下方「3. 绑定对象与适用范围」绑定的项目是「加收/从属子项目（sub）」</strong>；此处选择的是<strong>「必须同时存在的主项目（main）」</strong>。
                         </div>
                       ) : (
                         <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer", color: "#334155" }}>
@@ -1742,9 +1813,10 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                   {/* 8. compliance_gate */}
                   {tplKey === "compliance_gate" && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
                         {([
                           ["insur_code_present", "国家医保贯标核查", "收费金额 > 0 时必须存在医保编码"],
+                          ["trace_code_check", "药品追溯码扫码防重核查", "缺码拦截 / 疑似回流药重复扫码（TraceCodeCheck）"],
                           ["key_monitor_drug", "重点监控药品预出院核查", "19 种重点监控品种（CX01Amt）"],
                           ["pre_charge_item", "前置收费项目核查", "二线/前置项目状态核查（ItemCheck01）"]
                         ] as const).map(([mode, title, desc]) => (
@@ -1868,11 +1940,13 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* STEP 3: 3D Bindings & Applicability Scope */}
-              {step === 3 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {/* SECTION 3: 3D Bindings & Applicability Scope */}
+              <div ref={sec3Ref} className="va-wiz-s3" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <strong style={{ fontSize: 13.5, color: "#0F172A" }}>3. 绑定对象与适用范围</strong>
+                  <span style={{ fontSize: 11.5, color: "#64748B" }}>支持项目 / 分类 / 接口三维绑定与就诊/参保/科室范围</span>
+                </div>
                   {/* 3D Bindings */}
                   <div style={sectionCardStyle}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -2259,13 +2333,11 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                     )}
                   </div>
                 </div>
-              )}
 
-              {/* STEP 4: Meta, Wiki Link & Live Preview */}
-              {step === 4 && (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1.05fr", gap: 14, alignItems: "start" }}>
+              {/* SECTION 4: Meta (left bottom) & Live Preview (right bottom) via va-wiz-2col */}
+              <div ref={sec4Ref} style={{ display: "contents" }}>
                   {/* Left: Meta Form */}
-                  <div style={sectionCardStyle}>
+                  <div className="va-wiz-meta" style={sectionCardStyle}>
                     <strong style={{ fontSize: 13, color: "#0F172A" }}>规则元信息与依据</strong>
                     <label style={fieldLabelStyle}>
                       <span>规则名称（留空使用自动生成名称）</span>
@@ -2328,7 +2400,7 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                   </div>
 
                   {/* Right: Live Compile Preview */}
-                  <div style={{ ...sectionCardStyle, background: "#FFFFFF", borderColor: "#C7D2FE" }}>
+                  <div className="va-wiz-preview" style={{ ...sectionCardStyle, background: "#FFFFFF", borderColor: "#C7D2FE" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                       <strong style={{ fontSize: 13, color: "#0F172A", display: "inline-flex", alignItems: "center", gap: 6 }}>
                         <CheckCircle2 size={14} style={{ color: "#4F46E5" }} /> 实时编译预览（所见即所得）
@@ -2345,6 +2417,11 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
 
                     {previewLoading && (
                       <div style={{ fontSize: 12, color: "#64748B", padding: "12px 0" }}>正在实时编译预览...</div>
+                    )}
+                    {!previewLoading && !previewErr && !preview && (
+                      <div style={{ fontSize: 12, color: "#64748B", padding: "12px 0" }}>
+                        完善上方「2. 填写业务限制条件」后将自动生成实时编译预览。
+                      </div>
                     )}
                     {previewErr && (
                       <div style={{ padding: "8px 10px", borderRadius: 8, background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", fontSize: 12 }}>
@@ -2401,7 +2478,7 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                     )}
                   </div>
                 </div>
-              )}
+              </div>
             </>
           )}
 
@@ -2579,7 +2656,18 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
                 className="va-mode-card"
                 style={{ textAlign: "left", padding: 20, display: "flex", flexDirection: "column", gap: 8, cursor: "pointer" }}
                 onClick={() => {
-                  onCreateBlankExpert();
+                  if ((targetTier === "province" || targetTier === "city") && !targetPack) {
+                    onNotify("省份层 / 地市层规则必须指定所属地区包", true);
+                    return;
+                  }
+                  onCreateBlankExpert(
+                    targetTier
+                      ? {
+                          rule_tier: targetTier,
+                          region_pack: targetTier === "province" || targetTier === "city" ? targetPack || null : null
+                        }
+                      : undefined
+                  );
                   onClose();
                 }}
               >
@@ -2615,56 +2703,22 @@ export const RuleCreateWizardModal: React.FC<RuleCreateWizardModalProps> = ({
               <button type="button" className="va-btn va-btn-sm" onClick={onClose}>
                 取消
               </button>
-              {step > 1 && (
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm"
-                  onClick={() => {
-                    setStepErr("");
-                    setStep((s) => (s - 1) as TemplateStep);
-                  }}
-                >
-                  <ArrowLeft size={12} /> 上一步
-                </button>
-              )}
-              {step < 4 ? (
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm va-btn-accent"
-                  onClick={() => {
-                    if (step === 2) {
-                      const vErr = validateStep2();
-                      if (vErr) {
-                        setStepErr(vErr);
-                        return;
-                      }
-                    }
-                    setStepErr("");
-                    setStep((s) => (s + 1) as TemplateStep);
-                  }}
-                >
-                  下一步 <ArrowRight size={12} />
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="va-btn va-btn-sm va-btn-soft"
-                    disabled={busy !== "" || previewLoading || Boolean(previewErr)}
-                    onClick={() => void handleSubmitDraft(false)}
-                  >
-                    <Plus size={12} /> {busy === "draft" ? "保存中..." : "保存为草稿"}
-                  </button>
-                  <button
-                    type="button"
-                    className="va-btn va-btn-sm va-btn-accent"
-                    disabled={busy !== "" || previewLoading || Boolean(previewErr)}
-                    onClick={() => void handleSubmitDraft(true)}
-                  >
-                    <ShieldCheck size={12} /> {busy === "publish" ? "准备体检..." : "保存并进入发布体检（Diff）"}
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                className="va-btn va-btn-sm va-btn-soft"
+                disabled={busy !== "" || previewLoading || Boolean(previewErr)}
+                onClick={() => void handleSubmitDraft(false)}
+              >
+                <Plus size={12} /> {busy === "draft" ? "保存中..." : "保存为草稿"}
+              </button>
+              <button
+                type="button"
+                className="va-btn va-btn-sm va-btn-accent"
+                disabled={busy !== "" || previewLoading || Boolean(previewErr)}
+                onClick={() => void handleSubmitDraft(true)}
+              >
+                <ShieldCheck size={12} /> {busy === "publish" ? "准备体检..." : "保存并进入发布体检（Diff）"}
+              </button>
             </div>
           </div>
         )}

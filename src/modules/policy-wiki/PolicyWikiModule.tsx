@@ -10,6 +10,13 @@ const SUBTAB_TO_VIEW: Record<string, "kb" | "files" | "triage" | "graph"> = {
   graph: "graph"
 };
 
+const VIEW_TO_SUBTAB: Record<"kb" | "files" | "triage" | "graph", string> = {
+  kb: "pages",
+  files: "files",
+  triage: "lint",
+  graph: "graph"
+};
+
 export const PolicyWikiModule: React.FC<{
   subTab: string;
   nav: NavTarget;
@@ -20,11 +27,13 @@ export const PolicyWikiModule: React.FC<{
     <WikiCenter
       focusPageId={nav.entityId}
       externalView={SUBTAB_TO_VIEW[subTab] || "kb"}
+      onViewChange={(view) => onNavigate({ tab: "wiki", subTab: VIEW_TO_SUBTAB[view] || "pages" })}
       gov={gov}
       onOpenRule={(ruleId) => onNavigate({ tab: "rules", subTab: "editor", entityId: ruleId })}
       onOpenAiAuthoring={(pageId) => onNavigate({ tab: "rules", subTab: "ai_authoring", wikiPageId: pageId })}
       onOpenCatalog={(keyword) => onNavigate({ tab: "catalog", subTab: "map", keyword })}
       onOpenDatasets={() => onNavigate({ tab: "data_hub", subTab: "datasets" })}
+      onOpenIndicators={() => onNavigate({ tab: "rules", subTab: "indicators" })}
       onOpenAudit={() => onNavigate({ tab: "audit", subTab: "workbench" })}
       onOpenModuleHub={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
     />

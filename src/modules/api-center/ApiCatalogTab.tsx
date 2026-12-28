@@ -5,6 +5,7 @@ import { WikiMarkdown } from "../../components/WikiMarkdown";
 import { apiFetch } from "../../lib/api";
 import { copyToClipboard } from "../../lib/clipboard";
 import {
+  ApiCatalogFacets,
   ApiCategoryMeta,
   ApiClientSystemItem,
   ApiClientSystemsResp,
@@ -203,6 +204,7 @@ export const ApiCatalogTab: React.FC<{
 
   const [items, setItems] = useState<ApiEndpointItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [facets, setFacets] = useState<ApiCatalogFacets | null>(null);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [exportFmt, setExportFmt] = useState<"markdown" | "openapi_json">("markdown");
@@ -246,13 +248,14 @@ export const ApiCatalogTab: React.FC<{
       qs.set("page", String(page));
       qs.set("page_size", String(pageSize));
       const [res, sysRes] = await Promise.all([
-        apiFetch<{ total: number; items: ApiEndpointItem[] }>(
+        apiFetch<{ total: number; items: ApiEndpointItem[]; facets?: ApiCatalogFacets }>(
           `/api/v1/api-center/endpoints?${qs.toString()}`
         ),
         apiFetch<ApiClientSystemsResp>("/api/v1/api-center/systems").catch(() => null)
       ]);
       setItems(Array.isArray(res.items) ? res.items : []);
       setTotal(Number(res.total || 0));
+      setFacets(res.facets || null);
       if (sysRes && Array.isArray(sysRes.items)) {
         setClientSystems(sysRes.items);
       }
@@ -448,6 +451,24 @@ export const ApiCatalogTab: React.FC<{
     }
   };
 
+  const getExposureCount = (code: string): number | undefined => {
+    const val = facets?.exposure_counts?.[code || "all"];
+    return typeof val === "number" ? val : undefined;
+  };
+
+  const getCategoryCount = (cat: ApiCategoryMeta): number | undefined => {
+    if (facets?.category_counts) {
+      return facets.category_counts[cat.code] ?? 0;
+    }
+    if (exposureFilter === "external") return cat.external_count;
+    if (exposureFilter === "business") return cat.business_count;
+    if (exposureFilter === "ops") return cat.ops_count;
+    return cat.endpoint_count;
+  };
+
+  const allCategoryCount = typeof facets?.category_counts?.all === "number" ? facets.category_counts.all : undefined;
+  const hasActiveFilter = Boolean(exposureFilter || categoryFilter || methodFilter || keyword.trim());
+
   return (
     <div style={{ display: "grid", gridTemplateColumns: "230px minmax(0, 1fr)", gap: 14, alignItems: "start" }}>
       {/* Left Sidebar Tree */}
@@ -459,27 +480,38 @@ export const ApiCatalogTab: React.FC<{
             { code: "external", label: "L1 外部集成接口" },
             { code: "business", label: "L2 业务与管理 API" },
             { code: "ops", label: "L3 运维与探针" }
-          ].map((lvl) => (
-            <button
-              key={lvl.code || "all"}
-              type="button"
-              onClick={() => { setExposureFilter(lvl.code); setPage(1); }}
-              style={{
-                width: "100%",
-                textAlign: "left",
-                padding: "6px 9px",
-                borderRadius: 7,
-                border: 0,
-                background: exposureFilter === lvl.code ? "#F0FDFA" : "transparent",
-                color: exposureFilter === lvl.code ? "#0F766E" : "#334155",
-                fontWeight: exposureFilter === lvl.code ? 700 : 500,
-                fontSize: 12.5,
-                cursor: "pointer"
-              }}
-            >
-              {lvl.label}
-            </button>
-          ))}
+          ].map((lvl) => {
+            const active = exposureFilter === lvl.code;
+            const lvlCount = getExposureCount(lvl.code);
+            return (
+              <button
+                key={lvl.code || "all"}
+                type="button"
+                onClick={() => { setExposureFilter(lvl.code); setPage(1); }}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  textAlign: "left",
+                  padding: "6px 9px",
+                  borderRadius: 7,
+                  border: 0,
+                  background: active ? "#F0FDFA" : "transparent",
+                  color: active ? "#0F766E" : "#334155",
+                  fontWeight: active ? 700 : 500,
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                  opacity: lvlCount === 0 && !active ? 0.55 : 1
+                }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{lvl.label}</span>
+                {typeof lvlCount === "number" && (
+                  <span style={{ fontSize: 11, color: active ? "#0F766E" : lvlCount === 0 ? "#CBD5E1" : "#94A3B8" }}>{lvlCount}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
         <div style={{ height: 1, background: "#EEF2F6" }} />
         <div>
@@ -489,6 +521,9 @@ export const ApiCatalogTab: React.FC<{
             onClick={() => { setCategoryFilter(""); setPage(1); }}
             style={{
               width: "100%",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
               textAlign: "left",
               padding: "6px 9px",
               borderRadius: 7,
@@ -497,37 +532,46 @@ export const ApiCatalogTab: React.FC<{
               color: !categoryFilter ? "#0F766E" : "#334155",
               fontWeight: !categoryFilter ? 700 : 500,
               fontSize: 12.5,
-              cursor: "pointer"
+              cursor: "pointer",
+              opacity: allCategoryCount === 0 && Boolean(categoryFilter) ? 0.55 : 1
             }}
           >
-            全部分类
+            <span>全部分类</span>
+            {typeof allCategoryCount === "number" && (
+              <span style={{ fontSize: 11, color: !categoryFilter ? "#0F766E" : allCategoryCount === 0 ? "#CBD5E1" : "#94A3B8" }}>{allCategoryCount}</span>
+            )}
           </button>
-          {categories.map((cat) => (
-            <button
-              key={cat.code}
-              type="button"
-              onClick={() => { setCategoryFilter(cat.code); setPage(1); }}
-              style={{
-                width: "100%",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "6px 9px",
-                borderRadius: 7,
-                border: 0,
-                background: categoryFilter === cat.code ? "#F0FDFA" : "transparent",
-                color: categoryFilter === cat.code ? "#0F766E" : "#334155",
-                fontWeight: categoryFilter === cat.code ? 700 : 500,
-                fontSize: 12,
-                cursor: "pointer"
-              }}
-            >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cat.label}</span>
-              {typeof cat.endpoint_count === "number" && (
-                <span style={{ fontSize: 11, color: "#94A3B8" }}>{cat.endpoint_count}</span>
-              )}
-            </button>
-          ))}
+          {categories.map((cat) => {
+            const active = categoryFilter === cat.code;
+            const catCount = getCategoryCount(cat);
+            return (
+              <button
+                key={cat.code}
+                type="button"
+                onClick={() => { setCategoryFilter(cat.code); setPage(1); }}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "6px 9px",
+                  borderRadius: 7,
+                  border: 0,
+                  background: active ? "#F0FDFA" : "transparent",
+                  color: active ? "#0F766E" : "#334155",
+                  fontWeight: active ? 700 : 500,
+                  fontSize: 12,
+                  cursor: "pointer",
+                  opacity: catCount === 0 && !active ? 0.55 : 1
+                }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cat.label}</span>
+                {typeof catCount === "number" && (
+                  <span style={{ fontSize: 11, color: active ? "#0F766E" : catCount === 0 ? "#CBD5E1" : "#94A3B8" }}>{catCount}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -746,7 +790,51 @@ export const ApiCatalogTab: React.FC<{
                 );
               })}
               {!loading && items.length === 0 && (
-                <tr><td colSpan={9} style={{ padding: 32, textAlign: "center", color: "#64748B" }}>未找到匹配的接口</td></tr>
+                <tr>
+                  <td colSpan={9} style={{ padding: 32, textAlign: "center", color: "#64748B" }}>
+                    <div style={{ fontWeight: 600, color: "#334155" }}>未找到匹配的接口</div>
+                    {hasActiveFilter && (
+                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
+                        {exposureFilter && categoryFilter && (
+                          <div style={{ fontSize: 12, color: "#64748B" }}>当前业务域在所选暴露层级下暂无接口</div>
+                        )}
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                          {exposureFilter && categoryFilter && (
+                            <>
+                              <button
+                                type="button"
+                                className="va-btn va-btn-sm"
+                                onClick={() => { setExposureFilter(""); setPage(1); }}
+                              >
+                                查看该分类全部层级
+                              </button>
+                              <button
+                                type="button"
+                                className="va-btn va-btn-sm"
+                                onClick={() => { setCategoryFilter(""); setPage(1); }}
+                              >
+                                查看该层级全部分类
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="va-btn va-btn-sm"
+                            onClick={() => {
+                              setExposureFilter("");
+                              setCategoryFilter("");
+                              setMethodFilter("");
+                              setKeyword("");
+                              setPage(1);
+                            }}
+                          >
+                            重置筛选
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>

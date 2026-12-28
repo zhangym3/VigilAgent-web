@@ -14,14 +14,18 @@ interface WikiMarkdownProps {
   onCitationClick?: (anchorKey: string) => void;
 }
 
-const INLINE_TOKEN_RE = /(\[\^cit-[A-Za-z0-9_-]+\]|\*\*[^*]+\*\*|`[^`]+`)/g;
+const INLINE_TOKEN_RE = /(\[\^cit-[A-Za-z0-9_-]+\]|\*\*[^*]+\*\*|`[^`]+`|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
 
 function renderInline(
   text: string,
   citations: WikiCitationItem[],
   activeAnchor: string | null,
-  onToggleAnchor: (key: string) => void
+  onToggleAnchor: (key: string) => void,
+  depth = 0
 ): React.ReactNode[] {
+  if (depth > 3) {
+    return [text];
+  }
   const parts = text.split(INLINE_TOKEN_RE);
   return parts.map((part, idx) => {
     if (!part) return null;
@@ -61,10 +65,14 @@ function renderInline(
         </button>
       );
     }
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx}>
+          {renderInline(part.slice(2, -2), citations, activeAnchor, onToggleAnchor, depth + 1)}
+        </strong>
+      );
     }
-    if (part.startsWith("`") && part.endsWith("`")) {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
         <code
           key={idx}
@@ -79,6 +87,13 @@ function renderInline(
         >
           {part.slice(1, -1)}
         </code>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2 && !part.startsWith("**")) {
+      return (
+        <em key={idx}>
+          {renderInline(part.slice(1, -1), citations, activeAnchor, onToggleAnchor, depth + 1)}
+        </em>
       );
     }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
@@ -284,7 +299,8 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
                       borderRight: hi < headers.length - 1 ? "1px solid #f1f5f9" : "none",
                       textAlign: "left",
                       fontWeight: 700,
-                      color: "#334155"
+                      color: "#334155",
+                      whiteSpace: "nowrap"
                     }}
                   >
                     {renderInline(h, citations, activeAnchor, handleToggleAnchor)}
@@ -295,7 +311,7 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
             <tbody>
               {bodyRows.map((br, ri) => (
                 <tr key={ri}>
-                  {headers.map((_, ci) => (
+                  {headers.map((h, ci) => (
                     <td
                       key={ci}
                       style={{
@@ -303,7 +319,9 @@ export const WikiMarkdown: React.FC<WikiMarkdownProps> = ({
                         borderBottom: ri < bodyRows.length - 1 ? "1px solid #f1f5f9" : "none",
                         borderRight: ci < headers.length - 1 ? "1px solid #f1f5f9" : "none",
                         verticalAlign: "top",
-                        lineHeight: 1.6
+                        lineHeight: 1.6,
+                        minWidth: ci === 0 && h.trim() === "序号" ? 56 : 96,
+                        wordBreak: "break-word"
                       }}
                     >
                       {renderInline(br[ci] || "", citations, activeAnchor, handleToggleAnchor)}

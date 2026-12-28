@@ -1,8 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import {
+  RULE_KIND_META,
+  RULE_TIER_META,
   RuleCategoryNode,
   RuleSummary,
+  RuleTier,
+  resolveBindingTriggerMeta,
   severityMeta
 } from "./ruleTypes";
 
@@ -20,10 +24,12 @@ interface RuleSidebarProps {
   keyword: string;
   statusFilter: string;
   categoryFilter: string;
+  bindingTypeFilter?: "" | "interface" | "item" | "category";
   missingOnly: boolean;
   onKeywordChange: (v: string) => void;
   onStatusFilterChange: (v: string) => void;
   onCategoryFilterChange: (code: string) => void;
+  onBindingTypeFilterChange?: (v: "" | "interface" | "item" | "category") => void;
   onMissingOnlyChange: (v: boolean) => void;
   onPageChange: (nextPage: number) => void;
   onSelectRule: (id: number) => void;
@@ -43,10 +49,12 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
   keyword,
   statusFilter,
   categoryFilter,
+  bindingTypeFilter = "",
   missingOnly,
   onKeywordChange,
   onStatusFilterChange,
   onCategoryFilterChange,
+  onBindingTypeFilterChange,
   onMissingOnlyChange,
   onPageChange,
   onSelectRule
@@ -192,6 +200,29 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
             </button>
           )}
         </div>
+
+        {onBindingTypeFilterChange && (
+          <div className="rs-chip-row">
+            {(
+              [
+                { k: "", label: "全部形态" },
+                { k: "interface", label: "接口触发" },
+                { k: "item", label: "具体项目" },
+                { k: "category", label: "目录分类" }
+              ] as const
+            ).map((bt) => (
+              <button
+                key={bt.k || "all-bt"}
+                type="button"
+                onClick={() => onBindingTypeFilterChange(bt.k)}
+                className={`rs-chip ${bindingTypeFilter === bt.k ? "primary-active" : ""}`}
+                style={{ fontSize: 11, padding: "2px 8px" }}
+              >
+                {bt.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="rs-sidebar-list">
@@ -205,6 +236,23 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
             const meta = severityMeta(r.severity);
             const active = selectedRuleId === r.id;
             const missCnt = r.missing_terms_count ?? 0;
+            const tKey: RuleTier =
+              r.rule_tier === "province" || r.rule_tier === "city" || r.rule_tier === "hospital"
+                ? r.rule_tier
+                : "national";
+            const tMeta = RULE_TIER_META[tKey];
+            const packBadgeText = r.region_pack_name || r.region_pack || tMeta.shortLabel;
+            const kindMeta = RULE_KIND_META[r.rule_kind] || {
+              label: r.rule_kind,
+              shortLabel: r.rule_kind,
+              color: "#475569",
+              bg: "#F1F5F9",
+              border: "#CBD5E1"
+            };
+            const triggerMeta = resolveBindingTriggerMeta(r.binding_counts_by_type, r.interface_codes);
+            const catLabel =
+              r.category_name ||
+              (r.category_code ? categories.find((c) => c.code === r.category_code)?.name || r.category_code : "");
             return (
               <div
                 key={r.id}
@@ -215,6 +263,66 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
                 <div className="rs-rule-card-title">{r.rule_name}</div>
                 <div className="rs-rule-card-meta">
                   <span style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>{r.rule_code}</span>
+                  <span
+                    title={`规则类型：${kindMeta.label}`}
+                    style={{
+                      fontSize: 10,
+                      padding: "0 6px",
+                      borderRadius: 4,
+                      fontWeight: 700,
+                      color: kindMeta.color,
+                      background: kindMeta.bg,
+                      border: `1px solid ${kindMeta.border}`
+                    }}
+                  >
+                    {kindMeta.shortLabel}
+                  </span>
+                  <span
+                    title={triggerMeta.label}
+                    style={{
+                      fontSize: 10,
+                      padding: "0 6px",
+                      borderRadius: 4,
+                      fontWeight: 700,
+                      color: triggerMeta.color,
+                      background: triggerMeta.bg,
+                      border: `1px solid ${triggerMeta.border}`
+                    }}
+                  >
+                    {triggerMeta.shortLabel}
+                  </span>
+                  {catLabel && (
+                    <span
+                      title={`所属分类：${catLabel}`}
+                      style={{
+                        fontSize: 10,
+                        padding: "0 5px",
+                        borderRadius: 4,
+                        color: "#475569",
+                        background: "#F1F5F9",
+                        maxWidth: 92,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap"
+                      }}
+                    >
+                      {catLabel}
+                    </span>
+                  )}
+                  <span
+                    title={`归属：${tMeta.label}${r.region_pack_name ? ` · ${r.region_pack_name}` : r.region_pack ? ` · ${r.region_pack}` : ""}`}
+                    style={{
+                      fontSize: 10,
+                      padding: "0 6px",
+                      borderRadius: 4,
+                      fontWeight: 700,
+                      color: tMeta.color,
+                      background: tMeta.bg,
+                      border: `1px solid ${tMeta.border}`
+                    }}
+                  >
+                    {packBadgeText}
+                  </span>
                   <span className={`pill ${meta.pill}`} style={{ fontSize: 10, padding: "0 6px" }}>
                     {meta.label}
                   </span>

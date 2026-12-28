@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { BookOpen, BookText, ExternalLink, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { WikiCitationItem, WikiMarkdown } from "./WikiMarkdown";
@@ -91,6 +92,15 @@ export const WikiCitationDrawer: React.FC<WikiCitationDrawerProps> = ({
     };
   }, [open, pageId, targetType, targetRef]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   const switchPage = async (nextId: number) => {
     setSelectedId(nextId);
     setLoading(true);
@@ -107,13 +117,13 @@ export const WikiCitationDrawer: React.FC<WikiCitationDrawerProps> = ({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       style={{
         position: "fixed",
         inset: 0,
         background: "rgba(15, 23, 42, 0.35)",
-        zIndex: 80,
+        zIndex: 1100,
         display: "flex",
         justifyContent: "flex-end"
       }}
@@ -121,7 +131,7 @@ export const WikiCitationDrawer: React.FC<WikiCitationDrawerProps> = ({
     >
       <div
         style={{
-          width: "min(560px, 92vw)",
+          width: "min(1180px, 94vw)",
           height: "100%",
           background: "#fff",
           boxShadow: "-8px 0 32px rgba(15,23,42,0.16)",
@@ -259,6 +269,7 @@ export const WikiCitationDrawer: React.FC<WikiCitationDrawerProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

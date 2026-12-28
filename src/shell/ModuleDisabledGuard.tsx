@@ -1,29 +1,17 @@
-import React, { useState } from "react";
-import { Lock, Power } from "lucide-react";
-import { getHostContext } from "../lib/api";
-import { useModules } from "./ModuleContext";
+import React from "react";
+import { Lock, Settings2 } from "lucide-react";
+import { useAuth } from "./AuthContext";
 import { BusinessModuleId, MODULE_DEFS, NavTarget } from "./moduleRegistry";
-
-const ADMIN_ROLES = new Set(["sys_admin", "admin", "super_admin", "director", "operator"]);
 
 export const ModuleDisabledGuard: React.FC<{
   moduleId: BusinessModuleId;
   onNavigate: (target: NavTarget) => void;
 }> = ({ moduleId, onNavigate }) => {
-  const { toggleModule } = useModules();
-  const [busy, setBusy] = useState(false);
+  const { homeOrgId, accessibleOrgs, hasPerm } = useAuth();
   const def = MODULE_DEFS[moduleId];
-  const role = (getHostContext().actorRole || "").toLowerCase();
-  const canEnable = ADMIN_ROLES.has(role);
-
-  const handleEnable = async () => {
-    setBusy(true);
-    try {
-      await toggleModule(moduleId, true, true);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const homeObj = accessibleOrgs.find((o) => o.org_code === homeOrgId);
+  const isPrimaryUser = homeObj ? homeObj.org_role === "primary" : homeOrgId === "DEFAULT";
+  const canManageOrgs = isPrimaryUser && hasPerm("iam:org:edit");
 
   return (
     <div style={{ maxWidth: 560, margin: "64px auto", textAlign: "center" }}>
@@ -53,10 +41,10 @@ export const ModuleDisabledGuard: React.FC<{
           <Lock size={24} />
         </div>
         <h2 style={{ margin: "0 0 8px", fontSize: 19, fontWeight: 800 }}>
-          【{def.name}】当前未启用
+          【{def.name}】当前医院未开通
         </h2>
         <p style={{ margin: "0 0 22px", fontSize: 13.5, color: "var(--va-text-muted)", lineHeight: 1.6 }}>
-          {def.shortDesc}。停用期间仅隐藏入口并暂停对应任务，所有历史业务数据均已安全保留，重新开启即可立即恢复。
+          {def.shortDesc}。该功能在当前医院未开通，历史业务数据均已安全保留；如需开启，请联系牵头总院管理员在「权限与组织中心 → 医共体医院」中单独配置。
         </p>
         <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
           <button
@@ -66,15 +54,14 @@ export const ModuleDisabledGuard: React.FC<{
           >
             返回模块中心
           </button>
-          {canEnable && (
+          {canManageOrgs && (
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy}
-              onClick={() => void handleEnable()}
+              onClick={() => onNavigate({ tab: "iam", subTab: "orgs" })}
               style={{ background: def.accent, borderColor: def.accent }}
             >
-              <Power size={14} /> {busy ? "开启中..." : "立即开启模块"}
+              <Settings2 size={14} /> 前往医共体医院配置
             </button>
           )}
         </div>

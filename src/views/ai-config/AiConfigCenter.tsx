@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../../lib/api";
 import { PaginationBar } from "../../components/PaginationBar";
+import { OcrServiceConfigCard } from "./OcrServiceConfigCard";
 
 interface VendorPreset {
   vendor_code: string;
@@ -51,6 +52,7 @@ interface SystemConfig {
   online_rerank_provider_id: number | null;
   min_rerank_score: string;
   rerank_top_k: number;
+  ocr_service_url: string | null;
   vector_index_state: string;
   active_vector_mode: string | null;
   active_embed_model: string | null;
@@ -66,6 +68,31 @@ interface RouteRow {
   max_tokens: number;
   daily_token_budget: number;
   is_enabled: boolean;
+}
+
+interface BatchProbeItem {
+  provider_id: number;
+  provider_code: string;
+  display_name: string;
+  model_type: "llm" | "embedding" | "rerank";
+  deploy_mode: "local_intranet" | "online";
+  model_name: string;
+  is_enabled: boolean;
+  has_api_key: boolean;
+  ok: boolean;
+  latency_ms: number;
+  detected_dim?: number | null;
+  expected_dim?: number | null;
+  dim_matched?: boolean | null;
+  detail: string;
+}
+
+interface BatchProbeSummary {
+  total: number;
+  passed: number;
+  failed: number;
+  duration_ms: number;
+  failedItems: BatchProbeItem[];
 }
 
 interface DraftState {
@@ -93,6 +120,7 @@ const DEFAULT_CFG: SystemConfig = {
   online_rerank_provider_id: null,
   min_rerank_score: "0.52",
   rerank_top_k: 8,
+  ocr_service_url: null,
   vector_index_state: "READY",
   active_vector_mode: "online",
   active_embed_model: "BAAI/bge-m3",
@@ -179,8 +207,9 @@ export const AiConfigCenter: React.FC<{
     if (externalTab) setTab(externalTab);
   }, [externalTab]);
   const [activeCardTarget, setActiveCardTarget] = useState<"llm" | "embedding" | "rerank">("llm");
-  const [routesRightPanel, setRoutesRightPanel] = useState<"routes" | "rerank" | "eval">("routes");
+  const [routesRightPanel, setRoutesRightPanel] = useState<"routes" | "rerank" | "eval" | "ocr">("routes");
   const [ledgerFilter, setLedgerFilter] = useState<"all" | "llm" | "embedding" | "rerank">("all");
+  const [showAllModes, setShowAllModes] = useState(false);
   const [presetPopoverOpen, setPresetPopoverOpen] = useState(false);
   const [routesLedgerPage, setRoutesLedgerPage] = useState(1);
   const presetWrapRef = useRef<HTMLDivElement | null>(null);
@@ -222,6 +251,10 @@ export const AiConfigCenter: React.FC<{
   const [msg, setMsg] = useState<string>("");
   const [err, setErr] = useState<string>("");
   const [need409Confirm, setNeed409Confirm] = useState<boolean>(false);
+  const [probeDetails, setProbeDetails] = useState<
+    Record<number, { ok: boolean; detail: string; latency_ms: number; detected_dim?: number | null }>
+  >({});
+  const [batchProbeSummary, setBatchProbeSummary] = useState<BatchProbeSummary | null>(null);
 
   // Rerank test bench state
   const [rkQuery, setRkQuery] = useState<string>("人血白蛋白低蛋白血症指征");
@@ -400,11 +433,19 @@ export const AiConfigCenter: React.FC<{
   };
 
   const setGlobalMode = (mode: "disabled" | "local_intranet" | "online") => {
-    setCfg((prev) => ({
-      ...prev,
-      llm_deploy_mode: mode,
-      vector_deploy_mode: mode
-    }));
+    setCfg((prev) => {
+      const nextCfg: SystemConfig = {
+        ...prev,
+        llm_deploy_mode: mode,
+        vector_deploy_mode: mode
+      };
+      if (providers.length > 0 && mode !== "disabled") {
+        syncDraftsFromConfig(providers, nextCfg);
+      }
+      return nextCfg;
+    });
+    setBatchProbeSummary(null);
+    setRoutesLedgerPage(1);
     setNeed409Confirm(false);
     setErr("");
   };
@@ -497,23 +538,100 @@ export const AiConfigCenter: React.FC<{
       setErr(`请先入库保存 ${modelType.toUpperCase()} 供应商记录再执行探活`);
       return;
     }
-    setBusyKey(`test-${modelType}`);
+    setBusyKey(`test-${providerId}`);
     setErr("");
     setMsg("");
     try {
-      const res = await apiFetch<{ ok: boolean; latency_ms?: number; detected_dim?: number; message?: string }>(
-        `/api/v1/model-admin/providers/${providerId}/test`,
-        { method: "POST" }
-      );
+      const res = await apiFetch<{
+        ok: boolean;
+        latency_ms?: number;
+        detected_dim?: number;
+        detail?: string;
+        message?: string;
+      }>(`/api/v1/model-admin/providers/${providerId}/test`, { method: "POST" });
+      const detailText = res.detail || res.message || (res.ok ? "连通性探活通过" : "目标接口无响应或鉴权错误");
+      setProbeDetails((prev) => ({
+        ...prev,
+        [providerId]: {
+          ok: res.ok,
+          detail: detailText,
+          latency_ms: res.latency_ms ?? 0,
+          detected_dim: res.detected_dim
+        }
+      }));
       if (res.ok) {
         const dimNote = res.detected_dim ? ` · 实测维度 ${res.detected_dim}d` : "";
         setMsg(`${modelType.toUpperCase()} 连通性探活通过 (${res.latency_ms ?? 0}ms${dimNote})`);
       } else {
-        setErr(`${modelType.toUpperCase()} 探活失败：${res.message || "目标接口无响应或鉴权错误"}`);
+        setErr(`${modelType.toUpperCase()} 探活失败：${detailText}`);
       }
       await loadAll();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "探活请求失败");
+    } finally {
+      setBusyKey("");
+    }
+  };
+
+  const probeAllProviders = async (scope: "all" | "llm" | "embedding" | "rerank" = "all") => {
+    const modeFilter: "online" | "local_intranet" | null =
+      !showAllModes && (cfg.llm_deploy_mode === "online" || cfg.llm_deploy_mode === "local_intranet")
+        ? cfg.llm_deploy_mode
+        : null;
+    if (!showAllModes && cfg.llm_deploy_mode === "disabled") {
+      setMsg("当前为无 AI 纯规则模式，无需探活模型供应商");
+      return;
+    }
+    setBusyKey("probe-all");
+    setErr("");
+    setMsg("");
+    try {
+      const res = await apiFetch<{
+        total: number;
+        passed: number;
+        failed: number;
+        skipped?: number;
+        duration_ms: number;
+        items: BatchProbeItem[];
+      }>("/api/v1/model-admin/providers/test-all", {
+        method: "POST",
+        body: JSON.stringify({
+          only_enabled: false,
+          model_type: scope === "all" ? null : scope,
+          deploy_mode: modeFilter
+        })
+      });
+      const nextDetails: Record<
+        number,
+        { ok: boolean; detail: string; latency_ms: number; detected_dim?: number | null }
+      > = {};
+      for (const it of res.items || []) {
+        nextDetails[it.provider_id] = {
+          ok: it.ok,
+          detail: it.detail,
+          latency_ms: it.latency_ms,
+          detected_dim: it.detected_dim
+        };
+      }
+      setProbeDetails((prev) => ({ ...prev, ...nextDetails }));
+      const failedItems = (res.items || []).filter((it) => !it.ok);
+      setBatchProbeSummary({
+        total: res.total,
+        passed: res.passed,
+        failed: res.failed,
+        duration_ms: res.duration_ms,
+        failedItems
+      });
+      const modePrefix = modeFilter === "online" ? "公网模式" : modeFilter === "local_intranet" ? "内网模式" : "全量";
+      const scopeLabel = scope === "all" ? `${modePrefix}探活` : `${modePrefix} ${scope.toUpperCase()} 探活`;
+      if (res.failed === 0) {
+        setMsg(`${scopeLabel}全部通过（${res.passed}/${res.total}，耗时 ${res.duration_ms}ms）`);
+      } else {
+        setErr(`${scopeLabel}完成：通过 ${res.passed}/${res.total}，异常 ${res.failed} 项（耗时 ${res.duration_ms}ms）`);
+      }
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "全量探活请求失败");
     } finally {
       setBusyKey("");
     }
@@ -717,9 +835,56 @@ export const AiConfigCenter: React.FC<{
 
   const displayRoutes = routes;
 
+  const disabledPureRuleCard = (
+    <div
+      className="va-card"
+      style={{
+        maxWidth: 680,
+        margin: "28px auto",
+        padding: "36px 32px",
+        textAlign: "center",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 12
+      }}
+    >
+      <span className="va-pill va-pill-emerald" style={{ fontSize: 12, padding: "3px 12px" }}>
+        ● 无 AI 纯规则模式 · 无需配置
+      </span>
+      <div style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>
+        当前模式无需设置模型供应商、向量库或场景路由
+      </div>
+      <div style={{ fontSize: 13, color: "#64748B", lineHeight: 1.65, maxWidth: 520 }}>
+        系统当前运行于纯确定性规则闭环：AST 审核规则、专项算子与 PG 关键词/知识图谱检索 100% 独立生效，零模型出站、零 GPU 依赖。
+        历史已入库的 {providers.length} 个供应商与 {displayRoutes.length} 条场景路由均已安全保留，切换回内网或公网模式即可恢复。
+      </div>
+      <div style={{ display: "flex", gap: 10, marginTop: 8, flexWrap: "wrap", justifyContent: "center" }}>
+        <button type="button" className="va-btn va-btn-sm" onClick={() => setGlobalMode("local_intranet")}>
+          切换至内网私有
+        </button>
+        <button type="button" className="va-btn va-btn-sm va-btn-accent" onClick={() => setGlobalMode("online")}>
+          切换至公网在线
+        </button>
+      </div>
+      <div style={{ fontSize: 11.5, color: "#94A3B8", marginTop: 2 }}>
+        如刚切换至此模式，请点击右上角「保存并热生效」使其正式生效
+      </div>
+    </div>
+  );
+
+  const activeDeployFilter: "online" | "local_intranet" | null =
+    !showAllModes && (currentMode === "online" || currentMode === "local_intranet") ? currentMode : null;
+  const modeScopedProviders = useMemo(
+    () => (activeDeployFilter ? providers.filter((p) => p.deploy_mode === activeDeployFilter) : providers),
+    [providers, activeDeployFilter]
+  );
   const filteredLedgerProviders = useMemo(
-    () => (ledgerFilter === "all" ? providers : providers.filter((p) => p.model_type === ledgerFilter)),
-    [providers, ledgerFilter]
+    () =>
+      ledgerFilter === "all"
+        ? modeScopedProviders
+        : modeScopedProviders.filter((p) => p.model_type === ledgerFilter),
+    [modeScopedProviders, ledgerFilter]
   );
   const routesLedgerTotalPages = Math.max(1, Math.ceil(filteredLedgerProviders.length / ROUTES_LEDGER_PAGE_SIZE));
   const safeRoutesLedgerPage = Math.min(routesLedgerPage, routesLedgerTotalPages);
@@ -738,8 +903,12 @@ export const AiConfigCenter: React.FC<{
       activeCardTarget === "embedding" ? embedDraft : activeCardTarget === "rerank" ? rerankDraft : llmDraft;
     const activeRow =
       activeCardTarget === "embedding" ? activeEmbedRow : activeCardTarget === "rerank" ? activeRerankRow : activeLlmRow;
-    const activeTypeProviders =
+    const rawTypeProviders =
       activeCardTarget === "embedding" ? embedProviders : activeCardTarget === "rerank" ? rerankProviders : llmProviders;
+    const activeTypeProviders =
+      currentMode === "online" || currentMode === "local_intranet"
+        ? rawTypeProviders.filter((p) => p.deploy_mode === currentMode || p.id === activeDraft.providerId)
+        : rawTypeProviders;
     const activeModelChoices =
       activeCardTarget === "embedding"
         ? embedModelChoices
@@ -758,11 +927,25 @@ export const AiConfigCenter: React.FC<{
       else setLlmDraft((prev) => ({ ...prev, ...patch }));
     };
 
-    const compatibleVendors = vendors.filter((v) => {
-      if (activeCardTarget === "embedding") return Boolean(v.embedding_protocol);
-      if (activeCardTarget === "rerank") return Boolean(v.rerank_protocol);
-      return Boolean(v.llm_protocol);
-    });
+    const compatibleVendors = vendors
+      .filter((v) => {
+        if (activeCardTarget === "embedding") return Boolean(v.embedding_protocol);
+        if (activeCardTarget === "rerank") return Boolean(v.rerank_protocol);
+        return Boolean(v.llm_protocol);
+      })
+      .sort((a, b) => {
+        if (currentMode === "online") {
+          const aInt = a.deploy_mode_default === "local_intranet" ? 1 : 0;
+          const bInt = b.deploy_mode_default === "local_intranet" ? 1 : 0;
+          return aInt - bInt;
+        }
+        if (currentMode === "local_intranet") {
+          const aInt = a.deploy_mode_default === "local_intranet" ? 0 : 1;
+          const bInt = b.deploy_mode_default === "local_intranet" ? 0 : 1;
+          return aInt - bInt;
+        }
+        return 0;
+      });
     const chipPool = compatibleVendors.length > 0 ? compatibleVendors : vendors;
     const quickChips = chipPool.slice(0, 5);
     const cloudVendors = vendors.filter((v) => v.deploy_mode_default !== "local_intranet");
@@ -806,18 +989,30 @@ export const AiConfigCenter: React.FC<{
                 公网在线
               </button>
             </div>
-            <label className="va-pill va-pill-amber" style={{ cursor: "pointer", flexShrink: 0 }} title="公网在线模式下关闭将触发后台 403 DEID_LOCKED_ONLINE 拦截">
-              <input
-                type="checkbox"
-                checked={cfg.deid_enforced}
-                onChange={(e) => setCfg({ ...cfg, deid_enforced: e.target.checked })}
-                style={{ accentColor: "#D97706", margin: 0 }}
-              />
-              <span>PII 403强制锁</span>
-            </label>
-            <span className="va-pill va-pill-slate" style={{ flexShrink: 0 }}>
-              已入库 {providers.length} 供应商 · {displayRoutes.length} 场景
-            </span>
+            {currentMode === "disabled" ? (
+              <span className="va-pill va-pill-emerald" style={{ flexShrink: 0 }}>
+                纯规则独立运行 · 免模型配置
+              </span>
+            ) : (
+              <>
+                <label className="va-pill va-pill-amber" style={{ cursor: "pointer", flexShrink: 0 }} title="公网在线模式下关闭将触发后台 403 DEID_LOCKED_ONLINE 拦截">
+                  <input
+                    type="checkbox"
+                    checked={cfg.deid_enforced}
+                    onChange={(e) => setCfg({ ...cfg, deid_enforced: e.target.checked })}
+                    style={{ accentColor: "#D97706", margin: 0 }}
+                  />
+                  <span>PII 403强制锁</span>
+                </label>
+                <span className="va-pill va-pill-slate" style={{ flexShrink: 0 }}>
+                  {activeDeployFilter === "online"
+                    ? `公网模式 ${modeScopedProviders.length} 供应商`
+                    : activeDeployFilter === "local_intranet"
+                      ? `内网模式 ${modeScopedProviders.length} 供应商`
+                      : `已入库 ${providers.length} 供应商`} · {displayRoutes.length} 场景
+                </span>
+              </>
+            )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             {need409Confirm && (
@@ -828,6 +1023,29 @@ export const AiConfigCenter: React.FC<{
                 onClick={() => saveConfig(true)}
               >
                 409 确认切换并重建索引
+              </button>
+            )}
+            {currentMode !== "disabled" && (
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                onClick={() => void probeAllProviders("all")}
+                disabled={busyKey === "probe-all" || modeScopedProviders.length === 0}
+                title={
+                  activeDeployFilter === "online"
+                    ? "仅并发探活公网模式供应商（自动跳过内网向量与 Rerank）"
+                    : activeDeployFilter === "local_intranet"
+                      ? "仅并发探活内网私有模式供应商"
+                      : "并发探活全部已入库模型供应商并更新延迟与状态"
+                }
+              >
+                {busyKey === "probe-all"
+                  ? "探活中..."
+                  : activeDeployFilter === "online"
+                    ? "公网全量探活"
+                    : activeDeployFilter === "local_intranet"
+                      ? "内网全量探活"
+                      : "全量探活"}
               </button>
             )}
             <button
@@ -874,6 +1092,11 @@ export const AiConfigCenter: React.FC<{
         )}
 
         {/* Balanced 2-Column Viewport-Locked Workspace */}
+        {currentMode === "disabled" ? (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {disabledPureRuleCard}
+          </div>
+        ) : (
         <div className="va-ai-routes-grid">
           {/* LEFT COLUMN: Provider Editor + Inventory Ledger */}
           <div className="va-ai-routes-left">
@@ -1158,9 +1381,9 @@ export const AiConfigCenter: React.FC<{
                     type="button"
                     className="va-btn va-btn-sm"
                     onClick={() => testProviderDraft(activeCardTarget, activeDraft.providerId)}
-                    disabled={busyKey === `test-${activeCardTarget}`}
+                    disabled={busyKey === `test-${activeDraft.providerId}`}
                   >
-                    {busyKey === `test-${activeCardTarget}`
+                    {busyKey === `test-${activeDraft.providerId}`
                       ? "检测中..."
                       : activeCardTarget === "embedding"
                         ? `维度校验 (${embedDraft.embedding_dim || 1024}d)`
@@ -1245,7 +1468,39 @@ export const AiConfigCenter: React.FC<{
                     ))}
                   </div>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  {(currentMode === "online" || currentMode === "local_intranet") && (
+                    <button
+                      type="button"
+                      className={`va-btn va-btn-sm ${!showAllModes ? "va-btn-accent" : ""}`}
+                      style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
+                      onClick={() => {
+                        setShowAllModes((v) => !v);
+                        setRoutesLedgerPage(1);
+                      }}
+                      title="切换是否同时显示非当前模式的供应商记录"
+                    >
+                      {showAllModes ? "全部模式" : currentMode === "online" ? "仅公网" : "仅内网"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm"
+                    style={{ height: 22, padding: "0 8px", fontSize: 10.5 }}
+                    disabled={busyKey === "probe-all" || filteredLedgerProviders.length === 0}
+                    onClick={() => void probeAllProviders(ledgerFilter)}
+                    title={ledgerFilter === "all" ? "并发探活当前列表供应商" : `并发探活当前列表 ${ledgerFilter.toUpperCase()} 供应商`}
+                  >
+                    {busyKey === "probe-all"
+                      ? "探活中..."
+                      : ledgerFilter === "all"
+                        ? activeDeployFilter === "online"
+                          ? "探活公网"
+                          : activeDeployFilter === "local_intranet"
+                            ? "探活内网"
+                            : "全量探活"
+                        : "探活当前分类"}
+                  </button>
                   <span style={{ fontSize: 11, color: "#64748B", whiteSpace: "nowrap" }}>409 删除保护</span>
                   {routesLedgerTotalPages > 1 && (
                     <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -1275,14 +1530,76 @@ export const AiConfigCenter: React.FC<{
                 </div>
               </div>
 
+              {batchProbeSummary && batchProbeSummary.failedItems.length > 0 && (
+                <div
+                  style={{
+                    flexShrink: 0,
+                    padding: "7px 12px",
+                    background: "#FEF2F2",
+                    borderBottom: "1px solid #FECACA",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                    fontSize: 11.5,
+                    color: "#991B1B"
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ fontWeight: 700 }}>
+                      探活异常 {batchProbeSummary.failed} / {batchProbeSummary.total} 项（点击条目载入上方配置卡修复）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setBatchProbeSummary(null)}
+                      style={{ border: 0, background: "transparent", color: "#991B1B", cursor: "pointer", fontWeight: 700 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: 88, overflowY: "auto" }}>
+                    {batchProbeSummary.failedItems.map((fi) => (
+                      <button
+                        key={fi.provider_id}
+                        type="button"
+                        onClick={() => {
+                          const target = providers.find((x) => x.id === fi.provider_id);
+                          if (target) editProviderRow(target);
+                        }}
+                        style={{
+                          textAlign: "left",
+                          border: "1px solid #FECACA",
+                          borderRadius: 6,
+                          background: "#FFFFFF",
+                          padding: "3px 8px",
+                          fontSize: 11,
+                          color: "#7F1D1D",
+                          cursor: "pointer",
+                          display: "flex",
+                          gap: 6,
+                          alignItems: "center"
+                        }}
+                        title={fi.detail}
+                      >
+                        <strong style={{ flexShrink: 0 }}>
+                          {fi.display_name}（{typeLabelMap[fi.model_type]}）
+                        </strong>
+                        <span className="va-ellipsis" style={{ color: "#B91C1C" }}>
+                          {fi.detail}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
                 <table className="va-table va-table-compact">
                   <colgroup>
-                    <col style={{ width: "32%" }} />
-                    <col style={{ width: "17%" }} />
-                    <col style={{ width: "22%" }} />
-                    <col style={{ width: "13%" }} />
-                    <col style={{ width: "16%" }} />
+                    <col style={{ width: "28%" }} />
+                    <col style={{ width: "15%" }} />
+                    <col style={{ width: "20%" }} />
+                    <col style={{ width: "12%" }} />
+                    <col style={{ width: "25%" }} />
                   </colgroup>
                   <thead>
                     <tr>
@@ -1331,6 +1648,7 @@ export const AiConfigCenter: React.FC<{
                                     : "va-pill-slate"
                               }`}
                               style={{ fontSize: 10.5, padding: "2px 6px" }}
+                              title={probeDetails[p.id]?.detail || (p.last_test_status === "failed" ? "探活异常，可点击右侧探活查看详情" : undefined)}
                             >
                               {p.last_test_status === "ok"
                                 ? p.last_test_latency_ms
@@ -1343,6 +1661,18 @@ export const AiConfigCenter: React.FC<{
                           </td>
                           <td style={{ textAlign: "right" }}>
                             <div style={{ display: "inline-flex", gap: 4, flexWrap: "nowrap" }}>
+                              <button
+                                type="button"
+                                className="va-btn va-btn-sm"
+                                style={{ height: 22, padding: "0 6px", fontSize: 10.5 }}
+                                disabled={busyKey === `test-${p.id}` || busyKey === "probe-all"}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void testProviderDraft(p.model_type, p.id);
+                                }}
+                              >
+                                {busyKey === `test-${p.id}` ? "测中" : "探活"}
+                              </button>
                               <button
                                 type="button"
                                 className="va-btn va-btn-sm"
@@ -1417,6 +1747,13 @@ export const AiConfigCenter: React.FC<{
                   onClick={() => setRoutesRightPanel("eval")}
                 >
                   向量与 Eval
+                </button>
+                <button
+                  type="button"
+                  className={`va-seg-btn ${routesRightPanel === "ocr" ? "active" : ""}`}
+                  onClick={() => setRoutesRightPanel("ocr")}
+                >
+                  OCR 服务
                 </button>
               </div>
 
@@ -1842,8 +2179,21 @@ export const AiConfigCenter: React.FC<{
                 </div>
               </div>
             )}
+
+            {routesRightPanel === "ocr" && (
+              <div style={{ padding: 14, flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
+                <OcrServiceConfigCard
+                  ocrServiceUrl={cfg.ocr_service_url}
+                  onSaved={(nextUrl) => {
+                    setCfg((prev) => ({ ...prev, ocr_service_url: nextUrl }));
+                    onGovChange?.();
+                  }}
+                />
+              </div>
+            )}
           </div>
         </div>
+        )}
       </div>
     );
   }
@@ -1909,15 +2259,19 @@ export const AiConfigCenter: React.FC<{
                 公网在线
               </button>
             </div>
-            <label className="va-pill va-pill-amber" style={{ cursor: "pointer" }} title="公网在线模式下关闭将触发后台 403 DEID_LOCKED_ONLINE 拦截">
-              <input
-                type="checkbox"
-                checked={cfg.deid_enforced}
-                onChange={(e) => setCfg({ ...cfg, deid_enforced: e.target.checked })}
-                style={{ accentColor: "#D97706" }}
-              />
-              <span>PII 403强制锁</span>
-            </label>
+            {currentMode === "disabled" ? (
+              <span className="va-pill va-pill-emerald">纯规则独立运行 · 免模型配置</span>
+            ) : (
+              <label className="va-pill va-pill-amber" style={{ cursor: "pointer" }} title="公网在线模式下关闭将触发后台 403 DEID_LOCKED_ONLINE 拦截">
+                <input
+                  type="checkbox"
+                  checked={cfg.deid_enforced}
+                  onChange={(e) => setCfg({ ...cfg, deid_enforced: e.target.checked })}
+                  style={{ accentColor: "#D97706" }}
+                />
+                <span>PII 403强制锁</span>
+              </label>
+            )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {need409Confirm && (
@@ -2089,6 +2443,19 @@ export const AiConfigCenter: React.FC<{
       )}
 
       {/* Main 2-Column Command Grid matching v3_07 */}
+      <OcrServiceConfigCard
+        compact
+        ocrServiceUrl={cfg.ocr_service_url}
+        onSaved={(nextUrl) => {
+          setCfg((prev) => ({ ...prev, ocr_service_url: nextUrl }));
+          onGovChange?.();
+        }}
+      />
+
+      {currentMode === "disabled" ? (
+        disabledPureRuleCard
+      ) : (
+      <>
       <div
         style={{
           display: "grid",
@@ -2915,6 +3282,8 @@ export const AiConfigCenter: React.FC<{
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

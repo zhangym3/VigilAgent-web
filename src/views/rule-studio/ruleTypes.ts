@@ -10,6 +10,199 @@ export type EffectiveDateBasis = "eval_time" | "charged_at" | "admit_at";
 export type DeptScopeMode = "all" | "include" | "exclude";
 export type DeptMatchBasis = "encounter_dept" | "order_dept" | "either";
 export type SelfPayPolicy = "insur_only" | "include_self_pay_items" | "all_including_self_pay_patients";
+export type OrgScopeMode = "all" | "by_level" | "include_orgs" | "exclude_orgs";
+export type RuleLockMode = "hard_lock" | "allow_override" | "allow_exempt";
+export type RuleOrigin = "local_custom" | "primary_inherited" | "primary_overridden" | "primary_exempted";
+export type RuleTier = "national" | "province" | "city" | "hospital";
+export type RegionPackTier = "province" | "city";
+export type PackActivationMode = "enforce" | "shadow";
+export type TierActiveState = "active" | "shadow" | "inactive" | "overridden";
+
+export interface RuleRegionConfig {
+  rule_tier: RuleTier;
+  region_pack?: string | null;
+  overrides_rule_code?: string | null;
+  lock_against_override?: boolean;
+  skip_for_non_local_patient?: boolean;
+  template_reusable?: boolean;
+}
+
+export interface RegionPackItem {
+  pack_code: string;
+  pack_name: string;
+  tier: RegionPackTier;
+  admdvs: string;
+  parent_pack_code?: string | null;
+  description: string;
+  default_drg_version?: string | null;
+  status: "active" | "archived";
+  sort_order: number;
+  rule_count?: number;
+  verified_rule_count?: number;
+  group_count?: number;
+  is_active?: boolean;
+  active_mode?: PackActivationMode | null;
+  active_order?: number | null;
+}
+
+export interface ActiveRegionPackEntry {
+  pack_code: string;
+  pack_name?: string;
+  tier?: string;
+  admdvs?: string;
+  default_drg_version?: string | null;
+  mode: PackActivationMode;
+  order?: number;
+}
+
+export interface ActiveRegionPacksSummary {
+  tenant_org_id?: string;
+  hospital_admdvs?: string;
+  inheritance_source?: "self" | "primary" | string;
+  province_packs: ActiveRegionPackEntry[];
+  city_packs: ActiveRegionPackEntry[];
+  legacy_untagged_policy: string;
+  inherit_from_primary: boolean;
+  updated_reason?: string;
+  updated_at?: string | null;
+  snapshot_version?: number;
+  active_rule_count?: number;
+  overridden_rule_codes?: Record<string, string>;
+  active_group_count?: number;
+}
+
+export const RULE_TIER_META: Record<
+  RuleTier,
+  { label: string; shortLabel: string; color: string; bg: string; border: string }
+> = {
+  national: { label: "国家层", shortLabel: "国家", color: "#3730A3", bg: "#EEF2FF", border: "#C7D2FE" },
+  province: { label: "省份层", shortLabel: "省份", color: "#047857", bg: "#ECFDF5", border: "#A7F3D0" },
+  city: { label: "地市层", shortLabel: "地市", color: "#B45309", bg: "#FFFBEB", border: "#FCD34D" },
+  hospital: { label: "院内包", shortLabel: "院内", color: "#6D28D9", bg: "#F5F3FF", border: "#DDD6FE" }
+};
+
+export const RULE_KIND_META: Record<
+  RuleKind,
+  { label: string; shortLabel: string; color: string; bg: string; border: string }
+> = {
+  ast: { label: "条件积木", shortLabel: "积木", color: "#4338CA", bg: "#EEF2FF", border: "#C7D2FE" },
+  python_builtin: { label: "原生公式", shortLabel: "公式", color: "#0369A1", bg: "#E0F2FE", border: "#7DD3FC" },
+  operator: { label: "专项算子", shortLabel: "算子", color: "#0F766E", bg: "#CCFBF1", border: "#99F6E4" },
+  builtin: { label: "系统内建", shortLabel: "内建", color: "#047857", bg: "#ECFDF5", border: "#A7F3D0" },
+  semantic: { label: "语义规则", shortLabel: "语义", color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE" }
+};
+
+export const RULE_TRACK_META: Record<RuleTrack, { label: string; shortLabel: string }> = {
+  deterministic: { label: "确定性快轨", shortLabel: "快轨" },
+  ai_assisted: { label: "AI辅助慢轨", shortLabel: "AI慢轨" }
+};
+
+export function resolveBindingTriggerMeta(
+  counts?: { item: number; category: number; interface: number } | null,
+  interfaceCodes?: string[]
+): {
+  primaryType: "interface" | "category" | "item" | "mixed" | "none";
+  label: string;
+  shortLabel: string;
+  color: string;
+  bg: string;
+  border: string;
+} {
+  const iface = counts?.interface ?? 0;
+  const cat = counts?.category ?? 0;
+  const item = counts?.item ?? 0;
+  const codes = Array.isArray(interfaceCodes) ? interfaceCodes.filter(Boolean) : [];
+  if (iface > 0 && (item > 0 || cat > 0)) {
+    const codesPreview = codes.length > 0 ? codes.slice(0, 2).join("/") + (codes.length > 2 ? "…" : "") : String(iface);
+    return {
+      primaryType: "mixed",
+      label: `接口(${codesPreview})+项目/分类`,
+      shortLabel: "接口+项目",
+      color: "#0E7490",
+      bg: "#ECFEFF",
+      border: "#A5F3FC"
+    };
+  }
+  if (iface > 0) {
+    return {
+      primaryType: "interface",
+      label: codes.length > 0 ? `接口触发 · ${codes.slice(0, 3).join("/")}${codes.length > 3 ? "…" : ""}` : "接口触发规则",
+      shortLabel: codes.length > 0 ? `接口 ${codes.slice(0, 2).join("/")}` : "接口触发",
+      color: "#0E7490",
+      bg: "#ECFEFF",
+      border: "#A5F3FC"
+    };
+  }
+  if (cat > 0 && item > 0) {
+    return {
+      primaryType: "mixed",
+      label: "分类+项目规则",
+      shortLabel: "分类+项目",
+      color: "#1D4ED8",
+      bg: "#EFF6FF",
+      border: "#BFDBFE"
+    };
+  }
+  if (cat > 0) {
+    return {
+      primaryType: "category",
+      label: "目录分类规则",
+      shortLabel: "分类规则",
+      color: "#1D4ED8",
+      bg: "#EFF6FF",
+      border: "#BFDBFE"
+    };
+  }
+  if (item > 0) {
+    return {
+      primaryType: "item",
+      label: "具体项目规则",
+      shortLabel: "项目规则",
+      color: "#334155",
+      bg: "#F1F5F9",
+      border: "#CBD5E1"
+    };
+  }
+  return {
+    primaryType: "none",
+    label: "未绑定目标",
+    shortLabel: "未绑定",
+    color: "#64748B",
+    bg: "#F8FAFC",
+    border: "#E2E8F0"
+  };
+}
+
+export interface RuleOrgScope {
+  scope_mode: OrgScopeMode;
+  allowed_levels: string[];
+  target_orgs: string[];
+  lock_mode: RuleLockMode;
+}
+
+export interface OrgRuleOverrideItem {
+  id: number;
+  tenant_org_id: string;
+  rule_id: number;
+  override_enabled: boolean | null;
+  override_severity: RuleSeverity | null;
+  override_dept_blacklist: string[];
+  override_params: Record<string, unknown>;
+  reason: string;
+  status: "active" | "pending_primary_approval" | "rejected" | "revoked";
+  requested_by?: string;
+  approved_by?: string;
+  review_comment?: string;
+  updated_at?: string | null;
+  org_name?: string;
+  short_name?: string;
+  org_level?: string;
+  org_level_label?: string;
+  rule_code?: string;
+  rule_name?: string;
+  base_severity?: RuleSeverity;
+  lock_mode?: RuleLockMode;
+}
 
 export interface AstNode {
   node_type: string;
@@ -44,6 +237,26 @@ export interface AstPayload {
   root?: AstNode;
 }
 
+export type QualScoreBand = "1-3" | "4-6" | "7-9" | "10-12";
+
+export interface RuleRegulatoryMeta {
+  negative_list_code?: string | null;
+  qual_score_band?: QualScoreBand | null;
+  qual_score_label?: string | null;
+  exemption_class?: "fund_only" | "clinical_safety";
+  policy_doc_ref?: string | null;
+}
+
+export const QUAL_SCORE_BAND_META: Record<
+  QualScoreBand,
+  { label: string; shortLabel: string; color: string; bg: string; border: string }
+> = {
+  "1-3": { label: "1–3分（较轻违规/一般责任）", shortLabel: "记分 1–3分", color: "#0369A1", bg: "#E0F2FE", border: "#7DD3FC" },
+  "4-6": { label: "4–6分（一般违规/重要责任）", shortLabel: "记分 4–6分", color: "#B45309", bg: "#FEF3C7", border: "#FCD34D" },
+  "7-9": { label: "7–9分（较重违规/接近9分暂停红线）", shortLabel: "记分 7–9分", color: "#C2410C", bg: "#FFEDD5", border: "#FDBA74" },
+  "10-12": { label: "10–12分（严重违规/终止资格高危）", shortLabel: "记分 10–12分", color: "#B91C1C", bg: "#FEE2E2", border: "#FCA5A5" }
+};
+
 export interface RuleActionConfig {
   memo?: string;
   ok_msg?: string;
@@ -62,6 +275,9 @@ export interface RuleActionConfig {
   legacy_data_flag?: string | null;
   adjust_data?: unknown;
   level_change?: unknown;
+  org_scope?: RuleOrgScope;
+  region_config?: RuleRegionConfig;
+  regulatory_meta?: RuleRegulatoryMeta;
   [key: string]: unknown;
 }
 
@@ -89,23 +305,43 @@ export interface RuleSummary {
   status: RuleStatus;
   trigger_on?: string;
   binding_count?: number;
+  binding_counts_by_type?: { item: number; category: number; interface: number };
+  interface_codes?: string[];
   missing_terms_count?: number;
   effective_from?: string;
   effective_to?: string;
   visit_scopes: string[];
   patient_scopes: string[];
+  owner_org_id?: string | null;
+  rule_origin?: RuleOrigin;
+  lock_mode?: RuleLockMode;
+  org_scope?: RuleOrgScope | null;
+  override_status?: string | null;
+  base_severity?: RuleSeverity | null;
+  rule_tier?: RuleTier;
+  region_pack?: string | null;
+  region_pack_name?: string | null;
+  overrides_rule_code?: string | null;
+  lock_against_override?: boolean;
+  skip_for_non_local_patient?: boolean;
+  tier_active_state?: TierActiveState;
+  overridden_by_rule_code?: string | null;
 }
 
 export interface RuleDetail extends Omit<RuleSummary, "id"> {
   id?: number;
   source_wiki_page_id?: number | null;
   source_wiki_version?: number | null;
+  latest_wiki_version?: number | null;
+  wiki_version_drifted?: boolean;
   ast_payload: AstPayload;
   action_config: RuleActionConfig;
   binding_total?: number;
   binding_counts_by_type?: { item: number; category: number; interface: number };
   exclude_counts_by_type?: { item: number; category: number; interface: number };
   bindings: RuleBindingRow[];
+  is_inherited?: boolean;
+  org_override?: OrgRuleOverrideItem | null;
 }
 
 export interface RuleCategoryNode {
@@ -459,7 +695,13 @@ export const DEFAULT_CANONICAL_FIELDS: CanonicalField[] = [
 
 export const DEFAULT_OPS = ["等于", "不等于", "大于", "大于等于", "小于", "小于等于", "相对包含", "绝对包含", "区间", "非空"];
 
-export function makeBlankRule(): RuleDetail {
+export function makeBlankRule(regionConfig?: {
+  rule_tier: RuleTier;
+  region_pack?: string | null;
+}): RuleDetail {
+  const normTier = regionConfig?.rule_tier;
+  const normPack =
+    normTier === "province" || normTier === "city" ? regionConfig?.region_pack || null : null;
   return {
     rule_code: `RULE_${Date.now().toString().slice(-6)}`,
     rule_name: "新建自定义规则",
@@ -473,6 +715,7 @@ export function makeBlankRule(): RuleDetail {
     patient_scopes: ["31", "51"],
     effective_from: "2020-01-01",
     effective_to: "2099-12-31",
+    ...(normTier ? { rule_tier: normTier, region_pack: normPack } : {}),
     ast_payload: {
       trigger_on: "true",
       workflow_guard: true,
@@ -489,7 +732,12 @@ export function makeBlankRule(): RuleDetail {
         ]
       }
     },
-    action_config: { memo: "", ok_msg: "", apply_to_self_pay: false },
+    action_config: {
+      memo: "",
+      ok_msg: "",
+      apply_to_self_pay: false,
+      ...(normTier ? { region_config: { rule_tier: normTier, region_pack: normPack } } : {})
+    },
     binding_total: 0,
     binding_counts_by_type: { item: 0, category: 0, interface: 0 },
     bindings: []

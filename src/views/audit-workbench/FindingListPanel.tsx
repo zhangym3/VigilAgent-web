@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { formatLocalDateTime } from "../../lib/datetime";
 import {
   Activity,
@@ -24,7 +24,12 @@ import {
 } from "lucide-react";
 import { DrgAppliesInlinePanel, SpecialApprovalsInlinePanel } from "./WorkbenchCategoryPanels";
 import { PaginationBar } from "../../components/PaginationBar";
-import { buildHis01ViewModel } from "../his-popup/his01Model";
+import {
+  buildWorkbenchIfaceModel,
+  getIfaceGateTitle,
+  groupPassedItems,
+  isIfaceGateFinding,
+} from "./ifaceGateHelper";
 import {
   APPEAL_STATUS_LABEL,
   AuditEventItem,
@@ -45,39 +50,6 @@ import {
   summarizeViolationAmountBasis,
 } from "./auditTypes";
 import type { DrawerTab } from "./EvidenceDrawer";
-
-function formatIfaceSingleClause(rawClause: string, termName?: string, field?: string): string {
-  const clause = String(rawClause || "").trim();
-  if (!clause) return "";
-  const effTerm = String(termName || "").trim();
-  const effField = String(field || "").trim();
-  let body = clause;
-  const colonIdx = clause.indexOf("：");
-  const openParenIdx = clause.search(/[（(]/);
-  let prefixTerm = effTerm;
-  const hasTopLevelPrefix = colonIdx > 0 && colonIdx < 24 && (openParenIdx === -1 || colonIdx < openParenIdx);
-  if (hasTopLevelPrefix) {
-    const maybePrefix = clause.slice(0, colonIdx).trim();
-    if (!prefixTerm) prefixTerm = maybePrefix;
-    body = clause.slice(colonIdx + 1).trim();
-  }
-  if (
-    (effField === "POutState" || prefixTerm.includes("完成预出院前费用审核") || clause.includes("完成预出院前费用审核")) &&
-    /actual\s*=\s*['"]?1['"]?\s*等于\s*['"]?2['"]?/i.test(body)
-  ) {
-    return "住院科室尚未完成预出院前费用审核";
-  }
-  if ((effField === "OutSettlement" || prefixTerm.includes("出院结算")) && /actual\s*=\s*['"]?1['"]?/i.test(body)) {
-    return "尚未完成出院结算审核";
-  }
-  if ((effField === "OutDepartment" || prefixTerm.includes("转科前费用审核")) && /actual\s*=\s*['"]?1['"]?/i.test(body)) {
-    return "尚未完成转科前费用审核";
-  }
-  if (/^物价-(?:护理|诊查|诊察|床位|医疗废物处置)费合规$/.test(prefixTerm) && /^(?:护理|诊查|诊察|床位|医疗废物处置)费异常/.test(body)) {
-    return body;
-  }
-  return clause;
-}
 
 interface FindingListPanelProps {
   wb: WorkbenchData | null;
@@ -245,6 +217,25 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   const [selectedChargeIds, setSelectedChargeIds] = useState<number[]>([]);
   const [appealKindFilter, setAppealKindFilter] = useState<"all" | "mid_appeal" | "self_to_insur">("all");
   const [expandedPreOrderGroupKeys, setExpandedPreOrderGroupKeys] = useState<Set<string>>(new Set());
+  const [expandedIfaceTraceKeys, setExpandedIfaceTraceKeys] = useState<Set<string>>(new Set());
+  const [expandedIfaceDateKeys, setExpandedIfaceDateKeys] = useState<Record<string, boolean>>({});
+  const [showAllIfaceDates, setShowAllIfaceDates] = useState<Record<string, boolean>>({});
+
+  const currentWbEncId = wb?.encounter.id ?? null;
+  useEffect(() => {
+    setExpandedIfaceTraceKeys(new Set());
+    setExpandedIfaceDateKeys({});
+    setShowAllIfaceDates({});
+  }, [currentWbEncId]);
+
+  const toggleIfaceTraceExpand = (groupKey: string) => {
+    setExpandedIfaceTraceKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
 
   const togglePreOrderGroupExpand = (groupKey: string) => {
     setExpandedPreOrderGroupKeys((prev) => {
@@ -898,10 +889,22 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   <span style={{ fontSize: 11, color: "#64748B" }}>在院天数</span>
                   <b className="tabular" style={{ fontSize: 13 }}>{clinicalVitals.stay_days ?? "—"} 天</b>
                 </div>
-                <div style={{ background: clinicalVitals.is_pre_discharge_blocked ? "#FEF2F2" : "#ECFDF5", border: `1px solid ${clinicalVitals.is_pre_discharge_blocked ? "#FECACA" : "#A7F3D0"}`, borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <span style={{ fontSize: 11, color: clinicalVitals.is_pre_discharge_blocked ? "#B91C1C" : "#047857" }}>出院门禁</span>
-                  <b style={{ fontSize: 12.5, color: clinicalVitals.is_pre_discharge_blocked ? "#DC2626" : "#059669" }}>
-                    {clinicalVitals.is_pre_discharge_blocked ? "阻断待处置" : "正常放行"}
+                <div
+                  style={{
+                    background: canPassGate ? "#ECFDF5" : staleBlockedState ? "#FFFBEB" : "#FEF2F2",
+                    border: `1px solid ${canPassGate ? "#A7F3D0" : staleBlockedState ? "#FDE68A" : "#FECACA"}`,
+                    borderRadius: 8,
+                    padding: "6px 10px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "baseline",
+                  }}
+                >
+                  <span style={{ fontSize: 11, color: canPassGate ? "#047857" : staleBlockedState ? "#B45309" : "#B91C1C" }}>
+                    出院门禁
+                  </span>
+                  <b style={{ fontSize: 12.5, color: canPassGate ? "#059669" : staleBlockedState ? "#D97706" : "#DC2626" }}>
+                    {canPassGate ? "正常放行" : staleBlockedState ? "待刷新状态" : "阻断待处置"}
                   </b>
                 </div>
                 <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -1490,42 +1493,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               ? { label: "AI辅助线索", cls: "pill-purple" }
                               : SEVERITY_META[f.severity] || { label: f.severity || "警示", cls: "pill-amber" };
                   const hitCnt = f.hit_count || 1;
-                  const isIfaceFinding =
-                    !isPreOrderView &&
-                    (String(f.item_code || "").startsWith("IFACE_") || String(f.item_code || "") === "ENCOUNTER");
-                  const ifaceModel =
-                    isIfaceFinding && f.eval_trace && typeof f.eval_trace === "object" && "trace" in f.eval_trace
-                      ? buildHis01ViewModel(
-                          {
-                            Result: isBlockingSeverity(f.severity) ? 0 : 2,
-                            CanDischarge: isBlockingSeverity(f.severity) ? false : null,
-                            ResultList: [
-                              {
-                                rule_code: f.rule_code,
-                                rule_name: f.rule_name,
-                                item_code: f.item_code,
-                                item_name: f.item_name,
-                                rule_memo: f.rule_memo,
-                                insur_memo: f.insur_memo,
-                                eval_trace: f.eval_trace as { trace?: Record<string, unknown> }
-                              }
-                            ]
-                          },
-                          [
-                            {
-                              _rowKey: String(f.id),
-                              ItemCode: f.item_code || undefined,
-                              ItemName: f.item_name || undefined,
-                              Result: isBlockingSeverity(f.severity) ? 0 : 2,
-                              Rule: f.rule_code || undefined,
-                              RuleName: f.rule_name || undefined,
-                              Message: f.rule_memo || undefined,
-                              InsurMemo: f.insur_memo || undefined
-                            }
-                          ],
-                          formatIfaceSingleClause
-                        )
-                      : null;
+                  const isIfaceFinding = !isPreOrderView && isIfaceGateFinding(f);
+                  const ifaceModel = isIfaceFinding ? buildWorkbenchIfaceModel(f, wb?.encounter) : null;
+                  const isIfaceTraceExpanded = isIfaceFinding && expandedIfaceTraceKeys.has(k);
                   const traceInfo = summarizeEvalTrace(
                     f.eval_trace,
                     f.rule_memo,
@@ -1547,14 +1517,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     effectiveTone === "fail" ? "#fecaca" : effectiveTone === "ok" ? "#a7f3d0" : "#fde68a";
                   const stripColor =
                     effectiveTone === "fail" ? "#991b1b" : effectiveTone === "ok" ? "#047857" : "#92400e";
-                  const ifaceTitleMap: Record<string, string> = {
-                    IFACE_1010: "预出院审核门禁",
-                    IFACE_1011: "转科审核门禁",
-                    IFACE_1012: "出院结算门禁",
-                  };
                   const ifaceCode = String(f.item_code || "").trim();
                   const displayTitle = isIfaceFinding
-                    ? ifaceTitleMap[ifaceCode] || f.item_name || f.rule_name || "审核门禁"
+                    ? getIfaceGateTitle(f)
                     : f.item_name || f.item_code || "医嘱项目";
                   const ifaceDividerColor =
                     effectiveTone === "fail"
@@ -1838,23 +1803,20 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         </div>
 
                         {/* Zone 2: Human-Readable Evidence Summary Strip */}
-                        <button
-                          type="button"
-                          onClick={() => onOpenDrawer(f, "rule")}
-                          style={{
-                            textAlign: "left",
-                            padding: "8px 11px",
-                            borderRadius: 8,
-                            border: `1px solid ${stripBorder}`,
-                            background: stripBg,
-                            color: stripColor,
-                            fontSize: 12,
-                            lineHeight: 1.45,
-                            cursor: "pointer",
-                            width: "100%",
-                          }}
-                        >
-                          {ifaceModel && ifaceModel.allItems.length > 0 ? (
+                        {isIfaceFinding && ifaceModel && ifaceModel.allItems.length > 0 ? (
+                          <div
+                            style={{
+                              textAlign: "left",
+                              padding: "8px 11px",
+                              borderRadius: 8,
+                              border: `1px solid ${stripBorder}`,
+                              background: stripBg,
+                              color: stripColor,
+                              fontSize: 12,
+                              lineHeight: 1.45,
+                              width: "100%",
+                            }}
+                          >
                             <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
                               {ifaceModel.allItems.map((gi, idx) => (
                                 <div
@@ -1933,29 +1895,67 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                                   )}
                                 </div>
                               ))}
-                              {ifaceModel.passedItems.length > 0 && (
-                                <div
+                              <div
+                                style={{
+                                  marginTop: 5,
+                                  paddingTop: 5,
+                                  borderTop: "1px dashed rgba(148, 163, 184, 0.35)",
+                                  fontSize: 11,
+                                  color: ifaceModel.passedItems.length > 0 ? "#047857" : "#64748B",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                <span>
+                                  {ifaceModel.passedItems.length > 0
+                                    ? `✓ 其余 ${ifaceModel.passedItems.length} 项校验已通过`
+                                    : `共 ${ifaceModel.allItems.length} 项门禁校验异常`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleIfaceTraceExpand(k)}
+                                  aria-expanded={isIfaceTraceExpanded}
                                   style={{
-                                    marginTop: 5,
-                                    paddingTop: 5,
-                                    borderTop: "1px dashed rgba(148, 163, 184, 0.35)",
-                                    fontSize: 11,
-                                    color: "#047857",
-                                    display: "flex",
-                                    justifyContent: "space-between",
+                                    border: 0,
+                                    background: "transparent",
+                                    padding: "1px 4px",
+                                    color: "#2563EB",
+                                    fontSize: 11.5,
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
                                     alignItems: "center",
-                                    gap: 8,
+                                    gap: 3,
                                   }}
                                 >
-                                  <span>✓ 其余 {ifaceModel.passedItems.length} 项校验已通过</span>
-                                  <span style={{ color: "#64748B" }}>点击展开完整判定轨迹 ›</span>
-                                </div>
-                              )}
+                                  {isIfaceTraceExpanded ? "收起完整判定轨迹 ▲" : "展开完整判定轨迹 ▾"}
+                                </button>
+                              </div>
                             </div>
-                          ) : (
-                            traceInfo.summaryText
-                          )}
-                        </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDrawer(f, "rule")}
+                            style={{
+                              textAlign: "left",
+                              padding: "8px 11px",
+                              borderRadius: 8,
+                              border: `1px solid ${stripBorder}`,
+                              background: stripBg,
+                              color: stripColor,
+                              fontSize: 12,
+                              lineHeight: 1.45,
+                              cursor: "pointer",
+                              width: "100%",
+                            }}
+                          >
+                            {traceInfo.summaryText}
+                          </button>
+                        )}
 
                         {/* Zone 3: Amount & Single-Click Actions */}
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
@@ -1965,9 +1965,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               className="btn btn-sm"
                               onClick={() => onOpenDrawer(f, "rule")}
                               style={{
-                                color: "#1D4ED8",
-                                borderColor: "#BFDBFE",
-                                background: "#EFF6FF",
+                                color: isDrawerOpenHere ? "#FFFFFF" : "#1D4ED8",
+                                borderColor: isDrawerOpenHere ? "#2563EB" : "#BFDBFE",
+                                background: isDrawerOpenHere ? "#2563EB" : "#EFF6FF",
                                 fontWeight: 600,
                                 whiteSpace: "nowrap",
                               }}
@@ -2156,19 +2156,17 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               )}
                             </>
                           )}
-                          {!isPreOrderView && !f.is_written_off && role === "doctor" && (
+                          {!isPreOrderView && !f.is_written_off && role === "doctor" && !isIfaceFinding && (
                             <>
-                              {!isIfaceFinding && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
-                                  disabled={Boolean(busy)}
-                                  onClick={() => onSingleAction(f, "self_pay")}
-                                >
-                                  转自费
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                                disabled={Boolean(busy)}
+                                onClick={() => onSingleAction(f, "self_pay")}
+                              >
+                                转自费
+                              </button>
                               <button
                                 type="button"
                                 className="btn btn-sm"
@@ -2220,6 +2218,299 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           )}
                         </div>
                       </div>
+                      {isIfaceFinding && ifaceModel && isIfaceTraceExpanded && (
+                        <div
+                          style={{
+                            marginTop: 10,
+                            paddingTop: 10,
+                            borderTop: "1px dashed #CBD5E1",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 10,
+                          }}
+                        >
+                          {ifaceModel.groups.map((grp) => (
+                            <div
+                              key={grp.id}
+                              style={{
+                                border: "1px solid #E2E8F0",
+                                borderRadius: 9,
+                                overflow: "hidden",
+                                background: "#FFFFFF",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  padding: "7px 11px",
+                                  background: "#F8FAFC",
+                                  borderBottom: "1px solid #E2E8F0",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                                  <strong style={{ fontSize: 12.5, color: "#0F172A" }}>{grp.title}</strong>
+                                  <span
+                                    className={`pill ${grp.severity === "block" ? "pill-red" : "pill-amber"} tabular`}
+                                    style={{ fontSize: 10.5, padding: "1px 6px" }}
+                                  >
+                                    {grp.items.length} 项
+                                  </span>
+                                </div>
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    color: grp.actionKind === "workbench" ? "#1D4ED8" : "#B45309",
+                                    background: grp.actionKind === "workbench" ? "#EFF6FF" : "#FFFBEB",
+                                    border: `1px solid ${grp.actionKind === "workbench" ? "#BFDBFE" : "#FDE68A"}`,
+                                    padding: "1px 8px",
+                                    borderRadius: 999,
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {grp.actionLabel}
+                                </span>
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column" }}>
+                                {grp.items.map((gi, giIdx) => {
+                                  const isBlkItem = gi.severity === "block";
+                                  return (
+                                    <div
+                                      key={gi.id}
+                                      style={{
+                                        padding: "9px 11px",
+                                        borderTop: giIdx > 0 ? "1px solid #F1F5F9" : "none",
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: 6,
+                                        fontSize: 12,
+                                      }}
+                                    >
+                                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                        <span
+                                          className={`pill ${isBlkItem ? "pill-red" : "pill-amber"}`}
+                                          style={{ fontSize: 10.5, padding: "1px 6px" }}
+                                        >
+                                          {isBlkItem ? "阻断" : "警示"}
+                                        </span>
+                                        <strong style={{ color: "#0F172A", fontSize: 12.5 }}>{gi.name}</strong>
+                                        {gi.ranges.length === 0 && (
+                                          <span style={{ color: "#334155" }}>{gi.summary}</span>
+                                        )}
+                                      </div>
+                                      {gi.ranges.length > 0 && (
+                                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                            {gi.ranges.map((r, rIdx) => {
+                                              const dKey = `${k}-${gi.id}-${rIdx}`;
+                                              const isMulti = r.dates.length > 3;
+                                              const isDateOpen = Boolean(expandedIfaceDateKeys[dKey]);
+                                              const isAmber = r.tone === "amber";
+                                              return (
+                                                <span
+                                                  key={dKey}
+                                                  style={{
+                                                    display: "inline-flex",
+                                                    alignItems: "center",
+                                                    gap: 5,
+                                                    padding: "2px 8px",
+                                                    borderRadius: 6,
+                                                    fontSize: 11.5,
+                                                    background: isAmber ? "#FFFBEB" : "#FEF2F2",
+                                                    border: `1px solid ${isAmber ? "#FDE68A" : "#FECACA"}`,
+                                                    color: isAmber ? "#92400E" : "#991B1B",
+                                                  }}
+                                                >
+                                                  <strong>{r.label}</strong>
+                                                  <span className="tabular">
+                                                    {r.start === r.end ? r.start : `${r.start} ~ ${r.end}`}
+                                                  </span>
+                                                  <span>
+                                                    共 {r.count}
+                                                    {r.unit}
+                                                  </span>
+                                                  {isMulti && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setExpandedIfaceDateKeys((prev) => ({
+                                                          ...prev,
+                                                          [dKey]: !prev[dKey],
+                                                        }))
+                                                      }
+                                                      style={{
+                                                        border: 0,
+                                                        background: "transparent",
+                                                        padding: 0,
+                                                        color: "#2563EB",
+                                                        fontSize: 11,
+                                                        fontWeight: 600,
+                                                        cursor: "pointer",
+                                                      }}
+                                                    >
+                                                      {isDateOpen ? "收起 ▲" : `逐日 (${r.dates.length}) ▾`}
+                                                    </button>
+                                                  )}
+                                                </span>
+                                              );
+                                            })}
+                                          </div>
+                                          {gi.ranges.map((r, rIdx) => {
+                                            const dKey = `${k}-${gi.id}-${rIdx}`;
+                                            if (r.dates.length <= 3 || !expandedIfaceDateKeys[dKey]) return null;
+                                            const showAll = Boolean(showAllIfaceDates[dKey]);
+                                            const shown = showAll ? r.dates : r.dates.slice(0, 24);
+                                            const remain = r.dates.length - shown.length;
+                                            const isAmber = r.tone === "amber";
+                                            return (
+                                              <div
+                                                key={`${dKey}-grid`}
+                                                style={{
+                                                  padding: "8px 9px",
+                                                  borderRadius: 6,
+                                                  background: "#F8FAFC",
+                                                  border: "1px solid #E2E8F0",
+                                                  display: "flex",
+                                                  flexDirection: "column",
+                                                  gap: 6,
+                                                }}
+                                              >
+                                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                                  {shown.map((dt) => (
+                                                    <span
+                                                      key={dt}
+                                                      className="tabular"
+                                                      style={{
+                                                        padding: "1px 6px",
+                                                        borderRadius: 4,
+                                                        background: "#FFFFFF",
+                                                        border: `1px solid ${isAmber ? "#FDE68A" : "#FECACA"}`,
+                                                        color: isAmber ? "#B45309" : "#B91C1C",
+                                                        fontSize: 11,
+                                                        fontFamily: "ui-monospace, Consolas, monospace",
+                                                      }}
+                                                    >
+                                                      {dt}
+                                                    </span>
+                                                  ))}
+                                                </div>
+                                                {remain > 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setShowAllIfaceDates((prev) => ({
+                                                        ...prev,
+                                                        [dKey]: true,
+                                                      }))
+                                                    }
+                                                    style={{
+                                                      alignSelf: "flex-start",
+                                                      border: 0,
+                                                      background: "transparent",
+                                                      padding: 0,
+                                                      fontSize: 11.5,
+                                                      fontWeight: 600,
+                                                      color: "#2563EB",
+                                                      cursor: "pointer",
+                                                    }}
+                                                  >
+                                                    展开剩余 {remain} {r.unit}（共 {r.dates.length} {r.unit}）▾
+                                                  </button>
+                                                )}
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                      {gi.exemptionNote && (
+                                        <div style={{ fontSize: 11.5, color: "#475569" }}>
+                                          <strong>豁免说明：</strong>
+                                          {gi.exemptionNote}
+                                        </div>
+                                      )}
+                                      {gi.rawTrace && (
+                                        <div
+                                          style={{
+                                            fontSize: 11,
+                                            fontFamily: "ui-monospace, Consolas, monospace",
+                                            color: "#64748B",
+                                            background: "#F8FAFC",
+                                            borderRadius: 6,
+                                            padding: "5px 8px",
+                                            border: "1px solid #E2E8F0",
+                                            wordBreak: "break-word",
+                                          }}
+                                        >
+                                          {gi.rawTrace}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                          {ifaceModel.passedItems.length > 0 && (
+                            <div
+                              style={{
+                                border: "1px solid #A7F3D0",
+                                background: "#ECFDF5",
+                                borderRadius: 9,
+                                padding: "8px 11px",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 6,
+                              }}
+                            >
+                              <div style={{ fontSize: 12, fontWeight: 700, color: "#065F46" }}>
+                                ✓ 已通过校验项（共 {ifaceModel.passedItems.length} 项）
+                              </div>
+                              {groupPassedItems(ifaceModel.passedItems).map(([grpName, list]) => (
+                                <div key={grpName} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                  <span style={{ fontSize: 11, color: "#047857", fontWeight: 600 }}>
+                                    {grpName}（{list.length}）
+                                  </span>
+                                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                    {list.map((p, pIdx) => (
+                                      <span
+                                        key={`${grpName}-${pIdx}`}
+                                        style={{
+                                          padding: "2px 7px",
+                                          borderRadius: 5,
+                                          background: "#FFFFFF",
+                                          border: "1px solid #A7F3D0",
+                                          color: "#065F46",
+                                          fontSize: 11,
+                                        }}
+                                      >
+                                        ✓ {p.label}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => onOpenDrawer(f, "rule")}
+                              style={{
+                                color: "#1D4ED8",
+                                borderColor: "#BFDBFE",
+                                background: "#EFF6FF",
+                                fontWeight: 600,
+                              }}
+                            >
+                              在右侧查看完整门禁明细 ›
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {grouped && isPreOrderView && hitCnt > 1 && f.sub_findings && f.sub_findings.length > 0 && (
                         <div style={{ marginTop: 8, paddingTop: 7, borderTop: "1px dashed #E2E8F0" }}>
                           <button
@@ -2614,7 +2905,13 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       >
                         申请自费转医保
                       </button>
-                      <button type="button" className="btn btn-primary btn-sm" onClick={() => onRunBatch("appeal")} disabled={Boolean(busy) || selectedFindingIdsCount === 0}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        title={!hasNonIfaceSelected ? "接口/整案门禁项不支持单明细申诉" : undefined}
+                        onClick={() => onRunBatch("appeal")}
+                        disabled={Boolean(busy) || selectedFindingIdsCount === 0 || !hasNonIfaceSelected}
+                      >
                         提交申诉 [S]
                       </button>
                     </>

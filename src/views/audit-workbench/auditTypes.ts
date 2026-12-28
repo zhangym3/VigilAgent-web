@@ -49,12 +49,25 @@ export interface AiAppealDraftResult {
   evidence_warning?: string | null;
 }
 
+export interface HisSyncSummary {
+  charges_live?: boolean;
+  diagnoses_live?: boolean;
+  diag_count?: number;
+  emr_attempted?: boolean;
+  emr_synced?: boolean;
+  emr_new_docs?: number;
+  emr_doc_count?: number;
+  indicators_live?: boolean;
+  degraded?: string[];
+}
+
 export interface VerifyFindingsResponse {
   encounter_id: number;
   scene: string;
   outcome: "his_refunded_deleted" | "passed" | "still_violating" | "partial";
   message: string;
   his_live: boolean;
+  his_sync_summary?: HisSyncSummary | null;
   checked_count: number;
   refunded_item_codes: string[];
   written_off_count: number;
@@ -868,7 +881,7 @@ const NODE_TYPE_CN: Record<string, string> = {
   WorkflowGuard: "特批豁免",
 };
 
-function humanizeAstDetailCn(detail: string): string {
+export function humanizeAstDetailCn(detail: string): string {
   const cleaned = detail.replace(/\|semantic_fallback_eligible/g, "").trim();
   if (!cleaned) return "未满足核验条件";
   let m = cleaned.match(/matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+diagnosis\s+entries/);
@@ -901,6 +914,67 @@ function humanizeAstDetailCn(detail: string): string {
   if (cleaned.includes("no diagnosis info in context")) return "上下文缺少诊断信息";
   if (cleaned === "unresolved term") return "未解析的规则词条";
   return cleaned;
+}
+
+const DEGRADED_DIM_LABELS: Record<string, string> = {
+  charges: "收费",
+  diagnoses: "诊断",
+  emr: "病历",
+  indicators: "指标",
+};
+
+export function humanizeVerifyMessage(raw: string | null | undefined): string {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  return txt.replace(/[（(]实测[：:]\s*([^）)]*(?:[（(][^）)]*[）)][^）)]*)*)[）)]/g, (_all, inner: string) => {
+    const parts = inner
+      .split("；")
+      .map((clause) => {
+        const c = clause.trim();
+        if (!c) return "";
+        const sepIdx = c.indexOf("：");
+        if (sepIdx > 0 && sepIdx < c.length - 1) {
+          const term = c.slice(0, sepIdx).trim();
+          const body = c.slice(sepIdx + 1).trim();
+          const translated = humanizeAstDetailCn(body);
+          return translated === body ? c : `${term}：${translated}`;
+        }
+        return humanizeAstDetailCn(c);
+      })
+      .filter(Boolean);
+    return parts.length > 0 ? `（${parts.join("；")}）` : "";
+  });
+}
+
+export function formatHisSyncBadge(hisLive: boolean, summary?: HisSyncSummary | null): string {
+  if (!summary) {
+    return hisLive ? "HIS实时核验" : "本地核验（HIS未连接）";
+  }
+  const degraded = Array.isArray(summary.degraded)
+    ? summary.degraded.map((d) => DEGRADED_DIM_LABELS[d] || d).filter(Boolean)
+    : [];
+  const details: string[] = [];
+  if (summary.diagnoses_live) {
+    details.push(`诊断 ${Number(summary.diag_count || 0)} 条`);
+  }
+  if (summary.emr_attempted) {
+    const newDocs = Number(summary.emr_new_docs || 0);
+    const totalDocs = Number(summary.emr_doc_count || 0);
+    if (newDocs > 0) {
+      details.push(`病历新增 ${newDocs} 份/共 ${totalDocs} 份`);
+    } else if (summary.emr_synced || totalDocs > 0) {
+      details.push(`病历 ${totalDocs} 份`);
+    }
+  }
+  if (degraded.length > 0) {
+    const base = summary.charges_live || summary.diagnoses_live || hisLive ? "HIS部分降级" : "本地核验";
+    const info = [...details, `${degraded.join("/")}未连接`].join(" · ");
+    return `${base}（${info}）`;
+  }
+  if (hisLive || summary.charges_live || summary.diagnoses_live) {
+    return details.length > 0 ? `HIS实时核验（${details.join(" · ")}）` : "HIS实时核验";
+  }
+  return "本地核验（HIS未连接）";
 }
 
 function parseLegacyMessageChecks(legacyMsg: string, legacyWordId: string): TraceCheckItem[] {

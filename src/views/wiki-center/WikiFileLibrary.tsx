@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, FileText, Layers, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import { WikiCitationDrawer } from "../../components/WikiCitationDrawer";
+import { PaginationBar } from "../../components/PaginationBar";
 
 export interface RawSourceItem {
   id: number;
@@ -46,6 +48,7 @@ const PARSE_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   outlined: { label: "已拆大纲", cls: "pill-blue" },
   compiling: { label: "后台编译中", cls: "pill-amber" },
   compiled: { label: "已编译", cls: "pill-green" },
+  archived_ref: { label: "已归档原件", cls: "pill-blue" },
   failed: { label: "编译失败", cls: "pill-red" }
 };
 
@@ -74,6 +77,8 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
 }) => {
   const [items, setItems] = useState<RawSourceItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   const [kw, setKw] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(false);
@@ -81,14 +86,18 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
   const [outlineModalRawId, setOutlineModalRawId] = useState<number | null>(null);
   const [outlineTopics, setOutlineTopics] = useState<OutlineTopicItem[]>([]);
   const [outlineTitle, setOutlineTitle] = useState("");
+  const [drawerPageId, setDrawerPageId] = useState<number | null>(null);
+  const [drawerTitle, setDrawerTitle] = useState<string>("");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
-  const loadList = useCallback(async () => {
+  const loadList = useCallback(async (targetPage?: number) => {
     setLoading(true);
     setErr("");
     try {
-      const qs = new URLSearchParams({ limit: "50", offset: "0" });
+      const effectivePage = Math.max(1, targetPage ?? page);
+      const offset = (effectivePage - 1) * pageSize;
+      const qs = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
       if (kw.trim()) qs.set("keyword", kw.trim());
       if (statusFilter) qs.set("parse_status", statusFilter);
       const res = await apiFetch<{ total: number; items: RawSourceItem[] }>(
@@ -105,11 +114,11 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [kw, statusFilter, selectedDetail]);
+  }, [kw, statusFilter, page, pageSize, selectedDetail]);
 
   useEffect(() => {
     void loadList();
-  }, [statusFilter, refreshSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, statusFilter, refreshSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openOutlineWizard = useCallback(async (rawId: number, rawTitle?: string) => {
     setBusy(`outline:${rawId}`);
@@ -203,7 +212,10 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
             value={kw}
             onChange={(e) => setKw(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void loadList();
+              if (e.key === "Enter") {
+                if (page !== 1) setPage(1);
+                else void loadList(1);
+              }
             }}
             placeholder="搜索文件名或文号..."
           />
@@ -212,7 +224,10 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
         <select
           className="select"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setStatusFilter(e.target.value);
+          }}
           style={{ fontSize: 12, padding: "5px 8px" }}
         >
           <option value="">全部解析状态</option>
@@ -220,6 +235,7 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
           <option value="outlined">已拆大纲</option>
           <option value="compiling">后台编译中</option>
           <option value="compiled">已编译</option>
+          <option value="archived_ref">已归档原件</option>
           <option value="failed">编译失败</option>
         </select>
 
@@ -257,6 +273,14 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
             </div>
           )}
         </div>
+
+        <PaginationBar
+          compact
+          total={total}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={(nextPage) => setPage(nextPage)}
+        />
       </aside>
 
       {/* Right: RawSource Detail & Linked Pages */}
@@ -305,7 +329,10 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
                       type="button"
                       className="wk-rule-mini-card"
                       style={{ textAlign: "left", padding: "10px 12px" }}
-                      onClick={() => onOpenPage(pg.id)}
+                      onClick={() => {
+                        setDrawerTitle(pg.title);
+                        setDrawerPageId(pg.id);
+                      }}
                     >
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 600, fontSize: 12.5, color: "#0f172a" }}>{pg.title}</div>
@@ -424,6 +451,17 @@ export const WikiFileLibrary: React.FC<WikiFileLibraryProps> = ({
           </div>
         </div>
       )}
+
+      <WikiCitationDrawer
+        open={drawerPageId !== null}
+        pageId={drawerPageId}
+        title={drawerTitle || "关联专题 Wiki 页"}
+        onClose={() => setDrawerPageId(null)}
+        onOpenWikiPage={(pid) => {
+          setDrawerPageId(null);
+          onOpenPage(pid);
+        }}
+      />
     </div>
   );
 };

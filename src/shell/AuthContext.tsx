@@ -1,11 +1,24 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   apiFetch,
+  clearActiveOrgId,
   clearAuthTokens,
   getAccessToken,
   onAuthFailure,
+  setActiveOrgId,
   setAuthTokens
 } from "../lib/api";
+
+export interface AccessibleOrg {
+  org_code: string;
+  org_name: string;
+  short_name: string;
+  org_role: "primary" | "member" | string;
+  org_level: string;
+  org_level_label: string;
+  status: string;
+  region_tag?: string;
+}
 
 export interface AuthUser {
   id: number | null;
@@ -37,6 +50,14 @@ interface MeResponse {
   auth_mode: string;
   auth_source: "jwt" | "header" | "app_key";
   must_change_pwd: boolean;
+  home_org_id?: string;
+  active_org_id?: string;
+  is_consortium_aggregate?: boolean;
+  effective_org_ids?: string[];
+  allowed_org_codes?: string[];
+  accessible_orgs?: AccessibleOrg[];
+  can_view_all?: boolean;
+  can_switch_org?: boolean;
   user: AuthUser;
   data_scope: number;
   allowed_dept_codes: string[];
@@ -69,6 +90,13 @@ interface AuthContextValue {
   menus: AuthMenuNode[];
   dataScope: number;
   allowedDeptCodes: string[];
+  homeOrgId: string;
+  activeOrgId: string;
+  isConsortiumAggregate: boolean;
+  effectiveOrgIds: string[];
+  accessibleOrgs: AccessibleOrg[];
+  canViewAll: boolean;
+  canSwitchOrg: boolean;
   authMode: string;
   authSource: "jwt" | "header" | "app_key";
   mustChangePwd: boolean;
@@ -78,6 +106,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   enterDevBypass: () => Promise<void>;
   refreshMe: () => Promise<void>;
+  switchActiveOrg: (orgCode: string) => Promise<void>;
   changeMyPassword: (oldPassword: string, newPassword: string) => Promise<void>;
   hasPerm: (permCode: string) => boolean;
   hasAnyPerm: (...permCodes: string[]) => boolean;
@@ -91,6 +120,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [menus, setMenus] = useState<AuthMenuNode[]>([]);
   const [dataScope, setDataScope] = useState<number>(1);
   const [allowedDeptCodes, setAllowedDeptCodes] = useState<string[]>([]);
+  const [homeOrgId, setHomeOrgId] = useState<string>("DEFAULT");
+  const [activeOrgId, setActiveOrgIdState] = useState<string>("DEFAULT");
+  const [isConsortiumAggregate, setIsConsortiumAggregate] = useState<boolean>(false);
+  const [effectiveOrgIds, setEffectiveOrgIds] = useState<string[]>(["DEFAULT"]);
+  const [accessibleOrgs, setAccessibleOrgs] = useState<AccessibleOrg[]>([]);
+  const [canViewAll, setCanViewAll] = useState<boolean>(false);
+  const [canSwitchOrg, setCanSwitchOrg] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<string>("hybrid");
   const [authSource, setAuthSource] = useState<"jwt" | "header" | "app_key">("header");
   const [mustChangePwd, setMustChangePwd] = useState<boolean>(false);
@@ -98,27 +134,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState<boolean>(true);
 
   const resetAuthState = useCallback(() => {
+    clearActiveOrgId();
     setUser(null);
     setPermCodes([]);
     setMenus([]);
     setDataScope(1);
     setAllowedDeptCodes([]);
+    setHomeOrgId("DEFAULT");
+    setActiveOrgIdState("DEFAULT");
+    setIsConsortiumAggregate(false);
+    setEffectiveOrgIds(["DEFAULT"]);
+    setAccessibleOrgs([]);
+    setCanViewAll(false);
+    setCanSwitchOrg(false);
     setMustChangePwd(false);
     setAuthenticated(false);
   }, []);
 
   const applyMe = useCallback((me: MeResponse) => {
+    const resolvedHome = me.home_org_id || me.user?.tenant_org_id || "DEFAULT";
+    const resolvedActive = me.active_org_id || resolvedHome;
     setUser(me.user);
     setPermCodes(Array.isArray(me.perm_codes) ? me.perm_codes : []);
     setMenus(Array.isArray(me.menus) ? me.menus : []);
-    setDataScope(Number(me.data_scope || 1));
+    setDataScope(me.data_scope !== undefined && me.data_scope !== null ? Number(me.data_scope) : 1);
     setAllowedDeptCodes(Array.isArray(me.allowed_dept_codes) ? me.allowed_dept_codes : []);
+    setHomeOrgId(resolvedHome);
+    setActiveOrgIdState(resolvedActive);
+    setIsConsortiumAggregate(Boolean(me.is_consortium_aggregate));
+    setEffectiveOrgIds(Array.isArray(me.effective_org_ids) ? me.effective_org_ids : [resolvedHome]);
+    setAccessibleOrgs(Array.isArray(me.accessible_orgs) ? me.accessible_orgs : []);
+    setCanViewAll(Boolean(me.can_view_all));
+    setCanSwitchOrg(Boolean(me.can_switch_org));
     setAuthMode(me.auth_mode || "hybrid");
     setAuthSource(me.auth_source || "header");
     setMustChangePwd(Boolean(me.must_change_pwd));
     setAuthenticated(true);
-    if (me.user?.tenant_org_id) {
-      localStorage.setItem("vigil_tenant", me.user.tenant_org_id);
+    if (resolvedHome) {
+      localStorage.setItem("vigil_tenant", resolvedHome);
     }
     if (me.user?.dept_code) {
       localStorage.setItem("vigil_dept", me.user.dept_code);
@@ -190,6 +243,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(
     async (tenantOrgId: string, username: string, password: string) => {
       localStorage.removeItem(DEV_BYPASS_KEY);
+      clearActiveOrgId();
       const res = await apiFetch<LoginResponse>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({
@@ -205,6 +259,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await refreshMe();
     },
     [refreshMe]
+  );
+
+  const switchActiveOrg = useCallback(
+    async (orgCode: string) => {
+      const target = (orgCode || "").trim();
+      if (!target || target === homeOrgId) {
+        clearActiveOrgId();
+      } else {
+        setActiveOrgId(target);
+      }
+      try {
+        await refreshMe();
+      } catch (err) {
+        clearActiveOrgId();
+        await refreshMe().catch(() => undefined);
+        throw err;
+      }
+    },
+    [homeOrgId, refreshMe]
   );
 
   const enterDevBypass = useCallback(async () => {
@@ -266,6 +339,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         menus,
         dataScope,
         allowedDeptCodes,
+        homeOrgId,
+        activeOrgId,
+        isConsortiumAggregate,
+        effectiveOrgIds,
+        accessibleOrgs,
+        canViewAll,
+        canSwitchOrg,
         authMode,
         authSource,
         mustChangePwd,
@@ -275,6 +355,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         enterDevBypass,
         refreshMe,
+        switchActiveOrg,
         changeMyPassword,
         hasPerm,
         hasAnyPerm

@@ -456,7 +456,7 @@ export function buildHis01ViewModel(
     const rowSev: "block" | "warn" = r.Result === 0 ? "block" : "warn";
     const rowRuleCode = String(r.Rule || "").trim();
 
-    if (itemCode.startsWith("IFACE_")) {
+    if (itemCode.startsWith("IFACE_") || itemCode === "ENCOUNTER") {
       const matchedRes = resultList.find(
         (it) =>
           (!rowRuleCode || String(it.rule_code || "").trim() === rowRuleCode) &&
@@ -576,9 +576,12 @@ export function buildHis01ViewModel(
         name: String(r.RuleName || r.Name || r.ItemName || "出院审核门禁"),
         summary: formatSingleClause(String(r.Message || r.RuleName || "未通过出院硬门禁")),
         ranges: [],
-        policyMemo: String(r.InsurMemo || "").trim() || undefined,
+        policyMemo: String(r.InsurMemo || matchedRes?.insur_memo || "").trim() || undefined,
         rawTrace: r.Message ? String(r.Message) : undefined,
-        actionTip: "请核查后重试",
+        actionTip:
+          rowRuleCode === "HIS_FETCH_DEGRADED" || rowRuleCode === "EMPTY_ITEMS_GUARD"
+            ? "检查 HIS 连接后重试"
+            : "请核查后重试",
         ruleCode: rowRuleCode || undefined,
         groupId: fallbackGroup,
         groupTitle: gMeta.title
@@ -589,6 +592,11 @@ export function buildHis01ViewModel(
     // Non-IFACE concrete fee item
     const feeMeta = GROUP_ORDER.find((g) => g.id === "fee")!;
     if (!bucketRuleCode.fee && rowRuleCode) bucketRuleCode.fee = rowRuleCode;
+    const matchedFeeRes = resultList.find(
+      (it) =>
+        (!rowRuleCode || String(it.rule_code || "").trim() === rowRuleCode) &&
+        String(it.item_code || "").trim() === itemCode
+    );
     const priceCents = getRowAmountCents(r);
     const qtyNum = toNum(r.Amount);
     const unitNum = toNum(r.Price);
@@ -599,7 +607,7 @@ export function buildHis01ViewModel(
       code: itemCode || undefined,
       summary: `${rowRuleCode ? `[${rowRuleCode}] ` : ""}${formatSingleClause(String(r.Message || r.RuleName || r.WordID || "违反医保合规规则"))}`,
       ranges: [],
-      policyMemo: String(r.InsurMemo || "").trim() || undefined,
+      policyMemo: String(r.InsurMemo || matchedFeeRes?.insur_memo || "").trim() || undefined,
       rawTrace: r.Message ? String(r.Message) : undefined,
       actionTip: "退费或转自费",
       priceCents: priceCents > 0 ? priceCents : undefined,

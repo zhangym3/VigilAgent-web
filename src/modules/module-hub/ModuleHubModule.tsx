@@ -4,14 +4,17 @@ import {
   BarChart3,
   BookOpen,
   Database,
+  Layers,
   Lock,
   Network,
   Plug,
+  Settings2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Tag,
-  Users
+  Users,
+  Wallet
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { useAuth } from "../../shell/AuthContext";
@@ -42,14 +45,10 @@ const FALLBACK_DOMAIN: Record<BusinessModuleId, { domain: "biz" | "knowledge" | 
   data_hub: { domain: "infra", label: "IT 与智算底座域", badge: "IT 专属" },
   api_center: { domain: "infra", label: "IT 与智算底座域", badge: "统一网关" },
   iam: { domain: "infra", label: "IT 与智算底座域", badge: "权限安全" },
-  ai_hub: { domain: "infra", label: "IT 与智算底座域", badge: "全站总开关" }
+  ai_hub: { domain: "infra", label: "IT 与智算底座域", badge: "全站总开关" },
+  drg: { domain: "biz", label: "业务运营域", badge: "按需可选" },
+  insur: { domain: "biz", label: "业务运营域", badge: "按需可选" }
 };
-
-const FALLBACK_PRESETS = [
-  { preset_code: "pure_rule", label: "极简纯规则版", description: "100% 确定性引擎独立闭环" },
-  { preset_code: "standard", label: "标准合规版", description: "含 Wiki 与数据枢纽，暂不开 AI" },
-  { preset_code: "full_ai", label: "全能智算版", description: "全部 9 大模块开启" }
-];
 
 const ICONS: Record<BusinessModuleId, React.ReactNode> = {
   risk_dashboard: <BarChart3 size={20} />,
@@ -60,30 +59,28 @@ const ICONS: Record<BusinessModuleId, React.ReactNode> = {
   data_hub: <Database size={20} />,
   api_center: <Network size={20} />,
   iam: <Users size={20} />,
-  ai_hub: <Sparkles size={20} />
+  ai_hub: <Sparkles size={20} />,
+  drg: <Layers size={20} />,
+  insur: <Wallet size={20} />
 };
 
 export const ModuleHubModule: React.FC<{
   subTab: string;
   onNavigate: (target: NavTarget) => void;
 }> = ({ subTab, onNavigate }) => {
-  const { overview, enabled, toggleModule, applyPreset } = useModules();
-  const { hasPerm } = useAuth();
-  const canToggle = hasPerm("hub:module:toggle");
-  const canPreset = hasPerm("hub:preset:apply");
+  const { overview, enabled } = useModules();
+  const { hasPerm, homeOrgId, accessibleOrgs } = useAuth();
   const canViewRoles = hasPerm("iam:role:view");
-  const [busyId, setBusyId] = useState<string>("");
+  const homeObj = accessibleOrgs.find((o) => o.org_code === homeOrgId);
+  const isPrimaryUser = homeObj ? homeObj.org_role === "primary" : homeOrgId === "DEFAULT";
+  const isPrimaryAdmin = isPrimaryUser && hasPerm("iam:org:edit");
+
   const [iamRoles, setIamRoles] = useState<LiveRoleItem[]>([]);
   const [iamMenus, setIamMenus] = useState<LiveMenuFlatItem[]>([]);
   const [roleSelId, setRoleSelId] = useState<number | null>(null);
   const [roleMenuIds, setRoleMenuIds] = useState<Set<number>>(new Set());
   const [rolesLoading, setRolesLoading] = useState(false);
   const [rolesErr, setRolesErr] = useState("");
-  const [conflict, setConflict] = useState<{
-    moduleId: BusinessModuleId;
-    targetEnabled: boolean;
-    message: string;
-  } | null>(null);
 
   useEffect(() => {
     if (subTab !== "roles" || !canViewRoles) return;
@@ -158,62 +155,43 @@ export const ModuleHubModule: React.FC<{
             active_slots: []
           };
         });
+
+  const enabledModules = modules.filter((m) => m.enabled);
   const byDomain = (d: "biz" | "knowledge" | "infra") =>
-    modules.filter((m) => {
+    enabledModules.filter((m) => {
       if (m.domain !== d) return false;
       const pc = MODULE_DEFS[m.module_id]?.permCode;
       return !pc || hasPerm(pc);
     });
 
-  const handleToggle = async (m: ModuleSummaryApi, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const target = !m.enabled;
-    setBusyId(m.module_id);
-    try {
-      const res = await toggleModule(m.module_id, target, false);
-      if (res.conflict) {
-        setConflict({
-          moduleId: m.module_id,
-          targetEnabled: target,
-          message: res.conflict.message
-        });
-      }
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const confirmCascade = async () => {
-    if (!conflict) return;
-    setBusyId(conflict.moduleId);
-    try {
-      await toggleModule(conflict.moduleId, conflict.targetEnabled, true);
-    } finally {
-      setBusyId("");
-      setConflict(null);
-    }
-  };
-
   const renderCard = (m: ModuleSummaryApi) => (
     <div
       key={m.module_id}
-      className={`va-mod-card ${m.enabled ? "" : "off"}`}
+      className="va-mod-card"
       style={
         {
           "--mc": m.accent,
           "--mc-soft": m.soft,
-          cursor: m.enabled ? "pointer" : "default"
+          cursor: "pointer"
         } as React.CSSProperties
       }
-      onClick={() => {
-        if (m.enabled) onNavigate({ tab: m.module_id, subTab: MODULE_DEFS[m.module_id].defaultSubTab });
-      }}
+      onClick={() => onNavigate({ tab: m.module_id, subTab: MODULE_DEFS[m.module_id].defaultSubTab })}
     >
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
         <div style={{ display: "flex", gap: 12, alignItems: "center", minWidth: 0 }}>
           <div className="va-mc-icon">{ICONS[m.module_id]}</div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 15.5, fontWeight: 700, color: "#0F172A", display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+            <div
+              style={{
+                fontSize: 15.5,
+                fontWeight: 700,
+                color: "#0F172A",
+                display: "flex",
+                alignItems: "center",
+                gap: 7,
+                flexWrap: "wrap"
+              }}
+            >
               <span>{m.name}</span>
               <span
                 className="pill"
@@ -231,17 +209,6 @@ export const ModuleHubModule: React.FC<{
             <div style={{ fontSize: 12, color: "#64748B", marginTop: 3 }}>{m.short_desc}</div>
           </div>
         </div>
-        {canToggle && (
-          <button
-            type="button"
-            className={`va-toggle ${m.enabled ? "on" : ""}`}
-            style={{ "--t-color": m.accent } as React.CSSProperties}
-            disabled={busyId === m.module_id}
-            onClick={(e) => void handleToggle(m, e)}
-            aria-label={`切换${m.name}启停状态`}
-            title={m.enabled ? "点击停用此模块" : "点击开启此模块"}
-          />
-        )}
       </div>
 
       <div className="va-mc-kpis">
@@ -256,7 +223,7 @@ export const ModuleHubModule: React.FC<{
                 letterSpacing: "-0.3px"
               }}
             >
-              {m.enabled ? k.value : "—"}
+              {k.value}
             </div>
             <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>{k.label}</div>
           </div>
@@ -266,18 +233,18 @@ export const ModuleHubModule: React.FC<{
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
         <span
           style={{
-            color: m.enabled ? m.accent : "#94A3B8",
+            color: m.accent,
             fontWeight: 700,
             display: "inline-flex",
             alignItems: "center",
             gap: 4
           }}
         >
-          {m.enabled ? "进入工作区" : "已停用（点击开关恢复）"}
-          {m.enabled && <ArrowRight size={13} />}
+          进入工作区
+          <ArrowRight size={13} />
         </span>
         <span style={{ color: "#64748B" }}>
-          {m.enabled ? (m.active_slot_count > 0 ? `已注入 ${m.active_slot_count} 插槽` : "独立运行") : "数据已保留"}
+          {m.active_slot_count > 0 ? `已注入 ${m.active_slot_count} 插槽` : "独立运行"}
         </span>
       </div>
     </div>
@@ -285,54 +252,81 @@ export const ModuleHubModule: React.FC<{
 
   if (subTab === "topology") {
     const slots = overview?.extension_slots || [];
+    const activeSlots = slots.filter((s) => enabled[s.host_module] && enabled[s.provider_module]);
     return (
       <div className="va-hub">
         <div className="va-hub-hero">
           <div>
-            <div style={{ fontSize: 19, fontWeight: 800 }}>跨模块依赖拓扑与 11 项扩展插槽</div>
+            <div style={{ fontSize: 19, fontWeight: 800 }}>当前生效的跨模块扩展插槽</div>
             <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>
-              提供方模块关闭时，挂载于宿主模块的虚线插槽立即卸载，零灰按钮、零 404、零报错。
+              仅展示当前医院已开通模块之间生效的协作插槽；未开通的模块及关联插槽自动隐藏，零干扰运行。
             </div>
           </div>
-          <span className="pill pill-green">已挂载 {slots.filter((s) => enabled[s.host_module] && enabled[s.provider_module]).length} / {slots.length}</span>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span className="pill pill-green">当前生效 {activeSlots.length} 项</span>
+            {isPrimaryAdmin && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onNavigate({ tab: "iam", subTab: "orgs" })}
+              >
+                <Settings2 size={13} /> 配置各院功能
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-          <table className="clean" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-            <thead>
-              <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E6EAF2", textAlign: "left" }}>
-                <th style={{ padding: "11px 16px" }}>插槽 ID</th>
-                <th style={{ padding: "11px 16px" }}>能力说明</th>
-                <th style={{ padding: "11px 16px" }}>宿主模块</th>
-                <th style={{ padding: "11px 16px" }}>提供方模块</th>
-                <th style={{ padding: "11px 16px", textAlign: "right" }}>当前状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {slots.map((s) => {
-                const active = enabled[s.host_module] && enabled[s.provider_module];
-                const hDef = MODULE_DEFS[s.host_module];
-                const pDef = MODULE_DEFS[s.provider_module];
-                return (
-                  <tr key={s.slot_id} style={{ borderBottom: "1px solid #F1F5F9" }}>
-                    <td style={{ padding: "10px 16px", fontFamily: "ui-monospace, monospace", fontSize: 12 }}>{s.slot_id}</td>
-                    <td style={{ padding: "10px 16px", fontWeight: 600 }}>{s.label}</td>
-                    <td style={{ padding: "10px 16px" }}>
-                      <span className="pill" style={{ background: hDef.soft, color: hDef.accent, border: `1px solid ${hDef.accent}33` }}>{hDef.name}</span>
-                    </td>
-                    <td style={{ padding: "10px 16px" }}>
-                      <span className="pill" style={{ background: pDef.soft, color: pDef.accent, border: `1px solid ${pDef.accent}33` }}>{pDef.name}</span>
-                    </td>
-                    <td style={{ padding: "10px 16px", textAlign: "right" }}>
-                      <span className={`pill ${active ? "pill-green" : "pill-gray"}`}>
-                        {active ? "已挂载" : "已卸载"}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          {activeSlots.length === 0 ? (
+            <div style={{ padding: 40, textAlign: "center", color: "#64748B", fontSize: 13 }}>
+              当前医院已开通模块之间暂无跨模块扩展插槽。
+            </div>
+          ) : (
+            <table className="clean" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <thead>
+                <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E6EAF2", textAlign: "left" }}>
+                  <th style={{ padding: "11px 16px" }}>插槽 ID</th>
+                  <th style={{ padding: "11px 16px" }}>能力说明</th>
+                  <th style={{ padding: "11px 16px" }}>宿主模块</th>
+                  <th style={{ padding: "11px 16px" }}>提供方模块</th>
+                  <th style={{ padding: "11px 16px", textAlign: "right" }}>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeSlots.map((s) => {
+                  const hDef = MODULE_DEFS[s.host_module];
+                  const pDef = MODULE_DEFS[s.provider_module];
+                  return (
+                    <tr key={s.slot_id} style={{ borderBottom: "1px solid #F1F5F9" }}>
+                      <td style={{ padding: "10px 16px", fontFamily: "ui-monospace, monospace", fontSize: 12 }}>
+                        {s.slot_id}
+                      </td>
+                      <td style={{ padding: "10px 16px", fontWeight: 600 }}>{s.label}</td>
+                      <td style={{ padding: "10px 16px" }}>
+                        <span
+                          className="pill"
+                          style={{ background: hDef.soft, color: hDef.accent, border: `1px solid ${hDef.accent}33` }}
+                        >
+                          {hDef.name}
+                        </span>
+                      </td>
+                      <td style={{ padding: "10px 16px" }}>
+                        <span
+                          className="pill"
+                          style={{ background: pDef.soft, color: pDef.accent, border: `1px solid ${pDef.accent}33` }}
+                        >
+                          {pDef.name}
+                        </span>
+                      </td>
+                      <td style={{ padding: "10px 16px", textAlign: "right" }}>
+                        <span className="pill pill-green">已挂载</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     );
@@ -343,7 +337,7 @@ export const ModuleHubModule: React.FC<{
     const isSuperRole = curRole?.role_code === "sys_admin" || curRole?.role_code === "super_admin";
     const authorizedMods = new Set<string>();
     if (isSuperRole) {
-      for (const m of modules) authorizedMods.add(m.module_id);
+      for (const m of enabledModules) authorizedMods.add(m.module_id);
     } else {
       for (const mn of iamMenus) {
         if (mn.module_id && roleMenuIds.has(mn.id)) {
@@ -351,28 +345,29 @@ export const ModuleHubModule: React.FC<{
         }
       }
     }
-    const visibleCount = modules.filter((m) => authorizedMods.has(m.module_id) && m.enabled).length;
+    const visibleCount = enabledModules.filter((m) => authorizedMods.has(m.module_id)).length;
     return (
       <div className="va-hub">
         <div className="va-hub-hero">
           <div>
-            <div style={{ fontSize: 19, fontWeight: 800 }}>角色 × 模块可见性预览</div>
+            <div style={{ fontSize: 19, fontWeight: 800 }}>角色 × 已开通模块可见性预览</div>
             <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>
-              实时读取 IAM 真实角色与菜单授权数据（与模块启停状态取交集），变更即时同步。
+              基于当前医院已开通的功能范围，实时读取 IAM 真实角色与菜单授权矩阵。
             </div>
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-            {canViewRoles && iamRoles.map((rv) => (
-              <button
-                key={rv.id}
-                type="button"
-                className={`btn btn-sm ${curRole?.id === rv.id ? "btn-primary" : ""}`}
-                onClick={() => setRoleSelId(rv.id)}
-                title={`${rv.role_code} · ${rv.user_count} 人`}
-              >
-                {rv.role_name}
-              </button>
-            ))}
+            {canViewRoles &&
+              iamRoles.map((rv) => (
+                <button
+                  key={rv.id}
+                  type="button"
+                  className={`btn btn-sm ${curRole?.id === rv.id ? "btn-primary" : ""}`}
+                  onClick={() => setRoleSelId(rv.id)}
+                  title={`${rv.role_code} · ${rv.user_count} 人`}
+                >
+                  {rv.role_name}
+                </button>
+              ))}
             {hasPerm("iam:role:view") && (
               <button
                 type="button"
@@ -401,20 +396,25 @@ export const ModuleHubModule: React.FC<{
           <div className="card" style={{ padding: 36, textAlign: "center", color: "#64748B", fontSize: 13 }}>
             暂无角色数据，请先在「权限与组织中心」初始化角色。
           </div>
+        ) : enabledModules.length === 0 ? (
+          <div className="card" style={{ padding: 36, textAlign: "center", color: "#64748B", fontSize: 13 }}>
+            当前医院暂未开通任何功能模块。
+          </div>
         ) : (
           <>
             <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, color: "#475569" }}>
               <span className="pill pill-blue">{curRole.role_name}</span>
               <span style={{ fontFamily: "ui-monospace, monospace", color: "#64748B" }}>{curRole.role_code}</span>
-              <span className="pill pill-green">可见模块 {visibleCount} / {modules.length}</span>
+              <span className="pill pill-green">
+                可见模块 {visibleCount} / {enabledModules.length}
+              </span>
               <span className="pill pill-gray">绑定用户 {curRole.user_count} 人</span>
               <span className="pill pill-gray">已授权节点 {isSuperRole ? "全部(内置)" : roleMenuIds.size}</span>
             </div>
 
             <div className="va-hub-grid-3">
-              {modules.map((m) => {
-                const hasAuth = authorizedMods.has(m.module_id);
-                const visible = hasAuth && m.enabled;
+              {enabledModules.map((m) => {
+                const visible = authorizedMods.has(m.module_id);
                 return (
                   <div
                     key={m.module_id}
@@ -430,7 +430,7 @@ export const ModuleHubModule: React.FC<{
                         </div>
                       </div>
                       <span className={`pill ${visible ? "pill-green" : "pill-gray"}`}>
-                        {!m.enabled ? "模块已停用" : visible ? "已授权可见" : "未授权"}
+                        {visible ? "已授权可见" : "未授权"}
                       </span>
                     </div>
                   </div>
@@ -450,6 +450,11 @@ export const ModuleHubModule: React.FC<{
       ? "AI 模式：内网增强"
       : "AI 模式：纯规则独立";
 
+  const bizCards = byDomain("biz");
+  const knowledgeCards = byDomain("knowledge");
+  const infraCards = byDomain("infra");
+  const totalVisibleEnabled = bizCards.length + knowledgeCards.length + infraCards.length;
+
   return (
     <div className="va-hub">
       {/* Hero Control Strip */}
@@ -460,14 +465,14 @@ export const ModuleHubModule: React.FC<{
               模块管理中心
             </div>
             <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 2 }}>
-              按业务边界独立启停 · 跨模块插槽自动降级 · 零干扰运行
+              当前医院已开通功能工作区 · 按院区独立配置 · 跨模块插槽自动协同
             </div>
           </div>
           <div style={{ height: 28, width: 1, background: "#E6EAF2" }} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <span className="pill pill-green">
               <span className="va-dot-green" />
-              已开启 {overview?.enabled_count ?? 9} / {overview?.total_count ?? 9}
+              已开通 {totalVisibleEnabled} 项功能
             </span>
             <span className={`pill ${overview?.effective_ai_mode === "disabled" ? "pill-gray" : "pill-amber"}`}>
               {aiModeLabel}
@@ -484,87 +489,74 @@ export const ModuleHubModule: React.FC<{
           </div>
         </div>
 
-        <div className="va-dep-strip">
-          <span style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>运行依赖链</span>
-          <span className="pill pill-gray" style={{ fontSize: 11, padding: "2px 8px" }}>数据枢纽</span>
-          <span style={{ color: "#94A3B8" }}>→</span>
-          <span className="pill pill-purple" style={{ fontSize: 11, padding: "2px 8px" }}>贯标 · 规则 · Wiki</span>
-          <span style={{ color: "#94A3B8" }}>→</span>
-          <span className="pill pill-blue" style={{ fontSize: 11, padding: "2px 8px" }}>合规智审</span>
-          <span style={{ color: "#94A3B8" }}>→</span>
-          <span className="pill" style={{ fontSize: 11, padding: "2px 8px", background: "#F0F9FF", color: "#0369A1" }}>态势飞检</span>
-          <span style={{ width: 1, height: 14, background: "#CBD5E1" }} />
-          <span className="pill pill-amber" style={{ fontSize: 11, padding: "2px 8px" }}>
-            <Plug size={10} /> AI 全站插槽
-          </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className="va-dep-strip">
+            <span style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>运行依赖链</span>
+            <span className="pill pill-gray" style={{ fontSize: 11, padding: "2px 8px" }}>数据枢纽</span>
+            <span style={{ color: "#94A3B8" }}>→</span>
+            <span className="pill pill-purple" style={{ fontSize: 11, padding: "2px 8px" }}>贯标 · 规则 · Wiki</span>
+            <span style={{ color: "#94A3B8" }}>→</span>
+            <span className="pill pill-blue" style={{ fontSize: 11, padding: "2px 8px" }}>合规智审</span>
+            <span style={{ color: "#94A3B8" }}>→</span>
+            <span className="pill" style={{ fontSize: 11, padding: "2px 8px", background: "#F0F9FF", color: "#0369A1" }}>
+              态势飞检
+            </span>
+            {enabled.ai_hub && (
+              <>
+                <span style={{ width: 1, height: 14, background: "#CBD5E1" }} />
+                <span className="pill pill-amber" style={{ fontSize: 11, padding: "2px 8px" }}>
+                  <Plug size={10} /> AI 全站插槽
+                </span>
+              </>
+            )}
+          </div>
+          {isPrimaryAdmin && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => onNavigate({ tab: "iam", subTab: "orgs" })}
+              title="前往权限与组织中心，按医院单独配置已开通功能"
+            >
+              <Settings2 size={13} /> 配置各院功能
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Presets Strip */}
-      {canPreset && (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-          <div style={{ fontSize: 12.5, color: "#64748B" }}>快速切换医院交付预设：</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {((overview?.presets && overview.presets.length > 0) ? overview.presets : FALLBACK_PRESETS).map((p) => {
-              const active = overview?.active_preset === p.preset_code;
-              return (
-                <button
-                  key={p.preset_code}
-                  type="button"
-                  className={`btn btn-sm ${active ? "btn-primary" : ""}`}
-                  onClick={() => void applyPreset(p.preset_code)}
-                  title={p.description}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
+      {totalVisibleEnabled === 0 && (
+        <div className="card" style={{ padding: 48, textAlign: "center", color: "#64748B", fontSize: 13.5 }}>
+          当前医院暂未开通可访问的功能模块，请联系牵头总院管理员在「权限与组织中心 → 医共体医院」中进行配置。
         </div>
       )}
 
       {/* Domain 1: Business Operations */}
-      <section>
-        <div className="va-domain-label" style={{ "--d-color": "#2563EB" } as React.CSSProperties}>
-          业务运营域 <span style={{ fontWeight: 500, color: "#94A3B8" }}>· 面向院领导、医保办与临床医生</span>
-        </div>
-        <div className="va-hub-grid-2">{byDomain("biz").map(renderCard)}</div>
-      </section>
+      {bizCards.length > 0 && (
+        <section>
+          <div className="va-domain-label" style={{ "--d-color": "#2563EB" } as React.CSSProperties}>
+            业务运营域 <span style={{ fontWeight: 500, color: "#94A3B8" }}>· 面向院领导、医保办与临床医生</span>
+          </div>
+          <div className="va-hub-grid-2">{bizCards.map(renderCard)}</div>
+        </section>
+      )}
 
       {/* Domain 2: Rules & Knowledge */}
-      <section>
-        <div className="va-domain-label" style={{ "--d-color": "#4F46E5" } as React.CSSProperties}>
-          规则与知识域 <span style={{ fontWeight: 500, color: "#94A3B8" }}>· 面向规则师、药师与物价编码员</span>
-        </div>
-        <div className="va-hub-grid-3">{byDomain("knowledge").map(renderCard)}</div>
-      </section>
+      {knowledgeCards.length > 0 && (
+        <section>
+          <div className="va-domain-label" style={{ "--d-color": "#4F46E5" } as React.CSSProperties}>
+            规则与知识域 <span style={{ fontWeight: 500, color: "#94A3B8" }}>· 面向规则师、药师与物价编码员</span>
+          </div>
+          <div className="va-hub-grid-3">{knowledgeCards.map(renderCard)}</div>
+        </section>
+      )}
 
-      {/* Domain 3: IT & AI Infra (2x2 grid for 4 cards) */}
-      {byDomain("infra").length > 0 && (
+      {/* Domain 3: IT & AI Infra */}
+      {infraCards.length > 0 && (
         <section>
           <div className="va-domain-label" style={{ "--d-color": "#475569" } as React.CSSProperties}>
             IT 与智算底座域 <span style={{ fontWeight: 500, color: "#94A3B8" }}>· 面向信息科运维与系统安全管理员</span>
           </div>
-          <div className="va-hub-grid-2">{byDomain("infra").map(renderCard)}</div>
+          <div className="va-hub-grid-2">{infraCards.map(renderCard)}</div>
         </section>
-      )}
-
-      {/* Cascade Dependency Confirmation Modal */}
-      {conflict && (
-        <div className="modal-backdrop" onClick={() => setConflict(null)}>
-          <div className="modal-box" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>存在强依赖模块</h3>
-            <p style={{ margin: "0 0 18px", fontSize: 13, color: "#475569", lineHeight: 1.6 }}>
-              {conflict.message}
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" className="btn" onClick={() => setConflict(null)}>取消</button>
-              <button type="button" className="btn btn-primary" onClick={() => void confirmCascade()}>
-                确认级联执行
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

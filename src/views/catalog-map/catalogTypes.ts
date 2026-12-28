@@ -364,6 +364,11 @@ export interface ItemGroupHeader {
   effective_from: string;
   effective_to: string;
   is_active: boolean;
+  rule_tier?: string;
+  rule_tier_label?: string;
+  region_pack?: string | null;
+  region_pack_name?: string | null;
+  overrides_group_key?: string | null;
   sample_members: Array<{ item_code: string; item_name: string }>;
 }
 

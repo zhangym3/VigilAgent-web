@@ -4,6 +4,8 @@ import { ApiError, apiFetch } from "../../lib/api";
 import { useModules } from "../../shell/ModuleContext";
 import { NavTarget } from "../../shell/moduleRegistry";
 import { AiConfigCenter } from "../../views/ai-config/AiConfigCenter";
+import { OcrServiceConfigCard } from "../../views/ai-config/OcrServiceConfigCard";
+import { PiiGovernanceView } from "./PiiGovernanceView";
 
 const SUBTAB_TO_AI: Record<string, "mode" | "llm" | "embed" | "rerank"> = {
   overview: "mode",
@@ -26,6 +28,7 @@ interface AiCfgResp {
   vector_index_state: string;
   active_embed_model?: string | null;
   active_vector_dim?: number | null;
+  ocr_service_url?: string | null;
 }
 
 interface RouteResp {
@@ -204,9 +207,20 @@ export const AiSecurityModule: React.FC<{
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#92400E", fontWeight: 800, fontSize: 13 }}>
           <Lock size={14} /> PII 出站脱敏网关 · {isOnlineLocked ? "已强制锁定（公网模式 403 不可关闭）" : effDeid ? "已开启（内网可逆脱敏）" : "未开启（内网模式）"}
         </span>
-        <span className={isActive ? "va-pill va-pill-emerald" : "va-pill va-pill-slate"} style={{ fontSize: 11 }}>
-          {isActive ? "零明文出站 · 自动还原" : "内网直连"}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span className={isActive ? "va-pill va-pill-emerald" : "va-pill va-pill-slate"} style={{ fontSize: 11 }}>
+            {isActive ? "零明文出站 · 自动还原" : "内网直连"}
+          </span>
+          {onNavigate && (
+            <button
+              type="button"
+              className="va-btn va-btn-sm"
+              onClick={() => onNavigate({ tab: "ai_hub", subTab: "pii" })}
+            >
+              设置与审计 →
+            </button>
+          )}
+        </div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: 8 }}>
         {PII_RULES.map((rule) => (
@@ -323,6 +337,16 @@ export const AiSecurityModule: React.FC<{
 
         {/* Row 2: Real 4-Rule PII Outbound De-identification Gateway */}
         {piiBannerCard}
+
+        {/* Row 2.5: Remote OCR Service URL Configuration (Independent of AI Mode) */}
+        <OcrServiceConfigCard
+          compact
+          ocrServiceUrl={cfg?.ocr_service_url ?? gov.ocr_service_url ?? null}
+          onSaved={() => {
+            void loadOverview();
+            void refreshGov();
+          }}
+        />
 
         {/* Row 3: 7-Scene Routing Table | Milvus 3.0.5 Blue-Green Ring */}
         <div style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: 14, alignItems: "stretch", flex: 1, minHeight: 0 }}>
@@ -463,9 +487,20 @@ export const AiSecurityModule: React.FC<{
     );
   }
 
+  if (subTab === "pii") {
+    return (
+      <PiiGovernanceView
+        onGovChange={() => {
+          void refreshGov();
+          void refreshAll();
+          void loadOverview();
+        }}
+      />
+    );
+  }
+
   return (
     <div className={subTab === "routes" ? "va-page-fill va-page-fill-locked" : "va-page-fill"}>
-      {subTab === "pii" && piiBannerCard}
       <AiConfigCenter
         hideChrome
         externalTab={SUBTAB_TO_AI[subTab] || "mode"}

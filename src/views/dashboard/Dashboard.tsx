@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Download, Info, RefreshCw } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { GovernanceBanner, NavTarget } from "../../layout/AppShell";
+import { useAuth } from "../../shell/AuthContext";
 import { APPROVAL_CATEGORIES } from "../audit-workbench/auditTypes";
+import { ConsortiumOverviewPanel } from "./ConsortiumOverviewPanel";
 import { KpiStrip } from "./KpiStrip";
 import { DashboardData, DeptOption, RangeOption, fmtMoney } from "./dashboardTypes";
 
@@ -42,6 +44,7 @@ export const Dashboard: React.FC<{
   gov?: GovernanceBanner;
   onNavigate: (target: NavTarget) => void;
 }> = ({ onNavigate }) => {
+  const { activeOrgId, isConsortiumAggregate, canViewAll, accessibleOrgs, switchActiveOrg } = useAuth();
   const [rangeDays, setRangeDays] = useState<RangeOption>(30);
   const [visitType, setVisitType] = useState<"" | "10" | "20">("");
   const [deptCode, setDeptCode] = useState("");
@@ -63,16 +66,18 @@ export const Dashboard: React.FC<{
   const [chartH, setChartH] = useState(250);
 
   useEffect(() => {
+    if (isConsortiumAggregate) return;
     void apiFetch<DeptOption[]>("/api/v1/audit/depts?scope=all")
       .then((rows) => setDepts(rows || []))
       .catch(() => setDepts([]));
     void apiFetch<{ categories?: Array<{ key: string; label: string; color: string; pending_count: number; overdue_count: number }> }>("/api/v1/approvals/inbox?page_size=1")
       .then((res) => setApprovalCats(res?.categories || []))
       .catch(() => setApprovalCats([]));
-  }, []);
+  }, [activeOrgId, isConsortiumAggregate]);
 
   const loadDashboard = useCallback(
     async (forceRefresh = false) => {
+      if (isConsortiumAggregate) return;
       setLoading(true);
       setErr("");
       try {
@@ -96,7 +101,7 @@ export const Dashboard: React.FC<{
         setLoading(false);
       }
     },
-    [rangeDays, visitType, deptCode, excludeSelfPayNotice, onlyOpen]
+    [rangeDays, visitType, deptCode, excludeSelfPayNotice, onlyOpen, activeOrgId, isConsortiumAggregate]
   );
 
   useEffect(() => {
@@ -226,6 +231,18 @@ export const Dashboard: React.FC<{
     URL.revokeObjectURL(url);
   };
 
+  if (isConsortiumAggregate) {
+    return (
+      <div className="va-page-fill">
+        <ConsortiumOverviewPanel
+          rangeDays={rangeDays}
+          onRangeDaysChange={setRangeDays}
+          onNavigate={onNavigate}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="va-page-fill">
       {/* Row 0: Single-Row v5 Filter Bar */}
@@ -336,6 +353,16 @@ export const Dashboard: React.FC<{
           <button type="button" className="va-btn va-btn-sm" onClick={exportReport}>
             <Download size={13} /> 导出报告
           </button>
+          {canViewAll && accessibleOrgs.length > 1 && (
+            <button
+              type="button"
+              className="va-btn va-btn-sm"
+              style={{ borderColor: "#7DD3FC", background: "#F0F9FF", color: "#0369A1", fontWeight: 700 }}
+              onClick={() => void switchActiveOrg("ALL")}
+            >
+              医共体全局对比
+            </button>
+          )}
         </div>
       </div>
 

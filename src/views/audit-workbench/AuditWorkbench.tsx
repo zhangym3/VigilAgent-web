@@ -19,6 +19,9 @@ import {
   SelfPayComparisonRow,
   SelfPayRevertToInsurResponse,
   VerifyFindingsResponse,
+  HisSyncSummary,
+  formatHisSyncBadge,
+  humanizeVerifyMessage,
   WorkbenchData,
   WorkbenchFinding,
   WorkbenchSceneMode,
@@ -176,6 +179,19 @@ export const AuditWorkbench: React.FC<{
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("rule");
   const [drawerFinding, setDrawerFinding] = useState<WorkbenchFinding | null>(null);
+  const [drawerFocusPulse, setDrawerFocusPulse] = useState(0);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 1280px)").matches : false
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1280px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrowViewport(e.matches);
+    setIsNarrowViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Modals
   const [showSpecialModal, setShowSpecialModal] = useState(false);
@@ -882,6 +898,7 @@ export const AuditWorkbench: React.FC<{
         latency_ms: number;
         diagnostics?: {
           zero_hit_summary?: string;
+          his_sync_summary?: HisSyncSummary;
           his_delta_sync?: {
             live?: boolean;
             inserted?: number;
@@ -902,12 +919,15 @@ export const AuditWorkbench: React.FC<{
         if (Number(ds.written_off || 0) > 0) deltaParts.push(`销账 ${ds.written_off} 条`);
       }
       const deltaHint = deltaParts.length > 0 ? ` · HIS增量：${deltaParts.join(" / ")}` : "";
+      const syncHint = re.diagnostics?.his_sync_summary
+        ? ` · ${formatHisSyncBadge(Boolean(re.diagnostics.his_sync_summary.charges_live || re.diagnostics.his_sync_summary.diagnoses_live), re.diagnostics.his_sync_summary)}`
+        : "";
       if (re.decision === "no_charge_items") {
         setToast("未获取到在院费用明细，已阻止空放行。请先通过「费用同步 / + 转入」同步费用。");
       } else if (reScene === "pre_discharge") {
-        setToast(`预出院校验完成 (${re.latency_ms}ms)：命中 ${re.rule_hit_count} 条，结论=${re.decision}，放行=${String(re.can_discharge)}${deltaHint}${diagHint}`);
+        setToast(`预出院校验完成 (${re.latency_ms}ms)：命中 ${re.rule_hit_count} 条，结论=${re.decision}，放行=${String(re.can_discharge)}${deltaHint}${syncHint}${diagHint}`);
       } else {
-        setToast(`在院监测校验完成 (${re.latency_ms}ms)：命中 ${re.rule_hit_count} 条，结论=${re.decision}${deltaHint}${diagHint}`);
+        setToast(`在院监测校验完成 (${re.latency_ms}ms)：命中 ${re.rule_hit_count} 条，结论=${re.decision}${deltaHint}${syncHint}${diagHint}`);
       }
       await loadWorkbench(wb.encounter.id);
       await loadQueue(wb.encounter.id, { refreshWorkbench: false });
@@ -960,12 +980,13 @@ export const AuditWorkbench: React.FC<{
         if (reScene === "pre_discharge" && res.can_discharge !== null) {
           extras.push(`放行门禁：${res.can_discharge ? "准予放行" : "仍阻断"}`);
         }
-        extras.push(res.his_live ? "HIS实时核验" : "本地核验（HIS未连接）");
+        extras.push(formatHisSyncBadge(res.his_live, res.his_sync_summary));
         const suffix = extras.length > 0 ? ` · ${extras.join(" · ")}` : "";
+        const displayMsg = humanizeVerifyMessage(res.message);
         if (res.outcome === "still_violating") {
-          setErr(`${res.message}${suffix}`);
+          setErr(`${displayMsg}${suffix}`);
         } else {
-          setToast(`${res.message}${suffix}`);
+          setToast(`${displayMsg}${suffix}`);
         }
         await loadWorkbench(wb.encounter.id);
         await loadQueue(wb.encounter.id, { refreshWorkbench: false });
@@ -1506,7 +1527,7 @@ export const AuditWorkbench: React.FC<{
   };
 
   return (
-    <div className={`va-audit-grid ${queueCollapsed ? "queue-collapsed" : ""} ${!drawerOpen ? "drawer-closed" : ""}`}>
+    <div className={`va-audit-grid ${queueCollapsed ? "queue-collapsed" : ""} ${!drawerOpen || isNarrowViewport ? "drawer-closed" : ""}`}>
       <PatientQueuePanel
         role={role}
         collapsed={queueCollapsed}
@@ -1707,6 +1728,7 @@ export const AuditWorkbench: React.FC<{
           setDrawerFinding(f);
           setDrawerTab(tab);
           setDrawerOpen(true);
+          setDrawerFocusPulse((n) => n + 1);
         }}
         onConfirmSelfPayNotices={(items) => void confirmSelfPayNotices(items)}
         onExportCsv={exportCsv}
@@ -1727,7 +1749,8 @@ export const AuditWorkbench: React.FC<{
       {drawerOpen && (
       <EvidenceDrawer
         open
-        docked
+        docked={!isNarrowViewport}
+        focusPulseKey={drawerFocusPulse}
         tab={drawerTab}
         onTabChange={setDrawerTab}
         wb={wb}

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { BookOpen, CheckCircle2, Download, Paperclip, RotateCcw, Sparkles, Trash2, X, XCircle } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { BookOpen, ChevronDown, ChevronRight, Download, Paperclip, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { ExtensionSlot } from "../../shell/ExtensionSlot";
 import { formatLocalDateTime } from "../../lib/datetime";
 import {
@@ -17,12 +17,20 @@ import {
   summarizeEvalTrace,
   summarizeViolationAmountBasis,
 } from "./auditTypes";
+import { EvalTraceChecklist } from "./EvalTraceChecklist";
+import {
+  buildWorkbenchIfaceModel,
+  getIfaceGateTitle,
+  groupPassedItems,
+  isIfaceGateFinding,
+} from "./ifaceGateHelper";
 
 export type DrawerTab = "rule" | "emr" | "insur";
 
 interface EvidenceDrawerProps {
   open: boolean;
   docked?: boolean;
+  focusPulseKey?: number;
   tab: DrawerTab;
   onTabChange: (t: DrawerTab) => void;
   wb: WorkbenchData | null;
@@ -50,6 +58,7 @@ interface EvidenceDrawerProps {
 export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   open,
   docked = false,
+  focusPulseKey = 0,
   tab,
   onTabChange,
   wb,
@@ -74,10 +83,29 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   onRevokeSpecial,
 }) => {
   const [expandedDocIds, setExpandedDocIds] = useState<Record<number, boolean>>({});
+  const [gateFilter, setGateFilter] = useState<"all" | "block" | "warn" | "passed">("all");
+  const [gateExpandedGroups, setGateExpandedGroups] = useState<Record<string, boolean>>({});
+  const [gateExpandedDates, setGateExpandedDates] = useState<Record<string, boolean>>({});
+  const [gateShowAllDates, setGateShowAllDates] = useState<Record<string, boolean>>({});
+  const [gateExpandedTraces, setGateExpandedTraces] = useState<Record<string, boolean>>({});
+  const [gatePassedOpen, setGatePassedOpen] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const currentEncId = wb?.encounter.id ?? null;
+  const activeFindingId = finding?.id ?? wb?.findings[0]?.id ?? null;
   useEffect(() => {
     setExpandedDocIds({});
   }, [currentEncId]);
+  useEffect(() => {
+    setGateFilter("all");
+    setGateExpandedGroups({});
+    setGateExpandedDates({});
+    setGateShowAllDates({});
+    setGateExpandedTraces({});
+    setGatePassedOpen(false);
+  }, [currentEncId, activeFindingId]);
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [focusPulseKey, activeFindingId]);
   if (!docked && (!open || !wb)) return null;
   if (docked && !wb) {
     return (
@@ -118,7 +146,24 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   }
   const emrDocs = wb!.emr_documents || [];
   const f = finding || wb!.findings[0] || null;
-  const amtBasis = f ? summarizeViolationAmountBasis(f, wb?.charges) : null;
+  const isIface = isIfaceGateFinding(f);
+  const ifaceModel = isIface && f ? buildWorkbenchIfaceModel(f, wb?.encounter) : null;
+  const ifacePassedGrouped = ifaceModel ? groupPassedItems(ifaceModel.passedItems) : [];
+  const ifaceFilteredGroups = ifaceModel
+    ? gateFilter === "passed"
+      ? []
+      : ifaceModel.groups
+          .map((g) => ({
+            ...g,
+            items: g.items.filter((it) => {
+              if (gateFilter === "block") return it.severity === "block";
+              if (gateFilter === "warn") return it.severity === "warn";
+              return true;
+            }),
+          }))
+          .filter((g) => g.items.length > 0)
+    : [];
+  const amtBasis = f && !isIface ? summarizeViolationAmountBasis(f, wb?.charges) : null;
   const diagEntries =
     wb!.encounter.diag_entries && wb!.encounter.diag_entries.length > 0
       ? wb!.encounter.diag_entries
@@ -207,7 +252,33 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
               <span className={`pill ${meta.cls}`} style={{ fontSize: 11 }}>
                 {meta.label}
               </span>
-              {f?.rule_code && (
+              {isIface && f?.item_code && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontFamily: "ui-monospace, Consolas, monospace",
+                    background: "#F1F5F9",
+                    color: "#475569",
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                    border: "1px solid #E2E8F0",
+                    fontWeight: 600,
+                  }}
+                >
+                  {f.item_code}
+                </span>
+              )}
+              {isIface && ifaceModel && !f?.is_written_off && ifaceModel.blockCount > 0 && (
+                <span className="pill pill-red tabular" style={{ fontSize: 10.5, padding: "1px 6px" }}>
+                  阻断 {ifaceModel.blockCount} 项
+                </span>
+              )}
+              {isIface && ifaceModel && !f?.is_written_off && ifaceModel.warnCount > 0 && (
+                <span className="pill pill-amber tabular" style={{ fontSize: 10.5, padding: "1px 6px" }}>
+                  警示 {ifaceModel.warnCount} 项
+                </span>
+              )}
+              {!isIface && f?.rule_code && (
                 <span style={{ fontSize: 11.5, color: "#2563EB", fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>
                   {f.rule_code}
                 </span>
@@ -219,25 +290,28 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
               )}
             </div>
             <div style={{ fontSize: 14, fontWeight: 800, marginTop: 5, color: "var(--text-main)" }}>
-              {f ? `证据溯源 · ${f.item_name || f.item_code || "医嘱项目"}` : `${wb!.encounter.patient_name_masked || "患者"} · 证据与特批`}
+              {f
+                ? isIface
+                  ? `门禁明细 · ${getIfaceGateTitle(f)}`
+                  : `证据溯源 · ${f.item_name || f.item_code || "医嘱项目"}`
+                : `${wb!.encounter.patient_name_masked || "患者"} · 证据与特批`}
             </div>
             {f?.rule_name && (
               <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                {isIface && f.rule_code ? `[${f.rule_code}] ` : ""}
                 {f.rule_name}
               </div>
             )}
           </div>
-          {!docked && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: "4px 6px", flexShrink: 0 }}
-              onClick={onClose}
-              aria-label="关闭抽屉"
-            >
-              <X size={14} />
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ padding: "4px 6px", flexShrink: 0 }}
+            onClick={onClose}
+            aria-label="关闭抽屉"
+          >
+            <X size={14} />
+          </button>
         </div>
 
         {/* Drawer Tabs */}
@@ -271,8 +345,633 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
         </div>
 
         {/* Body */}
-        <div style={{ flex: 1, overflowY: "auto", padding: 14, display: "flex", flexDirection: "column", gap: 11, fontSize: 12.5 }}>
-          {tab === "rule" && (
+        <div ref={bodyRef} style={{ flex: 1, overflowY: "auto", padding: 14, display: "flex", flexDirection: "column", gap: 11, fontSize: 12.5 }}>
+          {tab === "rule" && isIface && ifaceModel && f ? (
+            <>
+              {/* ① 门禁总览卡 */}
+              <div
+                style={{
+                  padding: "11px 12px",
+                  borderRadius: 10,
+                  background: f.is_written_off
+                    ? "#ECFDF5"
+                    : ifaceModel.statusKind === "block"
+                      ? "#FEF2F2"
+                      : "#FFFBEB",
+                  border: `1.5px solid ${
+                    f.is_written_off
+                      ? "#A7F3D0"
+                      : ifaceModel.statusKind === "block"
+                        ? "#FECACA"
+                        : "#FDE68A"
+                  }`,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: 800,
+                      color: f.is_written_off
+                        ? "#065F46"
+                        : ifaceModel.statusKind === "block"
+                          ? "#991B1B"
+                          : "#92400E",
+                    }}
+                  >
+                    {f.is_written_off ? "✓ 已核销放行" : ifaceModel.statusLabel}
+                  </div>
+                  {f.rule_code && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontFamily: "ui-monospace, Consolas, monospace",
+                        fontWeight: 700,
+                        color: "#334155",
+                        background: "rgba(255,255,255,0.8)",
+                        border: "1px solid #E2E8F0",
+                        borderRadius: 5,
+                        padding: "1px 6px",
+                      }}
+                    >
+                      {f.rule_code}
+                    </span>
+                  )}
+                </div>
+                {ifaceModel.period && (
+                  <div style={{ fontSize: 11.5, color: "#475569", display: "flex", flexDirection: "column", gap: 3 }}>
+                    <div className="tabular">
+                      住院周期：{ifaceModel.period.admit || "—"} → {ifaceModel.period.out || "在院中"}
+                      {ifaceModel.period.days !== null ? `（住院 ${ifaceModel.period.days} 日）` : ""}
+                    </div>
+                    {ifaceModel.period.warnHint && (
+                      <div style={{ color: "#B45309", fontWeight: 600 }}>⚠ {ifaceModel.period.warnHint}</div>
+                    )}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {(
+                    [
+                      { key: "all", label: `全部 (${ifaceModel.allItems.length})`, show: true, activeBg: "#0F172A", activeBorder: "#0F172A" },
+                      { key: "block", label: `阻断 (${ifaceModel.blockCount})`, show: ifaceModel.blockCount > 0, activeBg: "#DC2626", activeBorder: "#DC2626" },
+                      { key: "warn", label: `警示 (${ifaceModel.warnCount})`, show: ifaceModel.warnCount > 0, activeBg: "#D97706", activeBorder: "#D97706" },
+                      { key: "passed", label: `已通过 (${ifaceModel.passedItems.length})`, show: ifaceModel.passedItems.length > 0, activeBg: "#059669", activeBorder: "#059669" },
+                    ] as const
+                  )
+                    .filter((x) => x.show)
+                    .map((pl) => {
+                      const active = gateFilter === pl.key;
+                      return (
+                        <button
+                          key={pl.key}
+                          type="button"
+                          className="tabular"
+                          onClick={() => {
+                            setGateFilter(pl.key);
+                            if (pl.key === "passed") setGatePassedOpen(true);
+                          }}
+                          style={{
+                            border: `1px solid ${active ? pl.activeBorder : "rgba(148,163,184,0.45)"}`,
+                            background: active ? pl.activeBg : "#FFFFFF",
+                            color: active ? "#FFFFFF" : "#334155",
+                            borderRadius: 999,
+                            padding: "2px 9px",
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {pl.label}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* ② 按门禁分类分组的异常明细卡片 */}
+              {gateFilter !== "passed" && (
+                ifaceFilteredGroups.length > 0 ? (
+                  ifaceFilteredGroups.map((grp) => {
+                    const isOpen = gateExpandedGroups[grp.id] !== false;
+                    return (
+                      <div
+                        key={grp.id}
+                        style={{
+                          border: "1px solid #E2E8F0",
+                          borderRadius: 10,
+                          overflow: "hidden",
+                          background: "#FFFFFF",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGateExpandedGroups((prev) => ({
+                              ...prev,
+                              [grp.id]: !isOpen,
+                            }))
+                          }
+                          style={{
+                            width: "100%",
+                            border: 0,
+                            borderBottom: isOpen ? "1px solid #E2E8F0" : "none",
+                            background: "#F8FAFC",
+                            padding: "9px 11px",
+                            textAlign: "left",
+                            cursor: "pointer",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 4,
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                              {isOpen ? <ChevronDown size={14} color="#64748B" /> : <ChevronRight size={14} color="#64748B" />}
+                              <strong style={{ fontSize: 12.5, color: "#0F172A" }}>{grp.title}</strong>
+                              <span
+                                className={`pill ${grp.severity === "block" ? "pill-red" : "pill-amber"} tabular`}
+                                style={{ fontSize: 10.5, padding: "1px 6px" }}
+                              >
+                                {grp.items.length} 项
+                              </span>
+                            </div>
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 600,
+                                color: grp.actionKind === "workbench" ? "#1D4ED8" : "#B45309",
+                                background: grp.actionKind === "workbench" ? "#EFF6FF" : "#FFFBEB",
+                                border: `1px solid ${grp.actionKind === "workbench" ? "#BFDBFE" : "#FDE68A"}`,
+                                borderRadius: 999,
+                                padding: "1px 7px",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {grp.actionLabel}
+                            </span>
+                          </div>
+                          {grp.desc && (
+                            <div style={{ fontSize: 11, color: "#64748B", paddingLeft: 19, lineHeight: 1.4 }}>
+                              {grp.desc}
+                            </div>
+                          )}
+                        </button>
+                        {isOpen && (
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            {grp.items.map((gi, giIdx) => {
+                              const isBlkItem = gi.severity === "block";
+                              const isTraceOpen = Boolean(gateExpandedTraces[gi.id]);
+                              return (
+                                <div
+                                  key={gi.id}
+                                  style={{
+                                    padding: "10px 11px",
+                                    borderTop: giIdx > 0 ? "1px solid #F1F5F9" : "none",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: 6,
+                                  }}
+                                >
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 6, flexWrap: "wrap" }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                                      <span
+                                        className={`pill ${isBlkItem ? "pill-red" : "pill-amber"}`}
+                                        style={{ fontSize: 10.5, padding: "1px 6px" }}
+                                      >
+                                        {isBlkItem ? "阻断" : "警示"}
+                                      </span>
+                                      <strong style={{ fontSize: 12.5, color: "#0F172A" }}>{gi.name}</strong>
+                                    </div>
+                                    {gi.actionTip && (
+                                      <span
+                                        style={{
+                                          fontSize: 10.5,
+                                          color: "#475569",
+                                          background: "#F1F5F9",
+                                          borderRadius: 999,
+                                          padding: "1px 7px",
+                                          whiteSpace: "nowrap",
+                                        }}
+                                      >
+                                        {gi.actionTip}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {gi.ranges.length > 0 ? (
+                                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                                        {gi.ranges.map((r, rIdx) => {
+                                          const dKey = `${gi.id}-${rIdx}`;
+                                          const isMulti = r.dates.length > 3;
+                                          const isDateOpen = Boolean(gateExpandedDates[dKey]);
+                                          const isAmber = r.tone === "amber";
+                                          return (
+                                            <span
+                                              key={dKey}
+                                              style={{
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: 4,
+                                                flexWrap: "wrap",
+                                                padding: "2px 8px",
+                                                borderRadius: 6,
+                                                fontSize: 11.5,
+                                                background: isAmber ? "#FFFBEB" : "#FEF2F2",
+                                                border: `1px solid ${isAmber ? "#FDE68A" : "#FECACA"}`,
+                                                color: isAmber ? "#92400E" : "#991B1B",
+                                              }}
+                                            >
+                                              <strong>{r.label}</strong>
+                                              <span className="tabular" style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
+                                                {r.start === r.end ? r.start : `${r.start} ~ ${r.end}`}
+                                              </span>
+                                              <span>
+                                                共 {r.count}
+                                                {r.unit}
+                                              </span>
+                                              {isMulti && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setGateExpandedDates((prev) => ({
+                                                      ...prev,
+                                                      [dKey]: !prev[dKey],
+                                                    }))
+                                                  }
+                                                  style={{
+                                                    border: 0,
+                                                    background: "transparent",
+                                                    padding: 0,
+                                                    color: "#2563EB",
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
+                                                    cursor: "pointer",
+                                                  }}
+                                                >
+                                                  {isDateOpen ? "收起 ▲" : `逐日 (${r.dates.length}) ▾`}
+                                                </button>
+                                              )}
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                      {gi.ranges.map((r, rIdx) => {
+                                        const dKey = `${gi.id}-${rIdx}`;
+                                        if (r.dates.length <= 3 || !gateExpandedDates[dKey]) return null;
+                                        const showAll = Boolean(gateShowAllDates[dKey]);
+                                        const shown = showAll ? r.dates : r.dates.slice(0, 24);
+                                        const remain = r.dates.length - shown.length;
+                                        const isAmber = r.tone === "amber";
+                                        return (
+                                          <div
+                                            key={`${dKey}-panel`}
+                                            style={{
+                                              padding: "8px 9px",
+                                              borderRadius: 6,
+                                              background: "#F8FAFC",
+                                              border: "1px solid #E2E8F0",
+                                              display: "flex",
+                                              flexDirection: "column",
+                                              gap: 6,
+                                            }}
+                                          >
+                                            <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                              {shown.map((dt) => (
+                                                <span
+                                                  key={dt}
+                                                  className="tabular"
+                                                  style={{
+                                                    padding: "1px 6px",
+                                                    borderRadius: 4,
+                                                    background: "#FFFFFF",
+                                                    border: `1px solid ${isAmber ? "#FDE68A" : "#FECACA"}`,
+                                                    color: isAmber ? "#B45309" : "#B91C1C",
+                                                    fontSize: 11,
+                                                    fontFamily: "ui-monospace, Consolas, monospace",
+                                                  }}
+                                                >
+                                                  {dt}
+                                                </span>
+                                              ))}
+                                            </div>
+                                            {remain > 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setGateShowAllDates((prev) => ({
+                                                    ...prev,
+                                                    [dKey]: true,
+                                                  }))
+                                                }
+                                                style={{
+                                                  alignSelf: "flex-start",
+                                                  border: 0,
+                                                  background: "transparent",
+                                                  padding: 0,
+                                                  fontSize: 11.5,
+                                                  fontWeight: 600,
+                                                  color: "#2563EB",
+                                                  cursor: "pointer",
+                                                }}
+                                              >
+                                                展开剩余 {remain} {r.unit}（共 {r.dates.length} {r.unit}）▾
+                                              </button>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                      {gi.extraNotes && gi.extraNotes.length > 0 && (
+                                        <div style={{ fontSize: 11.5, color: "#475569", lineHeight: 1.5 }}>
+                                          {gi.extraNotes.join("；")}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div style={{ fontSize: 12, color: "#334155", lineHeight: 1.5 }}>
+                                      {gi.summary}
+                                    </div>
+                                  )}
+
+                                  {gi.exemptionNote && (
+                                    <div style={{ fontSize: 11.5, color: "#475569", lineHeight: 1.45 }}>
+                                      <strong>豁免说明：</strong>
+                                      {gi.exemptionNote}
+                                    </div>
+                                  )}
+                                  {gi.tipCallout && (
+                                    <div
+                                      style={{
+                                        padding: "6px 9px",
+                                        borderRadius: 6,
+                                        background: "#FFFBEB",
+                                        border: "1px solid #FDE68A",
+                                        color: "#78350F",
+                                        fontSize: 11.5,
+                                        lineHeight: 1.45,
+                                      }}
+                                    >
+                                      {gi.tipCallout}
+                                    </div>
+                                  )}
+                                  {gi.rawTrace && (
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setGateExpandedTraces((prev) => ({
+                                            ...prev,
+                                            [gi.id]: !prev[gi.id],
+                                          }))
+                                        }
+                                        style={{
+                                          border: 0,
+                                          background: "transparent",
+                                          padding: 0,
+                                          color: "#4F46E5",
+                                          fontSize: 11.5,
+                                          fontWeight: 600,
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        {isTraceOpen ? "收起判定轨迹 ▲" : "查看判定轨迹 ▾"}
+                                      </button>
+                                      {isTraceOpen && (
+                                        <div
+                                          style={{
+                                            marginTop: 5,
+                                            padding: "6px 8px",
+                                            borderRadius: 6,
+                                            background: "#F8FAFC",
+                                            border: "1px solid #E2E8F0",
+                                            fontSize: 11,
+                                            fontFamily: "ui-monospace, Consolas, monospace",
+                                            color: "#475569",
+                                            wordBreak: "break-word",
+                                            lineHeight: 1.5,
+                                          }}
+                                        >
+                                          {gi.rawTrace}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div style={{ padding: 12, borderRadius: 8, background: "#F8FAFC", color: "#64748B", fontSize: 12 }}>
+                    当前筛选条件下无门禁异常项。
+                  </div>
+                )
+              )}
+
+              {/* ③ 已通过校验项（可折叠分组面板） */}
+              {ifaceModel.passedItems.length > 0 && (
+                <div
+                  style={{
+                    border: "1px solid #A7F3D0",
+                    borderRadius: 10,
+                    overflow: "hidden",
+                    background: "#ECFDF5",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (gateFilter === "passed") {
+                        setGateFilter("all");
+                        setGatePassedOpen(false);
+                      } else {
+                        setGatePassedOpen((v) => !v);
+                      }
+                    }}
+                    style={{
+                      width: "100%",
+                      border: 0,
+                      background: "transparent",
+                      padding: "9px 11px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, color: "#065F46" }}>
+                        ✓ 已通过 {ifaceModel.passedItems.length} 项
+                      </div>
+                      <div style={{ fontSize: 11, color: "#047857", marginTop: 2 }}>
+                        {ifacePassedGrouped.map(([k, arr]) => `${k} ${arr.length} 项`).join("、")}
+                      </div>
+                    </div>
+                    <span style={{ fontSize: 11.5, fontWeight: 600, color: "#047857", whiteSpace: "nowrap" }}>
+                      {gatePassedOpen || gateFilter === "passed" ? "收起 ▲" : "展开查看 ▾"}
+                    </span>
+                  </button>
+                  {(gatePassedOpen || gateFilter === "passed") && (
+                    <div
+                      style={{
+                        borderTop: "1px solid #A7F3D0",
+                        padding: "9px 11px",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      {ifacePassedGrouped.map(([grpName, list]) => (
+                        <div key={grpName} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: "#065F46" }}>
+                            {grpName}（{list.length}）
+                          </span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                            {list.map((p, idx) => (
+                              <span
+                                key={`${grpName}-${idx}`}
+                                style={{
+                                  padding: "2px 7px",
+                                  borderRadius: 5,
+                                  background: "#FFFFFF",
+                                  border: "1px solid #A7F3D0",
+                                  color: "#065F46",
+                                  fontSize: 11,
+                                }}
+                              >
+                                ✓ {p.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ④ 政策依据与技术溯源（底部折叠区） */}
+              {(firstWikiPolicy || linkedWikiPageId) && (
+                <ExtensionSlot provider="wiki" hostLabel="临床合规智审" title="政策Wiki" onGoModuleHub={onOpenModuleHub}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontWeight: 700, fontSize: 12.5, color: "#065F46" }}>
+                      {firstWikiPolicy?.title || "关联政策条款溯源"}
+                    </span>
+                    {firstWikiPolicy?.authority_level ? (
+                      <span className="va-pill va-pill-emerald" style={{ fontSize: 10, padding: "1px 6px" }}>
+                        L{firstWikiPolicy.authority_level}
+                      </span>
+                    ) : null}
+                  </div>
+                  {(firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint) && (
+                    <div style={{ fontSize: 11.5, color: "#047857", lineHeight: 1.5 }}>
+                      {firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint}
+                    </div>
+                  )}
+                  {linkedWikiPageId && onOpenWiki && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWiki(linkedWikiPageId)}
+                      style={{
+                        alignSelf: "flex-start",
+                        border: 0,
+                        background: "transparent",
+                        color: "#047857",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        padding: 0,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <BookOpen size={12} /> 查看政策原文 →
+                    </button>
+                  )}
+                </ExtensionSlot>
+              )}
+
+              {f.insur_memo && (
+                <div
+                  style={{
+                    padding: "9px 11px",
+                    borderRadius: 8,
+                    background: "#EFF6FF",
+                    border: "1px solid #BFDBFE",
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: "#1D4ED8", marginBottom: 4 }}>物价项目内涵 / 医保说明</div>
+                  <div style={{ color: "#1E3A8A", lineHeight: 1.55, whiteSpace: "pre-wrap" }}>{f.insur_memo}</div>
+                </div>
+              )}
+
+              {f.rule_formula && (
+                <details
+                  style={{
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "#F5F3FF",
+                    border: "1px solid #DDD6FE",
+                  }}
+                >
+                  <summary style={{ cursor: "pointer", fontWeight: 600, color: "#6D28D9", fontSize: 12 }}>
+                    查看中文规则公式
+                  </summary>
+                  <code
+                    style={{
+                      display: "block",
+                      marginTop: 7,
+                      fontFamily: "monospace",
+                      color: "#4C1D95",
+                      fontSize: 11.5,
+                      lineHeight: 1.5,
+                      wordBreak: "break-word",
+                    }}
+                  >
+                    {f.rule_formula}
+                  </code>
+                </details>
+              )}
+
+              {f.eval_trace && Object.keys(f.eval_trace).length > 0 && (
+                <details
+                  style={{
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "#F8FAFC",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <summary style={{ cursor: "pointer", fontWeight: 600, color: "var(--text-sub)", fontSize: 12 }}>
+                    查看原始 eval_trace AST 结构
+                  </summary>
+                  <pre
+                    style={{
+                      marginTop: 8,
+                      fontSize: 11.5,
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      color: "#334155",
+                      maxHeight: 260,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {JSON.stringify(f.eval_trace, null, 2)}
+                  </pre>
+                </details>
+              )}
+            </>
+          ) : tab === "rule" && (
             <>
               {/* v5 Cross-Module Extension Slot: Policy Wiki */}
               <ExtensionSlot provider="wiki" hostLabel="临床合规智审" title="政策Wiki" onGoModuleHub={onOpenModuleHub}>
@@ -498,10 +1197,14 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     <span>{f?.rule_memo || "规则预警"}</span>
                   )}
                 </div>
-                <div>
-                  <span style={{ color: "var(--text-muted)" }}>规则说明：</span>
-                  <span>{f?.rule_memo || "暂无补充说明"}</span>
-                </div>
+                {f?.rule_memo &&
+                  f.rule_memo.trim() !== fullInterceptionReason.trim() &&
+                  f.rule_memo.trim() !== (f.rule_name || "").trim() && (
+                  <div>
+                    <span style={{ color: "var(--text-muted)" }}>规则说明：</span>
+                    <span>{f.rule_memo}</span>
+                  </div>
+                )}
                 {amtBasis?.detailText && (
                   <div>
                     <span style={{ color: "var(--text-muted)" }}>金额计算依据：</span>
@@ -553,40 +1256,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
               )}
 
               <div style={{ fontWeight: 700, color: "var(--text-main)" }}>中文条件核验清单</div>
-              {traceSummary && traceSummary.checks.length > 0 ? (
-                traceSummary.checks.map((ck, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      background: ck.ok ? "#ecfdf5" : "#fef2f2",
-                      border: `1px solid ${ck.ok ? "#a7f3d0" : "#fecaca"}`,
-                      display: "flex",
-                      gap: 8,
-                      alignItems: "flex-start",
-                    }}
-                  >
-                    {ck.ok ? (
-                      <CheckCircle2 size={15} style={{ color: "#059669", flexShrink: 0, marginTop: 1 }} />
-                    ) : (
-                      <XCircle size={15} style={{ color: "#dc2626", flexShrink: 0, marginTop: 1 }} />
-                    )}
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, color: "var(--text-main)" }}>{ck.label}</div>
-                      {ck.detail && (
-                        <div style={{ color: "var(--text-sub)", marginTop: 2, wordBreak: "break-word" }}>
-                          {ck.detail}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div style={{ padding: 12, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)" }}>
-                  暂无明细条件轨迹记录。
-                </div>
-              )}
+              <EvalTraceChecklist checks={traceSummary?.checks || []} />
 
               {f?.eval_trace && Object.keys(f.eval_trace).length > 0 && (
                 <details
@@ -621,7 +1291,51 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
 
           {tab === "emr" && (
             <>
-              {f && (() => {
+              {f && isIface ? (
+                <div
+                  style={{
+                    padding: 11,
+                    borderRadius: 10,
+                    background: "#f8fafc",
+                    border: "1px solid var(--border)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 5,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 700, color: "#0F172A" }}>门禁关联住院概况</span>
+                    {f.item_code && (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: "ui-monospace, Consolas, monospace",
+                          color: "#475569",
+                          background: "#FFFFFF",
+                          border: "1px solid #E2E8F0",
+                          borderRadius: 4,
+                          padding: "1px 6px",
+                        }}
+                      >
+                        {f.item_code}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ color: "#334155" }}>门禁：{getIfaceGateTitle(f)}</div>
+                  <div className="tabular" style={{ color: "var(--text-sub)" }}>
+                    住院周期：{formatLocalDateTime(wb!.encounter.admit_at, { empty: "—" })} →{" "}
+                    {wb!.encounter.discharge_at
+                      ? formatLocalDateTime(wb!.encounter.discharge_at, { empty: "在院中" })
+                      : "在院中"}
+                    {wb!.encounter.stay_days != null ? `（住院 ${wb!.encounter.stay_days} 日）` : ""}
+                  </div>
+                  <div style={{ color: "var(--text-sub)", display: "flex", gap: 10, flexWrap: "wrap" }}>
+                    <span>病例状态：{wb!.encounter.status || "—"}</span>
+                    <span>病历文书：{emrDocs.length} 份</span>
+                    <span>已抽事实：{wb!.emr_facts.length} 条</span>
+                  </div>
+                </div>
+              ) : f && (() => {
                 const poiEmr =
                   rawTrace?.pre_order_item && typeof rawTrace.pre_order_item === "object"
                     ? (rawTrace.pre_order_item as Record<string, unknown>)
@@ -810,7 +1524,48 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
 
           {tab === "insur" && (
             <>
-              {f && (
+              {f && isIface ? (
+                <>
+                  <div style={{ fontWeight: 700 }}>整案费用与门禁概览</div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    {[
+                      { label: "整案总费用", val: `¥${fmtMoney(wb!.budget?.total_amount ?? wb!.encounter.total_amount)}` },
+                      { label: "医保范围金额", val: `¥${fmtMoney(wb!.budget?.insur_scope_amount ?? "0")}` },
+                      { label: "自费金额", val: `¥${fmtMoney(wb!.budget?.self_pay_amount ?? "0")}` },
+                      {
+                        label: "未核销硬拦截",
+                        val: `${wb!.summary?.blocking_count ?? 0} 项`,
+                        color: (wb!.summary?.blocking_count ?? 0) > 0 ? "#DC2626" : "#059669",
+                      },
+                      {
+                        label: "事前拦截待处理",
+                        val: `${wb!.summary?.pre_order_open_count ?? 0} 条`,
+                        color: (wb!.summary?.pre_order_open_count ?? 0) > 0 ? "#6D28D9" : "#059669",
+                      },
+                      {
+                        label: "自费告知未签",
+                        val: `${wb!.self_pay_comparison?.unsigned_count ?? 0} 项`,
+                        color: (wb!.self_pay_comparison?.unsigned_count ?? 0) > 0 ? "#B45309" : "#059669",
+                      },
+                    ].map((cell) => (
+                      <div
+                        key={cell.label}
+                        style={{
+                          padding: 9,
+                          borderRadius: 8,
+                          background: "#f8fafc",
+                          border: "1px solid var(--border)",
+                        }}
+                      >
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{cell.label}</div>
+                        <div className="tabular" style={{ fontWeight: 700, marginTop: 2, color: cell.color || "#0F172A" }}>
+                          {cell.val}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : f && (
                 <>
                   <div style={{ fontWeight: 700 }}>医保费用拆解</div>
                   {amtBasis?.detailText && (
@@ -1359,15 +2114,17 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                 <>
               {!f.is_written_off && role === "auditor" && (
                 <>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ color: "#d97706", borderColor: "#fde68a" }}
-                    disabled={Boolean(busy)}
-                    onClick={() => onAction(f, "self_pay")}
-                  >
-                    转自费
-                  </button>
+                  {!isIface && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ color: "#d97706", borderColor: "#fde68a" }}
+                      disabled={Boolean(busy)}
+                      onClick={() => onAction(f, "self_pay")}
+                    >
+                      转自费
+                    </button>
+                  )}
                   {(apStatus === "appealing" || apStatus === "dept_approved") && (
                     <button
                       type="button"
@@ -1389,7 +2146,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                   </button>
                 </>
               )}
-              {!f.is_written_off && role === "doctor" && (
+              {!f.is_written_off && role === "doctor" && !isIface && (
                 <>
                   <button
                     type="button"

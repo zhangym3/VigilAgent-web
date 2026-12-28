@@ -87,6 +87,7 @@ export const ScopeSimulatorModal: React.FC<ScopeSimulatorModalProps> = ({
   const [patientType, setPatientType] = useState("31");
   const [scene, setScene] = useState<AuditSceneKey>("pre_order");
   const [fnCode, setFnCode] = useState("");
+  const [insuplcAdmdvs, setInsuplcAdmdvs] = useState("");
   const [isSelfPay, setIsSelfPay] = useState(false);
   const [chargedDate, setChargedDate] = useState(today);
   const [evalDate, setEvalDate] = useState(today);
@@ -132,6 +133,7 @@ export const ScopeSimulatorModal: React.FC<ScopeSimulatorModalProps> = ({
           is_self_pay: isSelfPay,
           charged_date: chargedDate || null,
           eval_date: evalDate || null,
+          insuplc_admdvs: insuplcAdmdvs.trim() || null,
           rule_id: onlyCurrentRule && ruleId ? ruleId : null
         })
       });
@@ -293,6 +295,11 @@ export const ScopeSimulatorModal: React.FC<ScopeSimulatorModalProps> = ({
             <div>
               <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>触发环节码（可选）</div>
               <input className="input" style={{ fontSize: 12 }} value={fnCode} onChange={(e) => setFnCode(e.target.value)} placeholder="如 1013 / 1020" />
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>参保地区划码（异地模拟）</div>
+              <input className="input" style={{ fontSize: 12 }} value={insuplcAdmdvs} onChange={(e) => setInsuplcAdmdvs(e.target.value)} placeholder="如 220100 / 230100" />
             </div>
           </div>
 

@@ -78,6 +78,8 @@ const DataHubModule = React.lazy(() => import("./modules/data-hub/DataHubModule"
 const ApiCenterModule = React.lazy(() => import("./modules/api-center/ApiCenterModule"));
 const IamCenterModule = React.lazy(() => import("./modules/iam-center/IamCenterModule"));
 const AiSecurityModule = React.lazy(() => import("./modules/ai-security/AiSecurityModule"));
+const DrgBoardModule = React.lazy(() => import("./modules/drg-board/DrgBoardModule"));
+const InsurCenterModule = React.lazy(() => import("./modules/insur-center/InsurCenterModule"));
 const HisPopupView = React.lazy(() => import("./views/his-popup/HisPopupView"));
 
 const AppInner: React.FC<{
@@ -199,6 +201,12 @@ const AppInner: React.FC<{
               )}
               {activeModule === "ai_hub" && (
                 <AiSecurityModule subTab={activeSubTab} onNavigate={onNavigate} />
+              )}
+              {activeModule === "drg" && (
+                <DrgBoardModule subTab={activeSubTab} />
+              )}
+              {activeModule === "insur" && (
+                <InsurCenterModule subTab={activeSubTab} />
               )}
             </Suspense>
           )}

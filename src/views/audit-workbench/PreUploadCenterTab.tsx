@@ -2,6 +2,32 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { PaginationBar } from "../../components/PaginationBar";
 import { apiFetch } from "../../lib/api";
 import { NavTarget } from "../../shell/moduleRegistry";
+import { SEVERITY_META, summarizeEvalTrace } from "./auditTypes";
+import { EvalTraceChecklist } from "./EvalTraceChecklist";
+
+const TRACE_KEY_LABEL: Record<string, string> = {
+  code_type: "贯标类别",
+  insur_code: "国家医保码",
+  dept_code: "科室编码",
+  doctor_id: "医生编码",
+  conflict_source: "冲突来源",
+  open_finding_id: "关联存量拦截ID",
+  origin_scene: "来源场景",
+  origin_severity: "原拦截级别",
+  unit_price: "单价",
+  qty: "数量",
+  expected_amount: "理论金额",
+  actual_amount: "实传金额",
+  diff_amount: "差额",
+};
+
+const SEV_FALLBACK_LABEL: Record<string, string> = {
+  block: "硬阻断",
+  violation: "硬阻断",
+  self_pay: "转自费",
+  warn: "警示",
+  info: "提示",
+};
 
 interface QueueCounts {
   all: number;
@@ -83,7 +109,11 @@ interface FindingRow {
   item_code: string;
   item_name: string;
   violation_amount: string;
+  deduct_amount?: string;
+  operator_name?: string | null;
   rule_memo: string;
+  insur_memo?: string | null;
+  eval_trace?: Record<string, unknown>;
 }
 
 interface PreUploadReport {
@@ -184,6 +214,16 @@ export const PreUploadCenterTab: React.FC<{
   const [reportLoading, setReportLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<"gates" | "items" | "missing" | "adjust">("gates");
   const [missingTypeFilter, setMissingTypeFilter] = useState<"all" | "101" | "A01" | "B01">("all");
+  const [expandedFindingKeys, setExpandedFindingKeys] = useState<Set<string>>(new Set());
+
+  const toggleFindingTrace = (key: string) => {
+    setExpandedFindingKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const [batchBusy, setBatchBusy] = useState(false);
   const [depts, setDepts] = useState<DeptOption[]>([]);
@@ -313,6 +353,7 @@ export const PreUploadCenterTab: React.FC<{
   };
 
   useEffect(() => {
+    setExpandedFindingKeys(new Set());
     if (selectedId !== null) {
       void loadReport(selectedId, false);
     }
@@ -729,22 +770,166 @@ export const PreUploadCenterTab: React.FC<{
                           </tr>
                         </thead>
                         <tbody>
-                          {report.audit.findings.map((f, idx) => (
-                            <tr key={`${f.rule_code}-${f.item_code}-${idx}`}>
-                              <td>
-                                <span className={`va-pill ${f.severity === "block" || f.severity === "self_pay" ? "va-pill-rose" : "va-pill-amber"}`} style={{ fontSize: 10.5 }}>
-                                  {f.severity}
-                                </span>
-                              </td>
-                              <td style={{ fontFamily: "ui-monospace, monospace", fontSize: 11.5 }}>{f.rule_code}</td>
-                              <td>
-                                <div style={{ fontWeight: 600 }}>{f.item_name || f.item_code}</div>
-                                <div style={{ fontSize: 11, color: "#94A3B8", fontFamily: "ui-monospace, monospace" }}>{f.item_code}</div>
-                              </td>
-                              <td className="tabular">¥{f.violation_amount}</td>
-                              <td style={{ color: "#334155", lineHeight: 1.4 }}>{f.rule_memo}</td>
-                            </tr>
-                          ))}
+                          {report.audit.findings.map((f, idx) => {
+                            const fKey = `${f.rule_code}-${f.item_code}-${idx}`;
+                            const sevLabel =
+                              SEVERITY_META[f.severity]?.label ||
+                              SEV_FALLBACK_LABEL[f.severity] ||
+                              f.severity;
+                            const et =
+                              f.eval_trace && typeof f.eval_trace === "object"
+                                ? f.eval_trace
+                                : null;
+                            const hasTraceObj = Boolean(et && Object.keys(et).length > 0);
+                            const hasDetail = hasTraceObj || Boolean(f.insur_memo);
+                            const isExp = expandedFindingKeys.has(fKey);
+                            const structuredEntries = et
+                              ? Object.entries(et).filter(
+                                  ([k, v]) =>
+                                    k in TRACE_KEY_LABEL &&
+                                    v !== null &&
+                                    v !== undefined &&
+                                    String(v).trim() !== ""
+                                )
+                              : [];
+                            const hasAstTrace = Boolean(
+                              et && "trace" in et && et.trace && typeof et.trace === "object"
+                            );
+                            const astSummary =
+                              hasAstTrace && et
+                                ? summarizeEvalTrace(et, f.rule_memo, false)
+                                : null;
+                            return (
+                              <React.Fragment key={fKey}>
+                                <tr>
+                                  <td>
+                                    <span
+                                      className={`va-pill ${
+                                        f.severity === "block" ||
+                                        f.severity === "violation" ||
+                                        f.severity === "self_pay"
+                                          ? "va-pill-rose"
+                                          : "va-pill-amber"
+                                      }`}
+                                      style={{ fontSize: 10.5, whiteSpace: "nowrap" }}
+                                    >
+                                      {sevLabel}
+                                    </span>
+                                  </td>
+                                  <td style={{ fontFamily: "ui-monospace, monospace", fontSize: 11.5 }}>{f.rule_code}</td>
+                                  <td>
+                                    <div style={{ fontWeight: 600 }}>{f.item_name || f.item_code}</div>
+                                    <div style={{ fontSize: 11, color: "#94A3B8", fontFamily: "ui-monospace, monospace" }}>{f.item_code}</div>
+                                  </td>
+                                  <td className="tabular">¥{f.violation_amount}</td>
+                                  <td style={{ color: "#334155", lineHeight: 1.4 }}>
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                                      <span>{f.rule_memo}</span>
+                                      {hasDetail && (
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleFindingTrace(fKey)}
+                                          style={{
+                                            border: 0,
+                                            background: "transparent",
+                                            padding: 0,
+                                            color: "#2563EB",
+                                            fontSize: 11.5,
+                                            fontWeight: 600,
+                                            cursor: "pointer",
+                                            whiteSpace: "nowrap",
+                                            flexShrink: 0,
+                                          }}
+                                        >
+                                          {isExp ? "收起 ▲" : "判定轨迹 ▾"}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                                {hasDetail && isExp && (
+                                  <tr style={{ background: "#F8FAFC" }}>
+                                    <td colSpan={5} style={{ padding: "10px 14px" }}>
+                                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                                        {structuredEntries.length > 0 && (
+                                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                            {structuredEntries.map(([k, v]) => (
+                                              <span
+                                                key={k}
+                                                style={{
+                                                  display: "inline-flex",
+                                                  alignItems: "center",
+                                                  gap: 4,
+                                                  padding: "2px 8px",
+                                                  borderRadius: 6,
+                                                  background: "#FFFFFF",
+                                                  border: "1px solid #E2E8F0",
+                                                  fontSize: 11.5,
+                                                  color: "#334155",
+                                                }}
+                                              >
+                                                <span style={{ color: "#64748B" }}>{TRACE_KEY_LABEL[k]}：</span>
+                                                <strong className="tabular" style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>
+                                                  {String(v)}
+                                                </strong>
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+                                        {astSummary && astSummary.checks.length > 0 && (
+                                          <EvalTraceChecklist checks={astSummary.checks} compact />
+                                        )}
+                                        {f.insur_memo && (
+                                          <div
+                                            style={{
+                                              padding: "7px 10px",
+                                              borderRadius: 7,
+                                              background: "#EFF6FF",
+                                              border: "1px solid #BFDBFE",
+                                              fontSize: 11.5,
+                                              color: "#1E3A8A",
+                                              lineHeight: 1.5,
+                                              whiteSpace: "pre-wrap",
+                                            }}
+                                          >
+                                            <strong>医保 / 物价说明：</strong>
+                                            {f.insur_memo}
+                                          </div>
+                                        )}
+                                        {hasTraceObj && (
+                                          <details
+                                            style={{
+                                              background: "#FFFFFF",
+                                              border: "1px solid #E2E8F0",
+                                              borderRadius: 6,
+                                              padding: "6px 9px",
+                                            }}
+                                          >
+                                            <summary style={{ cursor: "pointer", fontSize: 11.5, fontWeight: 600, color: "#475569" }}>
+                                              查看原始 eval_trace JSON
+                                            </summary>
+                                            <pre
+                                              style={{
+                                                marginTop: 6,
+                                                fontSize: 11,
+                                                whiteSpace: "pre-wrap",
+                                                wordBreak: "break-word",
+                                                color: "#334155",
+                                                maxHeight: 220,
+                                                overflowY: "auto",
+                                              }}
+                                            >
+                                              {JSON.stringify(et, null, 2)}
+                                            </pre>
+                                          </details>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
                           {report.audit.findings.length === 0 && (
                             <tr>
                               <td colSpan={5} style={{ textAlign: "center", padding: 26, color: "#059669" }}>

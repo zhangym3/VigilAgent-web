@@ -56,6 +56,7 @@ interface UnifiedCandidate {
   match_reasons?: string[];
   score: string;
   source: string;
+  source_org_name?: string;
 }
 
 function mergeCandidates(res: SmartMapRes | null, quickHits: StdCatalogItem[]): UnifiedCandidate[] {
@@ -82,7 +83,8 @@ function mergeCandidates(res: SmartMapRes | null, quickHits: StdCatalogItem[]): 
       effective_rule_count: c.effective_rule_count,
       match_reasons: c.match_reasons,
       score: c.score,
-      source: c.source
+      source: c.source,
+      source_org_name: (c as SmartCandidate & { source_org_name?: string }).source_org_name
     });
   };
 
@@ -888,10 +890,21 @@ export const CatalogMap: React.FC<{
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
                                 <span
-                                  className={`va-pill ${isAi ? "va-pill-amber" : "va-pill-sky"}`}
+                                  className={`va-pill ${
+                                    c.source === "consortium_golden"
+                                      ? "va-pill-emerald"
+                                      : isAi
+                                        ? "va-pill-amber"
+                                        : "va-pill-sky"
+                                  }`}
                                   style={{ fontSize: 10.5, padding: "2px 8px" }}
                                 >
-                                  {isAi ? "✦ AI 语义精排" : "PG 模糊召回"} {pct}%{idx === 0 ? " · Top-1" : ""}
+                                  {c.source === "consortium_golden"
+                                    ? `医共体已确认${c.source_org_name ? `(${c.source_org_name})` : ""}`
+                                    : isAi
+                                      ? "✦ AI 语义精排"
+                                      : "PG 模糊召回"}{" "}
+                                  {pct}%{idx === 0 ? " · Top-1" : ""}
                                 </span>
                                 <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 11, color: "#64748B" }}>
                                   {c.std_code || "-"} {c.insur_code ? `· 医保 ${c.insur_code}` : ""}

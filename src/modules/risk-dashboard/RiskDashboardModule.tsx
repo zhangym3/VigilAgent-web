@@ -17,6 +17,41 @@ interface EvalCaseRow {
   last_evaluated_at: string | null;
 }
 
+interface FlyingCheckDomain {
+  code: string;
+  name: string;
+  added_year: number;
+  focus_points: string[];
+  recommended_readmission_days: number;
+  qual_score_band: string;
+}
+
+interface ConsortiumScanResult {
+  org_codes: string[];
+  total_encounters_scanned: number;
+  cross_org_dup_count: number;
+  cross_org_dup_items: Array<{
+    patient_name_masked: string;
+    item_code: string;
+    item_name: string;
+    prev_org_code: string;
+    cur_org_code: string;
+    gap_days: number;
+    risk_amount: string;
+  }>;
+  cross_org_readmission_count: number;
+  cross_org_readmissions: Array<{
+    patient_name_masked: string;
+    primary_diag_code: string;
+    prev_org_code: string;
+    cur_org_code: string;
+    gap_days: number;
+    risk_amount: string;
+  }>;
+  total_risk_amount: string;
+  note?: string;
+}
+
 export const RiskDashboardModule: React.FC<{
   subTab: string;
   onNavigate: (target: NavTarget) => void;
@@ -35,6 +70,48 @@ export const RiskDashboardModule: React.FC<{
   const [emrVerdict, setEmrVerdict] = useState<"compliant" | "violation" | "deduct">("compliant");
   const [emrComment, setEmrComment] = useState("");
   const [emrReviews, setEmrReviews] = useState<Array<{ id: number; encounter_id: number | null; detail: { verdict?: string; keyword?: string; comment?: string }; actor_name_snapshot?: string; created_at?: string }>>([]);
+
+  // 12-domain flying-check presets & consortium cross-org scanner
+  const [domains, setDomains] = useState<FlyingCheckDomain[]>([]);
+  const [domainYearFilter, setDomainYearFilter] = useState<"all" | 2024 | 2025 | 2026>("all");
+  const [consortiumOrgs, setConsortiumOrgs] = useState("DEFAULT");
+  const [dupWindowDays, setDupWindowDays] = useState("14");
+  const [readmitWindowDays, setReadmitWindowDays] = useState("15");
+  const [consortiumBusy, setConsortiumBusy] = useState(false);
+  const [consortiumRes, setConsortiumRes] = useState<ConsortiumScanResult | null>(null);
+
+  const loadDomains = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ domains?: FlyingCheckDomain[] }>("/api/v1/self-check/flying-check-domains");
+      setDomains(Array.isArray(res.domains) ? res.domains : []);
+    } catch {
+      setDomains([]);
+    }
+  }, []);
+
+  const runConsortiumScan = async () => {
+    const orgs = consortiumOrgs
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setConsortiumBusy(true);
+    setEvalMsg("");
+    try {
+      const res = await apiFetch<ConsortiumScanResult>("/api/v1/self-check/consortium-scan", {
+        method: "POST",
+        body: JSON.stringify({
+          org_codes: orgs,
+          dup_drug_window_days: Number(dupWindowDays) || 14,
+          readmission_window_days: Number(readmitWindowDays) || 15
+        })
+      });
+      setConsortiumRes(res);
+    } catch (e) {
+      setEvalMsg(e instanceof Error ? e.message : "跨成员院联合稽核失败");
+    } finally {
+      setConsortiumBusy(false);
+    }
+  };
 
   const loadEmrReviews = useCallback(async () => {
     try {
@@ -101,9 +178,10 @@ export const RiskDashboardModule: React.FC<{
     if (subTab === "self_check") {
       void loadSelfCheck();
       void loadEmrReviews();
+      void loadDomains();
     }
     if (subTab === "eval") void loadEvalCases();
-  }, [subTab, loadSelfCheck, loadEmrReviews, loadEvalCases]);
+  }, [subTab, loadSelfCheck, loadEmrReviews, loadDomains, loadEvalCases]);
 
   const runEval = async () => {
     setBusy(true);
@@ -152,7 +230,7 @@ export const RiskDashboardModule: React.FC<{
           <div>
             <div style={{ fontSize: 15, fontWeight: 700 }}>事后病历抽审（EMR 关键词定位与证据留痕）</div>
             <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
-              承接老系统 F16 风险筛查病历核查能力：检索病历证据片段、勾选依据并保存核查裁决。
+              风险筛查病历核查能力：检索病历证据片段、勾选依据并保存核查裁决。
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -199,6 +277,196 @@ export const RiskDashboardModule: React.FC<{
                   <span style={{ color: "#94A3B8" }}>{r.actor_name_snapshot} · {formatLocalDateTime(r.created_at, { includeSeconds: false })}</span>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+
+        {/* 12-Domain Flying-Check Preset Board (2024-2026) */}
+        <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>国家飞检 12 大重点领域（2024–2026）</div>
+              <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
+                涵盖既有 6 大领域 + 2025 新增 3 大（肿瘤/麻醉/重症）+ 2026 新增 3 大（口腔/内分泌/精神医学）
+              </div>
+            </div>
+            <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+              {([
+                ["all", `全部 (${domains.length || 12})`],
+                [2024, "2024 基础 (6)"],
+                [2025, "2025 新增 (3)"],
+                [2026, "2026 新增 (3)"]
+              ] as const).map(([yr, lbl]) => (
+                <button
+                  key={String(yr)}
+                  type="button"
+                  className={`btn btn-sm ${domainYearFilter === yr ? "btn-primary" : ""}`}
+                  onClick={() => setDomainYearFilter(yr)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))", gap: 10 }}>
+            {domains
+              .filter((d) => domainYearFilter === "all" || d.added_year === domainYearFilter)
+              .map((d) => (
+                <div
+                  key={d.code}
+                  style={{
+                    border: "1px solid #E2E8F0",
+                    borderRadius: 10,
+                    padding: "10px 12px",
+                    background: "#F8FAFC",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <strong style={{ fontSize: 13.5, color: "#0F172A" }}>{d.name}</strong>
+                    <div style={{ display: "inline-flex", gap: 4 }}>
+                      <span className="pill pill-gray" style={{ fontSize: 10 }}>{d.added_year}</span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: "1px 6px",
+                          borderRadius: 999,
+                          background: d.qual_score_band === "7-9" ? "#FFEDD5" : "#FEF3C7",
+                          color: d.qual_score_band === "7-9" ? "#C2410C" : "#92400E"
+                        }}
+                      >
+                        记分 {d.qual_score_band}分
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "#475569", display: "flex", flexDirection: "column", gap: 2 }}>
+                    {d.focus_points.map((pt, i) => (
+                      <div key={i}>• {pt}</div>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 10.5, color: "#64748B", marginTop: "auto" }}>
+                    建议再入院回溯窗口：{d.recommended_readmission_days} 天
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+
+        {/* Consortium 1+N Cross-Hospital Joint Audit Scanner */}
+        <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>医共体「1+N」跨成员院联合稽核</div>
+            <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>
+              依据《国卫基层发〔2023〕41号》，筛查跨成员机构短期转诊式分解住院与重复开药/重复检查。
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
+            <label style={{ fontSize: 11.5, color: "#475569", display: "flex", flexDirection: "column", gap: 3 }}>
+              成员机构编码（逗号分隔，至少 2 家）
+              <input
+                className="input"
+                style={{ width: 280, height: 32, padding: "0 10px", lineHeight: "normal", fontSize: 12 }}
+                value={consortiumOrgs}
+                onChange={(e) => setConsortiumOrgs(e.target.value)}
+                placeholder="如：HOSP_A, HOSP_B"
+              />
+            </label>
+            <label style={{ fontSize: 11.5, color: "#475569", display: "flex", flexDirection: "column", gap: 3 }}>
+              重复用药窗口（天）
+              <input
+                className="input"
+                style={{ width: 110, height: 32, padding: "0 10px", lineHeight: "normal", fontSize: 12 }}
+                value={dupWindowDays}
+                onChange={(e) => setDupWindowDays(e.target.value)}
+              />
+            </label>
+            <label style={{ fontSize: 11.5, color: "#475569", display: "flex", flexDirection: "column", gap: 3 }}>
+              分解住院窗口（天）
+              <input
+                className="input"
+                style={{ width: 110, height: 32, padding: "0 10px", lineHeight: "normal", fontSize: 12 }}
+                value={readmitWindowDays}
+                onChange={(e) => setReadmitWindowDays(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ height: 32 }}
+              disabled={consortiumBusy}
+              onClick={() => void runConsortiumScan()}
+            >
+              <Play size={12} /> {consortiumBusy ? "扫描中..." : "执行跨院稽核"}
+            </button>
+          </div>
+          {consortiumRes && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+              {consortiumRes.note && (
+                <div style={{ fontSize: 12, color: "#B45309", background: "#FFFBEB", border: "1px solid #FCD34D", padding: "6px 10px", borderRadius: 6 }}>
+                  {consortiumRes.note}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5 }}>
+                <span className="pill pill-gray">扫描就诊：{consortiumRes.total_encounters_scanned} 例</span>
+                <span className="pill pill-amber">跨院分解住院：{consortiumRes.cross_org_readmission_count} 例</span>
+                <span className="pill pill-red">跨院重复药/项目：{consortiumRes.cross_org_dup_count} 条</span>
+                <span className="pill pill-indigo">涉及风险金额：¥{consortiumRes.total_risk_amount}</span>
+              </div>
+              {consortiumRes.cross_org_readmissions.length > 0 && (
+                <div style={{ overflowX: "auto" }}>
+                  <table className="table" style={{ width: "100%", fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        <th>患者</th>
+                        <th>主诊断</th>
+                        <th>前次机构 → 本次机构</th>
+                        <th>间隔天数</th>
+                        <th>风险金额</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {consortiumRes.cross_org_readmissions.slice(0, 10).map((it, i) => (
+                        <tr key={i}>
+                          <td>{it.patient_name_masked}</td>
+                          <td>{it.primary_diag_code}</td>
+                          <td>{it.prev_org_code} → {it.cur_org_code}</td>
+                          <td>{it.gap_days} 天</td>
+                          <td>¥{it.risk_amount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {consortiumRes.cross_org_dup_items.length > 0 && (
+                <div style={{ overflowX: "auto" }}>
+                  <table className="table" style={{ width: "100%", fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        <th>患者</th>
+                        <th>重复项目</th>
+                        <th>前次机构 → 本次机构</th>
+                        <th>间隔天数</th>
+                        <th>风险金额</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {consortiumRes.cross_org_dup_items.slice(0, 10).map((it, i) => (
+                        <tr key={i}>
+                          <td>{it.patient_name_masked}</td>
+                          <td>{it.item_name} ({it.item_code})</td>
+                          <td>{it.prev_org_code} → {it.cur_org_code}</td>
+                          <td>{it.gap_days} 天</td>
+                          <td>¥{it.risk_amount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -49,6 +49,7 @@ export const ApiSystemsTab: React.FC<{
   const [formType, setFormType] = useState<ApiClientSystemItem["system_type"]>("his");
   const [formContact, setFormContact] = useState("");
   const [formRemark, setFormRemark] = useState("");
+  const [formBoundOrg, setFormBoundOrg] = useState("");
   const [formEnabled, setFormEnabled] = useState(true);
   const [formCustomKey, setFormCustomKey] = useState("");
   const [formAuthEps, setFormAuthEps] = useState<string[]>([]);
@@ -110,6 +111,7 @@ export const ApiSystemsTab: React.FC<{
     setFormType("his");
     setFormContact("");
     setFormRemark("");
+    setFormBoundOrg("");
     setFormEnabled(true);
     setFormCustomKey("");
     setFormAuthEps([]);
@@ -123,6 +125,7 @@ export const ApiSystemsTab: React.FC<{
     setFormType(sys.system_type);
     setFormContact(sys.contact);
     setFormRemark(sys.remark);
+    setFormBoundOrg(sys.bound_org_code || "");
     setFormEnabled(sys.is_enabled);
     setFormCustomKey("");
     setFormAuthEps([]);
@@ -150,6 +153,7 @@ export const ApiSystemsTab: React.FC<{
               system_type: formType,
               contact: formContact.trim(),
               remark: formRemark.trim(),
+              bound_org_code: formBoundOrg.trim(),
               is_enabled: formEnabled,
               app_key: formCustomKey.trim() || null,
               authorized_endpoint_keys: formAuthEps
@@ -171,6 +175,7 @@ export const ApiSystemsTab: React.FC<{
             system_type: formType,
             contact: formContact.trim(),
             remark: formRemark.trim(),
+            bound_org_code: formBoundOrg.trim(),
             is_enabled: formEnabled
           })
         });
@@ -619,6 +624,11 @@ export const ApiSystemsTab: React.FC<{
                 <input className="input" placeholder="至少 8 位，留空自动生成" value={formCustomKey} onChange={(e) => setFormCustomKey(e.target.value)} />
               </label>
             )}
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              <span>绑定医共体机构编码（可选，防分院伪造 OrgCode）</span>
+              <input className="input" placeholder="如 HOSP_A，留空则按报文 OrgCode/FixmedinsCode 自动路由" value={formBoundOrg} onChange={(e) => setFormBoundOrg(e.target.value)} />
+            </label>
 
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
               <span>备注说明</span>

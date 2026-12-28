@@ -15,11 +15,14 @@ import {
   DeptScopeMode,
   EffectiveDateBasis,
   InterfaceOption,
+  QUAL_SCORE_BAND_META,
+  QualScoreBand,
   RolloutMode,
   RuleBindingRow,
   RuleCategoryNode,
   RuleDetail,
   RuleKind,
+  RuleRegulatoryMeta,
   RuleSeverity,
   RuleTrack,
   SELF_PAY_POLICY_OPTIONS,
@@ -30,6 +33,8 @@ import {
   resolveSelfPayPolicy,
   severityMeta
 } from "./ruleTypes";
+
+const QUICK_INTERFACE_CODES = ["1010", "1011", "1012", "1013", "2012", "1020", "2001", "2301"] as const;
 
 interface RuleBindingPanelProps {
   ruleForm: RuleDetail;
@@ -42,7 +47,8 @@ interface RuleBindingPanelProps {
   onCountsChanged?: (
     total: number,
     counts: { item: number; category: number; interface: number },
-    mutated?: boolean
+    mutated?: boolean,
+    interfaceCodes?: string[]
   ) => void;
 }
 
@@ -101,7 +107,20 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
   const loadSeqRef = useRef(0);
+  const ifaceSeqRef = useRef(0);
   const prevRuleIdRef = useRef(ruleId);
+  const autoTargetRuleKeyRef = useRef<string | null>(null);
+  const isReadOnly = Boolean(ruleForm.is_inherited);
+
+  const pickPreferredTargetType = (c: {
+    item: number;
+    category: number;
+    interface: number;
+  }): BindingTargetType => {
+    if (c.interface > 0 && c.item === 0) return "interface";
+    if (c.category > 0 && c.item === 0) return "category";
+    return "item";
+  };
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [fixedParamText, setFixedParamText] = useState("");
@@ -112,6 +131,8 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   const [targetType, setTargetType] = useState<BindingTargetType>("item");
   const [effectFilter, setEffectFilter] = useState<"" | BindingEffect>("");
   const [rows, setRows] = useState<RuleBindingRow[]>([]);
+  const [boundInterfaceRows, setBoundInterfaceRows] = useState<RuleBindingRow[]>([]);
+  const [quickBusyCode, setQuickBusyCode] = useState<string>("");
   const [counts, setCounts] = useState({ item: 0, category: 0, interface: 0 });
   const [excludeCounts, setExcludeCounts] = useState({ item: 0, category: 0, interface: 0 });
   const [total, setTotal] = useState(0);
@@ -221,6 +242,45 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     }
   };
 
+  const loadInterfaceBindings = useCallback(
+    async (
+      targetCounts?: { item: number; category: number; interface: number },
+      mutated = false
+    ) => {
+      if (!ruleId) return;
+      const seq = ++ifaceSeqRef.current;
+      try {
+        const res = await apiFetch<{
+          counts_by_type?: { item: number; category: number; interface: number };
+          items: RuleBindingRow[];
+        }>(`/api/v1/rules/${ruleId}/bindings?target_type=interface&limit=50`);
+        if (seq !== ifaceSeqRef.current) return;
+        const ifaceItems = res.items || [];
+        setBoundInterfaceRows(ifaceItems);
+        const codes = Array.from(
+          new Set(
+            ifaceItems
+              .filter((it) => it.is_active !== false)
+              .map((it) => String(it.item_code || "").trim())
+              .filter(Boolean)
+          )
+        );
+        const effCounts = targetCounts || res.counts_by_type;
+        if (effCounts) {
+          onCountsChangedRef.current?.(
+            (effCounts.item || 0) + (effCounts.category || 0) + (effCounts.interface || 0),
+            effCounts,
+            mutated,
+            codes
+          );
+        }
+      } catch {
+        // Keep existing interface overview chips on transient failure
+      }
+    },
+    [ruleId]
+  );
+
   useEffect(() => {
     if (prevRuleIdRef.current !== ruleId) {
       prevRuleIdRef.current = ruleId;
@@ -228,8 +288,24 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
       setFilterKw("");
       setEffectFilter("");
       setPickOpen(false);
+      setBoundInterfaceRows([]);
+      if (ruleId && ruleForm.binding_counts_by_type) {
+        const preferred = pickPreferredTargetType(ruleForm.binding_counts_by_type);
+        setTargetType(preferred);
+        autoTargetRuleKeyRef.current = String(ruleId);
+      } else {
+        autoTargetRuleKeyRef.current = null;
+      }
     }
-  }, [ruleId]);
+  }, [ruleId, ruleForm.binding_counts_by_type]);
+
+  useEffect(() => {
+    if (!ruleId) return;
+    void loadInterfaceBindings();
+    return () => {
+      ifaceSeqRef.current += 1;
+    };
+  }, [ruleId, loadInterfaceBindings]);
 
   const loadServerBindings = useCallback(
     async (notifyMutation = false) => {
@@ -252,15 +328,49 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         }>(`/api/v1/rules/${ruleId}/bindings?${qs.toString()}`);
         if (seq !== loadSeqRef.current) return;
         const nextCounts = res.counts_by_type || { item: 0, category: 0, interface: 0 };
-        setRows(res.items || []);
+        const nextItems = res.items || [];
+        setRows(nextItems);
         setTotal(res.total || 0);
         setCounts(nextCounts);
         setExcludeCounts(res.exclude_counts_by_type || { item: 0, category: 0, interface: 0 });
-        onCountsChangedRef.current?.(
-          (nextCounts.item || 0) + (nextCounts.category || 0) + (nextCounts.interface || 0),
-          nextCounts,
-          notifyMutation
-        );
+        if (autoTargetRuleKeyRef.current !== String(ruleId)) {
+          autoTargetRuleKeyRef.current = String(ruleId);
+          if ((nextCounts[targetType] || 0) === 0) {
+            const preferred = pickPreferredTargetType(nextCounts);
+            if (preferred !== targetType) {
+              setTargetType(preferred);
+              setPage(1);
+            }
+          }
+        }
+        const canReuseIfaceItems =
+          targetType === "interface" && !filterKw.trim() && !effectFilter && page === 1;
+        if (canReuseIfaceItems) {
+          setBoundInterfaceRows(nextItems);
+          const codes = Array.from(
+            new Set(
+              nextItems
+                .filter((it) => it.is_active !== false)
+                .map((it) => String(it.item_code || "").trim())
+                .filter(Boolean)
+            )
+          );
+          onCountsChangedRef.current?.(
+            (nextCounts.item || 0) + (nextCounts.category || 0) + (nextCounts.interface || 0),
+            nextCounts,
+            notifyMutation,
+            codes
+          );
+        } else {
+          onCountsChangedRef.current?.(
+            (nextCounts.item || 0) + (nextCounts.category || 0) + (nextCounts.interface || 0),
+            nextCounts,
+            notifyMutation
+          );
+          if (notifyMutation) {
+            void loadInterfaceBindings(nextCounts, false);
+          }
+        }
         if (notifyMutation) setCoverageKey((k) => k + 1);
       } catch (e) {
         if (seq !== loadSeqRef.current) return;
@@ -271,7 +381,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         }
       }
     },
-    [ruleId, targetType, effectFilter, page, filterKw]
+    [ruleId, targetType, effectFilter, page, filterKw, loadInterfaceBindings]
   );
 
   useEffect(() => {
@@ -293,6 +403,15 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     }
     setCounts(c);
     setExcludeCounts(ec);
+    setBoundInterfaceRows(list.filter((b) => b.target_type === "interface"));
+    const totalDraft = c.item + c.category + c.interface;
+    if (totalDraft > 0 && autoTargetRuleKeyRef.current !== "__draft__" && (c[targetType] || 0) === 0) {
+      autoTargetRuleKeyRef.current = "__draft__";
+      const preferred = pickPreferredTargetType(c);
+      if (preferred !== targetType) {
+        setTargetType(preferred);
+      }
+    }
     const kw = filterKw.trim().toLowerCase();
     const filtered = list.filter((b) => {
       const eff = b.binding_effect || "include";
@@ -482,6 +601,86 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     }
   };
 
+  const handleToggleQuickInterface = async (code: string) => {
+    if (isReadOnly) return;
+    const existing = boundInterfaceRows.find(
+      (b) => b.item_code === code && (b.binding_effect || "include") === "include"
+    );
+    const label = interfaces.find((i) => i.code === code)?.name || code;
+
+    if (!ruleId) {
+      const curList = draftBindings || [];
+      if (existing) {
+        onRuleChange({
+          ...ruleForm,
+          bindings: curList.filter(
+            (b) =>
+              !(
+                b.target_type === "interface" &&
+                (b.binding_effect || "include") === "include" &&
+                b.item_code === code
+              )
+          )
+        });
+      } else {
+        onRuleChange({
+          ...ruleForm,
+          bindings: [
+            ...curList,
+            {
+              target_type: "interface",
+              binding_effect: "include",
+              item_code: code,
+              item_name: label,
+              dept_code: null,
+              override_severity: null,
+              is_active: true
+            }
+          ]
+        });
+      }
+      return;
+    }
+
+    setQuickBusyCode(code);
+    try {
+      if (existing?.id) {
+        await apiFetch(`/api/v1/rules/${ruleId}/bindings/${existing.id}`, { method: "DELETE" });
+        onNotify(`已移除接口事件 [${code} · ${label}]`);
+      } else {
+        const res = await apiFetch<{ added: number; skipped: number; snapshot_version: number }>(
+          `/api/v1/rules/${ruleId}/bindings/batch`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              bindings: [
+                {
+                  target_type: "interface",
+                  binding_effect: "include",
+                  item_code: code,
+                  item_name: label,
+                  dept_code: null,
+                  override_severity: null,
+                  is_active: true
+                }
+              ]
+            })
+          }
+        );
+        onNotify(
+          res.added > 0
+            ? `已添加接口事件 [${code} · ${label}] (v${res.snapshot_version})`
+            : `接口事件 [${code}] 已存在`
+        );
+      }
+      await Promise.all([loadServerBindings(true), loadInterfaceBindings()]);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "切换接口事件绑定失败", true);
+    } finally {
+      setQuickBusyCode("");
+    }
+  };
+
   const handleDelete = async (row: RuleBindingRow) => {
     if (!ruleId || !row.id) {
       const curList = draftBindings || [];
@@ -614,7 +813,530 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         </button>
       </div>
 
-      {/* Upper Scope & Basic Attributes Card */}
+      {/* Card A: 3D Bindings */}
+      <div
+        style={{
+          background: "#ffffff",
+          border: "1px solid var(--border)",
+          borderRadius: 10,
+          padding: 14,
+          display: "flex",
+          flexDirection: "column",
+          gap: 12
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <strong style={{ fontSize: 13, color: "#0F172A" }}>
+              A · 绑定适用对象（支持项目 / 分类 / 接口事件，可选）
+            </strong>
+            {isReadOnly && (
+              <span className="pill pill-gray" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                总院下发 · 只读查看
+              </span>
+            )}
+          </div>
+          <span className="pill pill-blue" style={{ fontSize: 11, fontWeight: 700 }}>
+            共 {(counts.item || 0) + (counts.category || 0) + (counts.interface || 0)} 项
+          </span>
+        </div>
+
+        {/* Cross-dimension bound objects quick overview */}
+        <div
+          style={{
+            display: "flex",
+            gap: 6,
+            flexWrap: "wrap",
+            alignItems: "center",
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "#f8fafc",
+            border: "1px dashed #cbd5e1",
+            minHeight: 36
+          }}
+        >
+          {boundInterfaceRows.map((b) => {
+            const eff: BindingEffect = b.binding_effect || "include";
+            const label = b.item_name || interfaces.find((i) => i.code === b.item_code)?.name || b.item_code;
+            const isExcl = eff === "exclude";
+            return (
+              <span
+                key={`ov-iface-${b.id || b.item_code}-${eff}`}
+                className={`pill ${isExcl ? "pill-red" : "pill-blue"}`}
+                style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}
+                onClick={() => {
+                  setTargetType("interface");
+                  setPage(1);
+                }}
+                title="点击查看接口事件绑定详情"
+              >
+                {isExcl ? "排除接口" : "接口"} · {b.item_code} {label !== b.item_code ? label : ""}
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleDelete(b);
+                    }}
+                    style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, color: "inherit", display: "inline-flex" }}
+                    title="移除该接口事件绑定"
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {counts.category > 0 && (
+            <button
+              type="button"
+              className="pill pill-purple"
+              style={{ fontSize: 11, cursor: "pointer", border: 0 }}
+              onClick={() => {
+                setTargetType("category");
+                setPage(1);
+              }}
+            >
+              目录分类 · {counts.category} 项
+            </button>
+          )}
+          {counts.item > 0 && (
+            <button
+              type="button"
+              className="pill pill-gray"
+              style={{ fontSize: 11, cursor: "pointer", border: "1px solid #cbd5e1", background: "#fff" }}
+              onClick={() => {
+                setTargetType("item");
+                setPage(1);
+              }}
+            >
+              标准项目 · {counts.item} 项
+            </button>
+          )}
+          {boundInterfaceRows.length === 0 && counts.category === 0 && counts.item === 0 && (
+            <span style={{ fontSize: 11.5, color: "#94a3b8" }}>
+              暂未绑定适用对象（可在下方选择标准项目 / 目录分类 / 接口事件添加）
+            </span>
+          )}
+        </div>
+
+      {/* Coverage Preview Bar */}
+      {coverage && (
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            flexWrap: "wrap",
+            alignItems: "center",
+            padding: "7px 12px",
+            borderRadius: 8,
+            background: coverage.unmapped_std_items > 0 ? "#fffbeb" : "#f0fdf4",
+            border: `1px solid ${coverage.unmapped_std_items > 0 ? "#fde68a" : "#bbf7d0"}`,
+            fontSize: 11.5
+          }}
+        >
+          <Layers size={13} style={{ color: coverage.unmapped_std_items > 0 ? "#b45309" : "#15803d" }} />
+          <span>有效覆盖标准项 <strong>{coverage.covered_std_items}</strong></span>
+          <span>本院已对码 <strong>{coverage.mapped_his_items}</strong></span>
+          {coverage.unmapped_std_items > 0 && (
+            <span style={{ color: "#b45309" }}>未对码 <strong>{coverage.unmapped_std_items}</strong> 项</span>
+          )}
+          {(coverage.exclude_item_count > 0 || coverage.exclude_category_count > 0) && (
+            <span style={{ color: "#dc2626" }}>
+              已排除 {coverage.exclude_item_count} 项 / {coverage.exclude_category_count} 分类
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Lower 3D Binding Section */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div className="rs-chip-row">
+          {(
+            [
+              { k: "item", label: `标准项目 (${counts.item}${excludeCounts.item ? ` / 排${excludeCounts.item}` : ""})` },
+              { k: "category", label: `目录分类 (${counts.category}${excludeCounts.category ? ` / 排${excludeCounts.category}` : ""})` },
+              { k: "interface", label: `接口事件 (${counts.interface}${excludeCounts.interface ? ` / 排${excludeCounts.interface}` : ""})` }
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.k}
+              type="button"
+              className={`rs-chip ${targetType === t.k ? "active" : ""}`}
+              onClick={() => {
+                setTargetType(t.k);
+                setPage(1);
+                setNewCode("");
+                setNewName("");
+                setPickOpen(false);
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <select
+            className="select"
+            value={effectFilter}
+            onChange={(e) => {
+              setEffectFilter(e.target.value as "" | BindingEffect);
+              setPage(1);
+            }}
+            style={{ width: 96, height: 28, fontSize: 11.5 }}
+          >
+            <option value="">全部作用</option>
+            <option value="include">仅包含</option>
+            <option value="exclude">仅排除</option>
+          </select>
+          <div style={{ position: "relative" }}>
+            <Search size={12} style={{ position: "absolute", left: 8, top: 8, color: "#94a3b8" }} />
+            <input
+              className="input"
+              value={filterKw}
+              onChange={(e) => {
+                setFilterKw(e.target.value);
+                setPage(1);
+              }}
+              placeholder="过滤编码/名称..."
+              style={{ width: 155, fontSize: 11.5, paddingLeft: 24, height: 28 }}
+            />
+          </div>
+          {targetType === "item" && !isReadOnly && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ height: 28 }}
+              onClick={() => {
+                setBatchOpen(true);
+                setBatchItems([]);
+                setBatchSelected({});
+              }}
+            >
+              <Plus size={12} /> 批量按通用名/前缀
+            </button>
+          )}
+        </div>
+      </div>
+
+      {targetType === "interface" && !isReadOnly && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span style={{ fontSize: 11.5, color: "#64748b" }}>常用接口事件：</span>
+          {QUICK_INTERFACE_CODES.map((code) => {
+            const hit = interfaces.find((x) => x.code === code);
+            const selected = boundInterfaceRows.some(
+              (x) => x.item_code === code && (x.binding_effect || "include") === "include"
+            );
+            const busyThis = quickBusyCode === code;
+            return (
+              <button
+                key={code}
+                type="button"
+                disabled={busyThis}
+                className="btn btn-sm"
+                onClick={() => void handleToggleQuickInterface(code)}
+                style={{
+                  fontSize: 11.5,
+                  height: 26,
+                  padding: "0 9px",
+                  background: selected ? "#eef2ff" : "#fff",
+                  borderColor: selected ? "#818cf8" : "var(--border)",
+                  color: selected ? "#3730a3" : "var(--text-sub)",
+                  fontWeight: selected ? 700 : 500,
+                  opacity: busyThis ? 0.6 : 1
+                }}
+              >
+                {selected ? "✓ " : "+ "}
+                {code} · {hit?.name || "事件"}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {!isReadOnly && (
+      <div
+        style={{
+          display: "flex",
+          gap: 6,
+          flexWrap: "wrap",
+          alignItems: "center",
+          position: "relative",
+          background: "#f8fafc",
+          padding: 8,
+          borderRadius: 8,
+          border: "1px solid var(--border)"
+        }}
+      >
+        <select
+          className="select"
+          value={newEffect}
+          onChange={(e) => setNewEffect(e.target.value as BindingEffect)}
+          style={{ width: 78, fontSize: 12, color: newEffect === "exclude" ? "#dc2626" : undefined }}
+        >
+          <option value="include">包含</option>
+          <option value="exclude">排除</option>
+        </select>
+
+        {targetType === "interface" ? (
+          <select
+            className="select"
+            data-binding-input="true"
+            value={newCode}
+            onChange={(e) => {
+              const code = e.target.value;
+              setNewCode(code);
+              setNewName(interfaces.find((i) => i.code === code)?.name || "");
+            }}
+            style={{ width: 210, fontSize: 12 }}
+          >
+            <option value="">-- 选择标准业务触发环节 --</option>
+            {interfaces.map((ev) => (
+              <option key={ev.code} value={ev.code}>
+                {ev.code} · {ev.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <>
+            <input
+              className="input"
+              data-binding-input="true"
+              value={newCode}
+              onChange={(e) => {
+                setNewCode(e.target.value);
+                if (e.target.value.trim().length >= 1) void searchCatalog(e.target.value.trim(), targetType);
+              }}
+              placeholder={targetType === "item" ? "搜索标准编码/名称..." : "搜索标准目录分类..."}
+              style={{ width: 195, fontSize: 12 }}
+            />
+            <button type="button" className="btn btn-sm" onClick={() => void searchCatalog(newCode.trim(), targetType)}>
+              <Search size={12} /> 检索
+            </button>
+          </>
+        )}
+        <input
+          className="input"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder="名称备注"
+          style={{ width: 130, fontSize: 12 }}
+        />
+        <DeptCodePicker
+          value={newDept}
+          onChange={setNewDept}
+          placeholder="限定科室(全院)"
+          allowClear
+          clearLabel="全院通用"
+          width={165}
+        />
+        <select
+          className="select"
+          value={newOvrSev}
+          onChange={(e) => setNewOvrSev(e.target.value)}
+          style={{ width: 120, fontSize: 12 }}
+        >
+          <option value="">跟随规则级别</option>
+          {(Object.keys(SEVERITY_META) as RuleSeverity[]).map((k) => (
+            <option key={k} value={k}>覆写:{SEVERITY_META[k].label}</option>
+          ))}
+        </select>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleAdd()}>
+          <Plus size={12} /> 添加绑定
+        </button>
+
+        {pickOpen && picks.length > 0 && (
+          <div
+            className="card"
+            style={{
+              position: "absolute",
+              top: 44,
+              left: 8,
+              width: 420,
+              maxWidth: "calc(100% - 16px)",
+              maxHeight: 220,
+              overflowY: "auto",
+              zIndex: 50,
+              padding: 6,
+              boxShadow: "var(--shadow-elevated)"
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)", padding: "2px 6px" }}>
+              <span>点击选中（{picks.length} 项）</span>
+              <button type="button" onClick={() => setPickOpen(false)} style={{ border: 0, background: "transparent", cursor: "pointer" }}>✕</button>
+            </div>
+            {picks.map((p) => (
+              <div
+                key={p.code}
+                onClick={() => {
+                  setNewCode(p.code);
+                  setNewName(p.name);
+                  setPickOpen(false);
+                }}
+                style={{ padding: "5px 8px", borderRadius: 6, cursor: "pointer", fontSize: 12, display: "flex", justifyContent: "space-between" }}
+              >
+                <span><strong>{p.code}</strong> · {p.name}</span>
+                {p.extra && <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{p.extra}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      )}
+
+      <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: -4 }}>
+        冲突优先级：具体项目 &gt; 子分类 &gt; 父分类；限定科室 &gt; 全院通用；同权重时「排除」优先于「包含」。
+      </div>
+
+      <div style={{ border: "1px solid var(--border)", borderRadius: 10, overflowX: "auto", flexShrink: 0 }}>
+        <table className="table" style={{ width: "100%", fontSize: 12 }}>
+          <thead>
+            <tr>
+              <th style={{ width: 80, whiteSpace: "nowrap" }}>作用</th>
+              <th style={{ whiteSpace: "nowrap" }}>目标编码</th>
+              <th style={{ whiteSpace: "nowrap" }}>名称</th>
+              <th style={{ width: 165, whiteSpace: "nowrap" }}>限定科室</th>
+              <th style={{ width: 120, whiteSpace: "nowrap" }}>覆写级别</th>
+              <th style={{ width: 65, whiteSpace: "nowrap" }}>启用</th>
+              <th style={{ width: 55, whiteSpace: "nowrap" }}>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading && (
+              <tr><td colSpan={7} style={{ textAlign: "center", padding: 14, color: "var(--text-muted)" }}>加载中...</td></tr>
+            )}
+            {!loading &&
+              rows.map((row, idx) => {
+                const eff: BindingEffect = row.binding_effect || "include";
+                return (
+                  <tr
+                    key={row.id || `${row.target_type}-${eff}-${row.item_code}-${idx}`}
+                    style={{ background: eff === "exclude" ? "#fef2f2" : undefined }}
+                  >
+                    <td>
+                      <select
+                        className="select"
+                        value={eff}
+                        disabled={isReadOnly}
+                        onChange={(e) => void handlePatch(row, { binding_effect: e.target.value as BindingEffect })}
+                        style={{
+                          height: 24,
+                          fontSize: 11,
+                          padding: "0 4px",
+                          color: eff === "exclude" ? "#b91c1c" : "#1d4ed8",
+                          fontWeight: 700
+                        }}
+                      >
+                        <option value="include">包含</option>
+                        <option value="exclude">排除</option>
+                      </select>
+                    </td>
+                    <td
+                      style={{
+                        fontFamily: "ui-monospace, Consolas, monospace",
+                        wordBreak: "break-all",
+                        minWidth: 130,
+                        maxWidth: 210
+                      }}
+                    >
+                      {row.item_code}
+                    </td>
+                    <td style={{ minWidth: 100 }}>
+                      <strong>{row.item_name || interfaces.find((i) => i.code === row.item_code)?.name || "-"}</strong>
+                    </td>
+                    <td>
+                      {isReadOnly ? (
+                        <span style={{ fontSize: 11.5, color: "var(--text-sub)" }}>
+                          {row.dept_code ? formatDeptLabel(row.dept_code, deptByCode) : "全院通用"}
+                        </span>
+                      ) : (
+                        <DeptCodePicker
+                          value={row.dept_code || ""}
+                          onChange={(val) => {
+                            const v = val.trim() || null;
+                            if (v !== (row.dept_code || null)) void handlePatch(row, { dept_code: v });
+                          }}
+                          placeholder="全院通用"
+                          allowClear
+                          clearLabel="全院通用"
+                          compact
+                        />
+                      )}
+                    </td>
+                    <td>
+                      <select
+                        className="select"
+                        value={row.override_severity || ""}
+                        onChange={(e) => void handlePatch(row, { override_severity: (e.target.value as RuleSeverity) || null })}
+                        style={{ height: 25, fontSize: 11.5, padding: "0 4px" }}
+                        disabled={isReadOnly || eff === "exclude"}
+                      >
+                        <option value="">跟随规则</option>
+                        {(Object.keys(SEVERITY_META) as RuleSeverity[]).map((k) => (
+                          <option key={k} value={k}>
+                            {severityMeta(k).label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <label className="toggle">
+                        <input
+                          type="checkbox"
+                          checked={row.is_active}
+                          disabled={isReadOnly}
+                          onChange={(e) => void handlePatch(row, { is_active: e.target.checked })}
+                        />
+                        <span className="toggle-slider blue" />
+                      </label>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => void handleDelete(row)}
+                        style={{
+                          border: 0,
+                          background: "transparent",
+                          color: isReadOnly ? "#cbd5e1" : "#94a3b8",
+                          cursor: isReadOnly ? "not-allowed" : "pointer"
+                        }}
+                        title={isReadOnly ? "总院下发规则只读" : "移除绑定"}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            {!loading && rows.length === 0 && (
+              <tr>
+                <td colSpan={7} style={{ textAlign: "center", padding: 18, color: "var(--text-muted)" }}>
+                  当前维度暂无绑定记录，可在上方快速添加或批量筛选加入
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {total > pageSize && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
+          <span style={{ color: "var(--text-muted)" }}>共 {total} 条绑定</span>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              <ChevronLeft size={12} />
+            </button>
+            <span className="tabular">{page} / {totalPages}</span>
+            <button type="button" className="btn btn-sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+              <ChevronRight size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+      </div>
+
+      {/* Scope & Basic Attributes Card (B) */}
       <div
         style={{
           background: "#f8fafc",
@@ -626,6 +1348,9 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           gap: 12
         }}
       >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <strong style={{ fontSize: 13, color: "#0F172A" }}>B · 适用范围与基础属性</strong>
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 10 }}>
           <div>
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>规则编码</div>
@@ -649,6 +1374,35 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                   {c.code} · {c.name}
                 </option>
               ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Rule Kind & Execution Track (always visible) */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>规则类型</div>
+            <select
+              className="select"
+              value={ruleForm.rule_kind}
+              onChange={(e) => onRuleChange({ ...ruleForm, rule_kind: e.target.value as RuleKind })}
+            >
+              <option value="ast">条件积木 (ast)</option>
+              <option value="python_builtin">原生公式 (python_builtin)</option>
+              <option value="operator">专项算子 (operator)</option>
+              <option value="builtin">系统内建 (builtin)</option>
+              <option value="semantic">语义规则 (semantic)</option>
+            </select>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>执行轨道</div>
+            <select
+              className="select"
+              value={ruleForm.rule_track}
+              onChange={(e) => onRuleChange({ ...ruleForm, rule_track: e.target.value as RuleTrack })}
+            >
+              <option value="deterministic">确定性快轨</option>
+              <option value="ai_assisted">AI辅助慢轨</option>
             </select>
           </div>
         </div>
@@ -882,6 +1636,87 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           )}
         </div>
 
+        {/* Regulatory score band & negative list metadata */}
+        <div
+          style={{
+            borderTop: "1px dashed #CBD5E1",
+            paddingTop: 10,
+            display: "flex",
+            flexDirection: "column",
+            gap: 6
+          }}
+        >
+          <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-sub)" }}>
+            监管记分与负面清单（选填 · 关联驾照式记分与 86 条负面清单）
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "150px 135px 135px 1fr", gap: 8 }}>
+            <select
+              aria-label="潜在记分档次"
+              className="select"
+              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+              value={ac.regulatory_meta?.qual_score_band || ""}
+              onChange={(e) => {
+                const nextMeta: RuleRegulatoryMeta = {
+                  ...(ac.regulatory_meta || {}),
+                  qual_score_band: (e.target.value || null) as QualScoreBand | null
+                };
+                patchActionConfig({ regulatory_meta: nextMeta });
+              }}
+            >
+              <option value="">不标注记分档次</option>
+              {(Object.keys(QUAL_SCORE_BAND_META) as QualScoreBand[]).map((k) => (
+                <option key={k} value={k}>
+                  {QUAL_SCORE_BAND_META[k].shortLabel}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="豁免类别"
+              className="select"
+              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+              value={ac.regulatory_meta?.exemption_class || "fund_only"}
+              onChange={(e) => {
+                const nextMeta: RuleRegulatoryMeta = {
+                  ...(ac.regulatory_meta || {}),
+                  exemption_class: e.target.value as "fund_only" | "clinical_safety"
+                };
+                patchActionConfig({ regulatory_meta: nextMeta });
+              }}
+            >
+              <option value="fund_only">基金支付类（可豁免）</option>
+              <option value="clinical_safety">临床安全类（不可豁免）</option>
+            </select>
+            <input
+              aria-label="负面清单编码"
+              className="input"
+              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+              value={ac.regulatory_meta?.negative_list_code || ""}
+              onChange={(e) => {
+                const nextMeta: RuleRegulatoryMeta = {
+                  ...(ac.regulatory_meta || {}),
+                  negative_list_code: e.target.value || null
+                };
+                patchActionConfig({ regulatory_meta: nextMeta });
+              }}
+              placeholder="如：JL-NEG-C06"
+            />
+            <input
+              aria-label="政策依据文号"
+              className="input"
+              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+              value={ac.regulatory_meta?.policy_doc_ref || ""}
+              onChange={(e) => {
+                const nextMeta: RuleRegulatoryMeta = {
+                  ...(ac.regulatory_meta || {}),
+                  policy_doc_ref: e.target.value || null
+                };
+                patchActionConfig({ regulatory_meta: nextMeta });
+              }}
+              placeholder="如：吉医保规〔2025〕1号"
+            />
+          </div>
+        </div>
+
         <div>
           <button
             type="button"
@@ -896,50 +1731,11 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
               cursor: "pointer"
             }}
           >
-            {advancedOpen ? "▾ 收起" : "▸ 展开"} 高级：执行轨道与引擎参数（当前：
-            {ruleForm.rule_track === "ai_assisted" ? "AI辅助慢轨" : "确定性快轨"} ·{" "}
-            {
-              (
-                {
-                  ast: "条件积木",
-                  python_builtin: "原生公式",
-                  operator: "专项算子",
-                  builtin: "系统内建",
-                  semantic: "语义规则"
-                } as Record<string, string>
-              )[ruleForm.rule_kind] || ruleForm.rule_kind
-            }
-            ）
+            {advancedOpen ? "▾ 收起" : "▸ 展开"} 高级：规则固定参数模板
+            {fixedParamText.trim() ? "（已配置）" : ""}
           </button>
           {advancedOpen && (
             <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <div>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>执行轨道</div>
-                  <select
-                    className="select"
-                    value={ruleForm.rule_track}
-                    onChange={(e) => onRuleChange({ ...ruleForm, rule_track: e.target.value as RuleTrack })}
-                  >
-                    <option value="deterministic">确定性快轨</option>
-                    <option value="ai_assisted">AI辅助慢轨</option>
-                  </select>
-                </div>
-                <div>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>规则类型</div>
-                  <select
-                    className="select"
-                    value={ruleForm.rule_kind}
-                    onChange={(e) => onRuleChange({ ...ruleForm, rule_kind: e.target.value as RuleKind })}
-                  >
-                    <option value="ast">条件积木</option>
-                    <option value="python_builtin">原生公式</option>
-                    <option value="operator">专项算子</option>
-                    <option value="builtin">系统内建</option>
-                    <option value="semantic">语义规则</option>
-                  </select>
-                </div>
-              </div>
               <div>
                 <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>
                   规则固定参数模板（参数化规则阈值与选项配置）
@@ -958,368 +1754,6 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           )}
         </div>
       </div>
-
-      {/* Coverage Preview Bar */}
-      {coverage && (
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            flexWrap: "wrap",
-            alignItems: "center",
-            padding: "7px 12px",
-            borderRadius: 8,
-            background: coverage.unmapped_std_items > 0 ? "#fffbeb" : "#f0fdf4",
-            border: `1px solid ${coverage.unmapped_std_items > 0 ? "#fde68a" : "#bbf7d0"}`,
-            fontSize: 11.5
-          }}
-        >
-          <Layers size={13} style={{ color: coverage.unmapped_std_items > 0 ? "#b45309" : "#15803d" }} />
-          <span>有效覆盖标准项 <strong>{coverage.covered_std_items}</strong></span>
-          <span>本院已对码 <strong>{coverage.mapped_his_items}</strong></span>
-          {coverage.unmapped_std_items > 0 && (
-            <span style={{ color: "#b45309" }}>未对码 <strong>{coverage.unmapped_std_items}</strong> 项</span>
-          )}
-          {(coverage.exclude_item_count > 0 || coverage.exclude_category_count > 0) && (
-            <span style={{ color: "#dc2626" }}>
-              已排除 {coverage.exclude_item_count} 项 / {coverage.exclude_category_count} 分类
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Lower 3D Binding Section */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-        <div className="rs-chip-row">
-          {(
-            [
-              { k: "item", label: `具体项目 (${counts.item}${excludeCounts.item ? ` / 排${excludeCounts.item}` : ""})` },
-              { k: "category", label: `标准目录分类 (${counts.category}${excludeCounts.category ? ` / 排${excludeCounts.category}` : ""})` },
-              { k: "interface", label: `业务触发环节 (${counts.interface}${excludeCounts.interface ? ` / 排${excludeCounts.interface}` : ""})` }
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.k}
-              type="button"
-              className={`rs-chip ${targetType === t.k ? "active" : ""}`}
-              onClick={() => {
-                setTargetType(t.k);
-                setPage(1);
-                setNewCode("");
-                setNewName("");
-                setPickOpen(false);
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <select
-            className="select"
-            value={effectFilter}
-            onChange={(e) => {
-              setEffectFilter(e.target.value as "" | BindingEffect);
-              setPage(1);
-            }}
-            style={{ width: 96, height: 28, fontSize: 11.5 }}
-          >
-            <option value="">全部作用</option>
-            <option value="include">仅包含</option>
-            <option value="exclude">仅排除</option>
-          </select>
-          <div style={{ position: "relative" }}>
-            <Search size={12} style={{ position: "absolute", left: 8, top: 8, color: "#94a3b8" }} />
-            <input
-              className="input"
-              value={filterKw}
-              onChange={(e) => {
-                setFilterKw(e.target.value);
-                setPage(1);
-              }}
-              placeholder="过滤编码/名称..."
-              style={{ width: 155, fontSize: 11.5, paddingLeft: 24, height: 28 }}
-            />
-          </div>
-          {targetType === "item" && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ height: 28 }}
-              onClick={() => {
-                setBatchOpen(true);
-                setBatchItems([]);
-                setBatchSelected({});
-              }}
-            >
-              <Plus size={12} /> 批量按通用名/前缀
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div
-        style={{
-          display: "flex",
-          gap: 6,
-          flexWrap: "wrap",
-          alignItems: "center",
-          position: "relative",
-          background: "#f8fafc",
-          padding: 8,
-          borderRadius: 8,
-          border: "1px solid var(--border)"
-        }}
-      >
-        <select
-          className="select"
-          value={newEffect}
-          onChange={(e) => setNewEffect(e.target.value as BindingEffect)}
-          style={{ width: 78, fontSize: 12, color: newEffect === "exclude" ? "#dc2626" : undefined }}
-        >
-          <option value="include">包含</option>
-          <option value="exclude">排除</option>
-        </select>
-
-        {targetType === "interface" ? (
-          <select
-            className="select"
-            value={newCode}
-            onChange={(e) => {
-              const code = e.target.value;
-              setNewCode(code);
-              setNewName(interfaces.find((i) => i.code === code)?.name || "");
-            }}
-            style={{ width: 210, fontSize: 12 }}
-          >
-            <option value="">-- 选择标准业务触发环节 --</option>
-            {interfaces.map((ev) => (
-              <option key={ev.code} value={ev.code}>
-                {ev.code} · {ev.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <>
-            <input
-              className="input"
-              value={newCode}
-              onChange={(e) => {
-                setNewCode(e.target.value);
-                if (e.target.value.trim().length >= 1) void searchCatalog(e.target.value.trim(), targetType);
-              }}
-              placeholder={targetType === "item" ? "搜索标准编码/名称..." : "搜索标准目录分类..."}
-              style={{ width: 195, fontSize: 12 }}
-            />
-            <button type="button" className="btn btn-sm" onClick={() => void searchCatalog(newCode.trim(), targetType)}>
-              <Search size={12} /> 检索
-            </button>
-          </>
-        )}
-        <input
-          className="input"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          placeholder="名称备注"
-          style={{ width: 130, fontSize: 12 }}
-        />
-        <DeptCodePicker
-          value={newDept}
-          onChange={setNewDept}
-          placeholder="限定科室(全院)"
-          allowClear
-          clearLabel="全院通用"
-          width={165}
-        />
-        <select
-          className="select"
-          value={newOvrSev}
-          onChange={(e) => setNewOvrSev(e.target.value)}
-          style={{ width: 120, fontSize: 12 }}
-        >
-          <option value="">跟随规则级别</option>
-          {(Object.keys(SEVERITY_META) as RuleSeverity[]).map((k) => (
-            <option key={k} value={k}>覆写:{SEVERITY_META[k].label}</option>
-          ))}
-        </select>
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleAdd()}>
-          <Plus size={12} /> 添加绑定
-        </button>
-
-        {pickOpen && picks.length > 0 && (
-          <div
-            className="card"
-            style={{
-              position: "absolute",
-              top: 44,
-              left: 8,
-              width: 420,
-              maxWidth: "calc(100% - 16px)",
-              maxHeight: 220,
-              overflowY: "auto",
-              zIndex: 50,
-              padding: 6,
-              boxShadow: "var(--shadow-elevated)"
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)", padding: "2px 6px" }}>
-              <span>点击选中（{picks.length} 项）</span>
-              <button type="button" onClick={() => setPickOpen(false)} style={{ border: 0, background: "transparent", cursor: "pointer" }}>✕</button>
-            </div>
-            {picks.map((p) => (
-              <div
-                key={p.code}
-                onClick={() => {
-                  setNewCode(p.code);
-                  setNewName(p.name);
-                  setPickOpen(false);
-                }}
-                style={{ padding: "5px 8px", borderRadius: 6, cursor: "pointer", fontSize: 12, display: "flex", justifyContent: "space-between" }}
-              >
-                <span><strong>{p.code}</strong> · {p.name}</span>
-                {p.extra && <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{p.extra}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: -8 }}>
-        冲突优先级：具体项目 &gt; 子分类 &gt; 父分类；限定科室 &gt; 全院通用；同权重时「排除」优先于「包含」。
-      </div>
-
-      <div style={{ border: "1px solid var(--border)", borderRadius: 10, overflowX: "auto", flexShrink: 0 }}>
-        <table className="table" style={{ width: "100%", fontSize: 12 }}>
-          <thead>
-            <tr>
-              <th style={{ width: 80, whiteSpace: "nowrap" }}>作用</th>
-              <th style={{ whiteSpace: "nowrap" }}>目标编码</th>
-              <th style={{ whiteSpace: "nowrap" }}>名称</th>
-              <th style={{ width: 165, whiteSpace: "nowrap" }}>限定科室</th>
-              <th style={{ width: 120, whiteSpace: "nowrap" }}>覆写级别</th>
-              <th style={{ width: 65, whiteSpace: "nowrap" }}>启用</th>
-              <th style={{ width: 55, whiteSpace: "nowrap" }}>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr><td colSpan={7} style={{ textAlign: "center", padding: 14, color: "var(--text-muted)" }}>加载中...</td></tr>
-            )}
-            {!loading &&
-              rows.map((row, idx) => {
-                const eff: BindingEffect = row.binding_effect || "include";
-                return (
-                  <tr
-                    key={row.id || `${row.target_type}-${eff}-${row.item_code}-${idx}`}
-                    style={{ background: eff === "exclude" ? "#fef2f2" : undefined }}
-                  >
-                    <td>
-                      <select
-                        className="select"
-                        value={eff}
-                        onChange={(e) => void handlePatch(row, { binding_effect: e.target.value as BindingEffect })}
-                        style={{
-                          height: 24,
-                          fontSize: 11,
-                          padding: "0 4px",
-                          color: eff === "exclude" ? "#b91c1c" : "#1d4ed8",
-                          fontWeight: 700
-                        }}
-                      >
-                        <option value="include">包含</option>
-                        <option value="exclude">排除</option>
-                      </select>
-                    </td>
-                    <td
-                      style={{
-                        fontFamily: "ui-monospace, Consolas, monospace",
-                        wordBreak: "break-all",
-                        minWidth: 130,
-                        maxWidth: 210
-                      }}
-                    >
-                      {row.item_code}
-                    </td>
-                    <td style={{ minWidth: 100 }}>
-                      <strong>{row.item_name || interfaces.find((i) => i.code === row.item_code)?.name || "-"}</strong>
-                    </td>
-                    <td>
-                      <DeptCodePicker
-                        value={row.dept_code || ""}
-                        onChange={(val) => {
-                          const v = val.trim() || null;
-                          if (v !== (row.dept_code || null)) void handlePatch(row, { dept_code: v });
-                        }}
-                        placeholder="全院通用"
-                        allowClear
-                        clearLabel="全院通用"
-                        compact
-                      />
-                    </td>
-                    <td>
-                      <select
-                        className="select"
-                        value={row.override_severity || ""}
-                        onChange={(e) => void handlePatch(row, { override_severity: (e.target.value as RuleSeverity) || null })}
-                        style={{ height: 25, fontSize: 11.5, padding: "0 4px" }}
-                        disabled={eff === "exclude"}
-                      >
-                        <option value="">跟随规则</option>
-                        {(Object.keys(SEVERITY_META) as RuleSeverity[]).map((k) => (
-                          <option key={k} value={k}>
-                            {severityMeta(k).label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <label className="toggle">
-                        <input
-                          type="checkbox"
-                          checked={row.is_active}
-                          onChange={(e) => void handlePatch(row, { is_active: e.target.checked })}
-                        />
-                        <span className="toggle-slider blue" />
-                      </label>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(row)}
-                        style={{ border: 0, background: "transparent", color: "#94a3b8", cursor: "pointer" }}
-                        title="移除绑定"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            {!loading && rows.length === 0 && (
-              <tr>
-                <td colSpan={7} style={{ textAlign: "center", padding: 18, color: "var(--text-muted)" }}>
-                  当前维度暂无绑定记录，可在上方快速添加或批量筛选加入
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {total > pageSize && (
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
-          <span style={{ color: "var(--text-muted)" }}>共 {total} 条绑定</span>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-              <ChevronLeft size={12} />
-            </button>
-            <span className="tabular">{page} / {totalPages}</span>
-            <button type="button" className="btn btn-sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
-              <ChevronRight size={12} />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Batch Add Modal */}
       {batchOpen && (

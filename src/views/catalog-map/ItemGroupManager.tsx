@@ -29,6 +29,11 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
   const [activeType, setActiveType] = useState("duplicate_drug");
   const [kw, setKw] = useState("");
   const [appliedKw, setAppliedKw] = useState("");
+  const [tierFilter, setTierFilter] = useState("");
+  const [packFilter, setPackFilter] = useState("");
+  const [fTier, setFTier] = useState<"national" | "province" | "city" | "hospital">("national");
+  const [fPack, setFPack] = useState("");
+  const [fOverrideKey, setFOverrideKey] = useState("");
 
   const [groups, setGroups] = useState<ItemGroupHeader[]>([]);
   const [groupTotal, setGroupTotal] = useState(0);
@@ -76,6 +81,8 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
         offset: String((groupPage - 1) * 10)
       });
       if (appliedKw.trim()) qs.set("keyword", appliedKw.trim());
+      if (tierFilter) qs.set("rule_tier", tierFilter);
+      if (packFilter.trim()) qs.set("region_pack", packFilter.trim().toUpperCase());
       const res = await apiFetch<{ total: number; items: ItemGroupHeader[] }>(
         `/api/v1/catalog/item-groups?${qs.toString()}`
       );
@@ -91,7 +98,7 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
     } catch (e) {
       onError(e instanceof Error ? e.message : "加载控费分组列表失败");
     }
-  }, [activeType, groupPage, appliedKw, onError]);
+  }, [activeType, groupPage, appliedKw, tierFilter, packFilter, onError]);
 
   const loadMembers = useCallback(async () => {
     if (!selectedGroup) {
@@ -216,7 +223,10 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
             body: JSON.stringify({
               group_name: fName.trim(),
               effective_from: fEffFrom,
-              effective_to: fEffTo
+              effective_to: fEffTo,
+              rule_tier: fTier,
+              region_pack: fTier === "province" || fTier === "city" ? fPack.trim().toUpperCase() || null : null,
+              overrides_group_key: fOverrideKey.trim()
             })
           }
         );
@@ -234,6 +244,9 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
             group_name: fName.trim(),
             effective_from: fEffFrom,
             effective_to: fEffTo,
+            rule_tier: fTier,
+            region_pack: fTier === "province" || fTier === "city" ? fPack.trim().toUpperCase() || null : null,
+            overrides_group_key: fOverrideKey.trim() || null,
             members: [
               {
                 item_code: fFirstCode.trim(),
@@ -318,12 +331,51 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
                 setFEffTo("2099-12-31");
                 setFFirstCode("");
                 setFFirstName("");
+                setFTier("national");
+                setFPack("");
+                setFOverrideKey("");
                 setModalOpen(true);
               }}
             >
               <Plus size={12} /> 新建
             </button>
           </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+          {[
+            ["", "全部"],
+            ["national", "国家"],
+            ["province", "省份"],
+            ["city", "地市"],
+            ["hospital", "本院"]
+          ].map(([tk, tl]) => (
+            <button
+              key={tk || "all"}
+              type="button"
+              className={`btn btn-sm ${tierFilter === tk ? "btn-primary" : ""}`}
+              style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+              onClick={() => {
+                setTierFilter(tk);
+                if (tk !== "province" && tk !== "city") setPackFilter("");
+                setGroupPage(1);
+              }}
+            >
+              {tl}
+            </button>
+          ))}
+          {(tierFilter === "province" || tierFilter === "city") && (
+            <input
+              className="input"
+              style={{ height: 22, fontSize: 11, width: 120 }}
+              placeholder="地区包编码筛选"
+              value={packFilter}
+              onChange={(e) => {
+                setPackFilter(e.target.value);
+                setGroupPage(1);
+              }}
+            />
+          )}
         </div>
 
         <div style={{ display: "flex", gap: 6 }}>
@@ -389,8 +441,36 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
                       {g.member_count}成员
                     </span>
                   </div>
-                  <div style={{ fontSize: 11, fontFamily: "monospace", color: "var(--text-muted)" }}>
-                    {g.group_key}
+                  <div style={{ fontSize: 11, fontFamily: "monospace", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <span>{g.group_key}</span>
+                    {g.rule_tier && (
+                      <span
+                        className="pill"
+                        style={{
+                          fontSize: 10,
+                          padding: "0 5px",
+                          background:
+                            g.rule_tier === "national"
+                              ? "#EEF2FF"
+                              : g.rule_tier === "province"
+                                ? "#ECFEFF"
+                                : g.rule_tier === "city"
+                                  ? "#FFFBEB"
+                                  : "#ECFDF5",
+                          color:
+                            g.rule_tier === "national"
+                              ? "#4338CA"
+                              : g.rule_tier === "province"
+                                ? "#0E7490"
+                                : g.rule_tier === "city"
+                                  ? "#B45309"
+                                  : "#047857"
+                        }}
+                      >
+                        {g.rule_tier_label || g.rule_tier}
+                        {g.region_pack ? `·${g.region_pack}` : ""}
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -411,9 +491,40 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
           <>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <div>
-                <strong style={{ fontSize: 15 }}>{selectedGroup.group_name}</strong>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 15 }}>{selectedGroup.group_name}</strong>
+                  {selectedGroup.rule_tier && (
+                    <span
+                      className="pill"
+                      style={{
+                        fontSize: 10.5,
+                        padding: "1px 7px",
+                        background:
+                          selectedGroup.rule_tier === "national"
+                            ? "#EEF2FF"
+                            : selectedGroup.rule_tier === "province"
+                              ? "#ECFEFF"
+                              : selectedGroup.rule_tier === "city"
+                                ? "#FFFBEB"
+                                : "#ECFDF5",
+                        color:
+                          selectedGroup.rule_tier === "national"
+                            ? "#4338CA"
+                            : selectedGroup.rule_tier === "province"
+                              ? "#0E7490"
+                              : selectedGroup.rule_tier === "city"
+                                ? "#B45309"
+                                : "#047857"
+                      }}
+                    >
+                      {selectedGroup.rule_tier_label || selectedGroup.rule_tier}
+                      {selectedGroup.region_pack ? ` · ${selectedGroup.region_pack}` : ""}
+                    </span>
+                  )}
+                </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-muted)", fontFamily: "monospace" }}>
                   {selectedGroup.group_type_label} · {selectedGroup.group_key} · 有效期 {selectedGroup.effective_from} ~ {selectedGroup.effective_to}
+                  {selectedGroup.overrides_group_key ? ` · 覆盖 ${selectedGroup.overrides_group_key}` : ""}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 6 }}>
@@ -426,6 +537,12 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
                     setFKey(selectedGroup.group_key);
                     setFEffFrom(selectedGroup.effective_from);
                     setFEffTo(selectedGroup.effective_to);
+                    const rt = selectedGroup.rule_tier;
+                    setFTier(
+                      rt === "province" || rt === "city" || rt === "hospital" ? rt : "national"
+                    );
+                    setFPack(selectedGroup.region_pack || "");
+                    setFOverrideKey(selectedGroup.overrides_group_key || "");
                     setModalOpen(true);
                   }}
                 >
@@ -582,6 +699,45 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
               <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
                 <span style={{ fontWeight: 600 }}>停用日期</span>
                 <input type="date" className="input" value={fEffTo} onChange={(e) => setFEffTo(e.target.value)} />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 600 }}>规则层级</span>
+                <select
+                  className="select"
+                  value={fTier}
+                  onChange={(e) => {
+                    const nextTier = e.target.value as "national" | "province" | "city" | "hospital";
+                    setFTier(nextTier);
+                    if (nextTier !== "province" && nextTier !== "city") setFPack("");
+                  }}
+                >
+                  <option value="national">国家级通用</option>
+                  <option value="province">省级规则包</option>
+                  <option value="city">地市级规则包</option>
+                  <option value="hospital">本院定制</option>
+                </select>
+              </label>
+              {(fTier === "province" || fTier === "city") && (
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  <span style={{ fontWeight: 600 }}>所属地区包编码 *</span>
+                  <input
+                    className="input"
+                    style={{ fontFamily: "monospace" }}
+                    value={fPack}
+                    onChange={(e) => setFPack(e.target.value.toUpperCase())}
+                    placeholder={fTier === "province" ? "如 JL_PROVINCE_2026" : "如 JL_CHANGCHUN_DRG"}
+                  />
+                </label>
+              )}
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, gridColumn: fTier === "province" || fTier === "city" ? "1 / -1" : "auto" }}>
+                <span style={{ fontWeight: 600 }}>覆盖上级分组编码（可选）</span>
+                <input
+                  className="input"
+                  style={{ fontFamily: "monospace" }}
+                  value={fOverrideKey}
+                  onChange={(e) => setFOverrideKey(e.target.value)}
+                  placeholder="留空则按并集共存"
+                />
               </label>
               {!editingGroup && (
                 <>

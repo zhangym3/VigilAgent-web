@@ -78,6 +78,8 @@ interface PopupSnapshot {
   FNCode?: string;
   InterName?: string;
   OrgCode?: string;
+  OrgName?: string;
+  OrgLevelLabel?: string;
   VisitNo?: string;
   EncounterId?: number | null;
   PatName?: string;
@@ -806,6 +808,50 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
         }
       }
 
+      const actionLabel =
+        route === "HIS01"
+          ? isExec === 0
+            ? his01Model?.statusKind === "pass"
+              ? "关闭弹窗"
+              : his01Model?.statusKind === "warn"
+                ? "返回修改"
+                : "返回处理"
+            : his01Model?.statusKind === "pass"
+              ? "确认并办理出院"
+              : "确认警示并继续办理"
+          : route === "HIS99"
+            ? "返回处理"
+            : isExec === 0
+              ? "返回修改医嘱"
+              : billingSummary.selfPayCount === billingSummary.totalCount && billingSummary.totalCount > 0
+                ? `确认转自费并执行（${billingSummary.selfPayCount} 项）`
+                : billingSummary.selfPayCount > 0
+                  ? `继续执行（${billingSummary.selfPayCount} 项转自费 / ${billingSummary.insurCount} 项待审）`
+                  : "坚持按医保强制执行";
+
+      if ((route === "HIS01" || route === "HIS99") && isExec === 0) {
+        const exchange = {
+          FnCode: effFn,
+          BusiNo: busiNo,
+          IsExec: 0,
+          Items: targetActionRows.map((r) => ({
+            ID: String(r.ID || ""),
+            FeeItemID: String(r.FeeItemID || ""),
+            PayType: "0"
+          }))
+        };
+        const channel = dispatchToHost(exchange);
+        const channelHint =
+          channel === "cSharpEvent"
+            ? "已通知桌面 HIS 客户端。"
+            : channel === "postMessage"
+              ? "已通知父窗口。"
+              : "（独立浏览器预览模式，可直接关闭窗口）。";
+        const sep = channel === "standalone" ? "" : "，";
+        setNotice({ kind: "ok", text: `已执行「${actionLabel}」${sep}${channelHint}` });
+        return;
+      }
+
       const detailPayload = rows.map((r) => ({
         No: r.No ?? "",
         ID: r.ID ?? "",
@@ -816,7 +862,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
         Amount: r.Amount ?? "",
         Result: r.Result ?? 1,
         Confirm: isExec,
-        SelfPay: r._selfPay ? 1 : 0,
+        SelfPay: route === "HIS01" ? 0 : r._selfPay ? 1 : 0,
         Reason: r._reason.trim() || globalReason.trim()
       }));
 
@@ -856,7 +902,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           Items: targetActionRows.map((r) => ({
             ID: String(r.ID || ""),
             FeeItemID: String(r.FeeItemID || ""),
-            PayType: r._selfPay ? "1" : "0"
+            PayType: route === "HIS01" ? "0" : r._selfPay ? "1" : "0"
           }))
         };
         const channel = dispatchToHost(exchange);
@@ -866,14 +912,6 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
             : channel === "postMessage"
               ? "已通知父窗口"
               : "已记录确认结果（独立浏览器预览模式）";
-        const actionLabel =
-          isExec === 0
-            ? "返回修改医嘱"
-            : billingSummary.selfPayCount === billingSummary.totalCount && billingSummary.totalCount > 0
-              ? `确认转自费并执行（${billingSummary.selfPayCount} 项）`
-              : billingSummary.selfPayCount > 0
-                ? `继续执行（${billingSummary.selfPayCount} 项转自费 / ${billingSummary.insurCount} 项待审）`
-                : "坚持按医保强制执行";
         setNotice({ kind: "ok", text: `已完成「${actionLabel}」回写，${channelHint}。` });
       } catch (e) {
         setNotice({
@@ -892,6 +930,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
       busiNo,
       fnCode,
       globalReason,
+      his01Model?.statusKind,
       isHis01HardBlocked,
       route,
       rows,
@@ -976,6 +1015,7 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
 
   const titleSuffix = snapshot?.InterName || defaultTitleByRoute(route);
   const patInfoParts = [
+    snapshot?.OrgName ? `机构：${snapshot.OrgName}${snapshot.OrgLevelLabel ? `(${snapshot.OrgLevelLabel})` : ""}` : "",
     snapshot?.PatName ? `患者：${snapshot.PatName}` : "",
     snapshot?.PatSex ? sexLabel(snapshot.PatSex) : "",
     snapshot?.PatAge || "",

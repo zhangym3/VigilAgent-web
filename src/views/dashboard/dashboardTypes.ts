@@ -250,11 +250,22 @@ export interface DashboardData {
   };
 }
 
+export interface SelfCheckOrgResult {
+  org_code: string;
+  org_name: string;
+  total_encounters: number;
+  processed_encounters: number;
+  rule_hits: number;
+  ai_advisory_hits: number;
+  violation_amount: string;
+}
+
 export interface SelfCheckPlanRow {
   id: number;
   plan_name: string;
   scope_filter?: Record<string, unknown>;
   rule_ids?: number[];
+  target_org_codes?: string[];
   enable_ai_agent: boolean;
   actor_name_snapshot: string | null;
   created_at?: string | null;
@@ -266,6 +277,7 @@ export interface SelfCheckPlanRow {
     rule_hits: number;
     ai_advisory_hits: number;
     error_message: string | null;
+    org_results?: SelfCheckOrgResult[];
   } | null;
 }
 

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { History, Plus, Upload, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { ExtensionSlot } from "../../shell/ExtensionSlot";
 import { WikiCitationDrawer } from "../../components/WikiCitationDrawer";
 import { AiRuleAuthoringPanel } from "./AiRuleAuthoringPanel";
 import { AstTreeCanvas } from "./AstTreeCanvas";
 import { IndicatorDictionaryView, IndicatorManagerModal } from "./IndicatorManagerModal";
+import { OrgRuleGovernanceDrawer } from "./OrgRuleGovernanceDrawer";
 import { PublishDiffGuardModal } from "./PublishDiffGuardModal";
 import { RuleBindingPanel } from "./RuleBindingPanel";
 import { RuleCreateWizardModal } from "./RuleCreateWizardModal";
@@ -13,6 +14,8 @@ import { RuleLineagePanel } from "./RuleLineagePanel";
 import { RuleMetaHeader } from "./RuleMetaHeader";
 import { RuleSidebar } from "./RuleSidebar";
 import { RuleTermLibrary } from "./RuleTermLibrary";
+import { SingleRuleExportModal } from "./SingleRuleExportModal";
+import { SingleRuleImportModal } from "./SingleRuleImportModal";
 import {
   AstNode,
   AstPayload,
@@ -24,9 +27,11 @@ import {
   DEFAULT_VISIT_SCOPES,
   IndicatorItem,
   InterfaceOption,
+  RegionPackItem,
   RuleCategoryNode,
   RuleDetail,
   RuleSummary,
+  RuleTier,
   SandboxOut,
   ScopeOption,
   collectUnknownTraceReasons,
@@ -41,7 +46,6 @@ import {
 } from "./SandboxReplayPanel";
 
 type StudioTab = "editor" | "ai_authoring" | "terms" | "indicators";
-type SubTab = "logic" | "scope" | "verify";
 
 export const RuleStudio: React.FC<{
   focusRuleId?: number;
@@ -51,7 +55,8 @@ export const RuleStudio: React.FC<{
   onOpenWiki?: (pageId: number) => void;
   onOpenModuleHub?: () => void;
   onOpenSettings?: (subMode: "audit_policy") => void;
-}> = ({ focusRuleId, focusWikiPageId, initialTab, onSubTabChange, onOpenWiki, onOpenModuleHub }) => {
+  onOpenRegionPacks?: () => void;
+}> = ({ focusRuleId, focusWikiPageId, initialTab, onSubTabChange, onOpenWiki, onOpenModuleHub, onOpenRegionPacks }) => {
   const [wikiDrawerPageId, setWikiDrawerPageId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab || "editor");
   const hasAutoSelectedRef = useRef(false);
@@ -62,8 +67,11 @@ export const RuleStudio: React.FC<{
     },
     [onSubTabChange]
   );
-  const [subTab, setSubTab] = useState<SubTab>("logic");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [scopeHighlighted, setScopeHighlighted] = useState(false);
+  const scopePaneRef = useRef<HTMLDivElement | null>(null);
+  const scopeHighlightTimerRef = useRef<number | null>(null);
 
   // Feature metadata
   const [canonicalFields, setCanonicalFields] = useState<CanonicalField[]>(DEFAULT_CANONICAL_FIELDS);
@@ -77,6 +85,7 @@ export const RuleStudio: React.FC<{
 
   // Category tree & paginated rules
   const [categories, setCategories] = useState<RuleCategoryNode[]>([]);
+  const [regionPacks, setRegionPacks] = useState<RegionPackItem[]>([]);
   const [totalAllRules, setTotalAllRules] = useState(0);
   const [uncategorizedCount, setUncategorizedCount] = useState(0);
   const [missingTermsTotal, setMissingTermsTotal] = useState(0);
@@ -90,18 +99,24 @@ export const RuleStudio: React.FC<{
   const [keyword, setKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [bindingTypeFilter, setBindingTypeFilter] = useState<"" | "interface" | "item" | "category">("");
   const [missingOnly, setMissingOnly] = useState(false);
 
   // Editor state
-  const [ruleForm, setRuleForm] = useState<RuleDetail>(() => makeBlankRule());
+  const [ruleForm, setRuleForm] = useState<RuleDetail>(() => makeBlankRule({ rule_tier: "hospital" }));
   const [viewMode, setViewMode] = useState<"visual" | "json">("visual");
-  const [jsonText, setJsonText] = useState(() => JSON.stringify(makeBlankRule().ast_payload, null, 2));
+  const [jsonText, setJsonText] = useState(() =>
+    JSON.stringify(makeBlankRule({ rule_tier: "hospital" }).ast_payload, null, 2)
+  );
   const [sandboxDraft, setSandboxDraft] = useState<SandboxDraftState>(INITIAL_SANDBOX_DRAFT);
   const [sandboxOut, setSandboxOut] = useState<SandboxOut | null>(null);
   const [snapshotVersion, setSnapshotVersion] = useState<number | null>(null);
   const [lineageRefreshKey, setLineageRefreshKey] = useState(0);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [publishGuardOpen, setPublishGuardOpen] = useState(false);
+  const [orgGovOpen, setOrgGovOpen] = useState(false);
+  const [singleExportOpen, setSingleExportOpen] = useState(false);
+  const [singleImportOpen, setSingleImportOpen] = useState(false);
 
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
@@ -117,25 +132,53 @@ export const RuleStudio: React.FC<{
     }
   }, []);
 
+  const focusScopeBindings = useCallback(() => {
+    setScopeHighlighted(true);
+    if (scopeHighlightTimerRef.current) window.clearTimeout(scopeHighlightTimerRef.current);
+    scopeHighlightTimerRef.current = window.setTimeout(() => setScopeHighlighted(false), 2200);
+    notify("请在右侧「适用范围与编码绑定」添加项目、分类或接口绑定");
+    window.requestAnimationFrame(() => {
+      const pane = scopePaneRef.current;
+      pane?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const target = pane?.querySelector<HTMLElement>('[data-binding-input="true"]');
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.focus();
+      }
+    });
+  }, [notify]);
+
   const handleBindingCountsChanged = useCallback(
     (
       tot: number,
       cnts: { item: number; category: number; interface: number },
-      mutated = false
+      mutated = false,
+      interfaceCodes?: string[]
     ) => {
       let countsChanged = false;
       setRuleForm((prev) => {
         const prevCnts = prev.binding_counts_by_type;
+        const prevIfaces = prev.interface_codes || [];
+        const sameIfaces =
+          interfaceCodes === undefined ||
+          (prevIfaces.length === interfaceCodes.length &&
+            prevIfaces.every((c, idx) => c === interfaceCodes[idx]));
         if (
           prev.binding_total === tot &&
           prevCnts?.item === cnts.item &&
           prevCnts?.category === cnts.category &&
-          prevCnts?.interface === cnts.interface
+          prevCnts?.interface === cnts.interface &&
+          sameIfaces
         ) {
           return prev;
         }
         countsChanged = true;
-        return { ...prev, binding_total: tot, binding_counts_by_type: cnts };
+        return {
+          ...prev,
+          binding_total: tot,
+          binding_counts_by_type: cnts,
+          ...(interfaceCodes !== undefined ? { interface_codes: interfaceCodes } : {})
+        };
       });
       if (mutated || countsChanged) {
         setLineageRefreshKey((k) => k + 1);
@@ -145,7 +188,7 @@ export const RuleStudio: React.FC<{
   );
 
   const loadMetadata = useCallback(async () => {
-    const [fSettled, cSettled, iSettled] = await Promise.allSettled([
+    const [fSettled, cSettled, iSettled, rpSettled] = await Promise.allSettled([
       apiFetch<{
         canonical_fields: CanonicalField[];
         indicators?: IndicatorItem[];
@@ -161,8 +204,12 @@ export const RuleStudio: React.FC<{
         missing_terms_total: number;
         categories: RuleCategoryNode[];
       }>("/api/v1/rules/categories"),
-      apiFetch<{ items: IndicatorItem[] }>("/api/v1/rules/indicators?limit=1000")
+      apiFetch<{ items: IndicatorItem[] }>("/api/v1/rules/indicators?limit=1000"),
+      apiFetch<{ packs: RegionPackItem[] }>("/api/v1/rules/region-packs")
     ]);
+    if (rpSettled.status === "fulfilled") {
+      setRegionPacks(rpSettled.value.packs || []);
+    }
 
     let nextCanonical = DEFAULT_CANONICAL_FIELDS;
     let fallbackIndicatorsFromFeatures: IndicatorItem[] = [];
@@ -220,11 +267,13 @@ export const RuleStudio: React.FC<{
     try {
       const qs = new URLSearchParams({
         limit: String(pageSize),
-        offset: String((page - 1) * pageSize)
+        offset: String((page - 1) * pageSize),
+        only_active_tier: "true"
       });
       if (keyword.trim()) qs.set("keyword", keyword.trim());
       if (statusFilter) qs.set("status", statusFilter);
       if (categoryFilter) qs.set("category_code", categoryFilter);
+      if (bindingTypeFilter) qs.set("binding_type", bindingTypeFilter);
       if (missingOnly) qs.set("has_missing_terms", "true");
       const res = await apiFetch<{ total: number; items: RuleSummary[] }>(`/api/v1/rules?${qs.toString()}`);
       setRules(res.items || []);
@@ -236,7 +285,7 @@ export const RuleStudio: React.FC<{
     } finally {
       setLoadingRules(false);
     }
-  }, [page, keyword, statusFilter, categoryFilter, missingOnly, notify]);
+  }, [page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly, notify]);
 
   const selectRuleById = useCallback(
     async (id: number, shouldSwitchToEditor = true) => {
@@ -257,7 +306,6 @@ export const RuleStudio: React.FC<{
         setSandboxOut(null);
         setViewMode("visual");
         if (shouldSwitchToEditor) switchTab("editor");
-        setSubTab("logic");
         setLineageRefreshKey((k) => k + 1);
       } catch (e) {
         notify(e instanceof Error ? e.message : "读取规则详情失败", true);
@@ -297,7 +345,7 @@ export const RuleStudio: React.FC<{
       void loadRulesPage();
     }, 180);
     return () => window.clearTimeout(t);
-  }, [activeTab, page, keyword, statusFilter, categoryFilter, missingOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTab, page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const syncJsonToForm = (): RuleDetail | null => {
     if (viewMode === "visual") return ruleForm;
@@ -321,11 +369,17 @@ export const RuleStudio: React.FC<{
     setJsonText(JSON.stringify(nextAst, null, 2));
   };
 
-  const saveRule = async (overrideStatus?: "draft" | "verified" | "disabled") => {
+  const saveRule = async (
+    overrideStatus?: "draft" | "verified" | "disabled",
+    options?: { syncToLatestWikiVersion?: boolean }
+  ) => {
     const synced = syncJsonToForm();
     if (!synced) return;
     setBusy("save");
     try {
+      const nextWikiVersion = options?.syncToLatestWikiVersion
+        ? synced.latest_wiki_version ?? synced.source_wiki_version ?? null
+        : synced.source_wiki_version ?? null;
       const payload: Record<string, unknown> = {
         rule_code: synced.rule_code,
         rule_name: synced.rule_name,
@@ -341,8 +395,11 @@ export const RuleStudio: React.FC<{
         ast_payload: synced.ast_payload,
         action_config: synced.action_config,
         source_wiki_page_id: synced.source_wiki_page_id ?? null,
-        source_wiki_version: synced.source_wiki_version ?? null
+        source_wiki_version: nextWikiVersion
       };
+      if (options?.syncToLatestWikiVersion) {
+        payload.sync_to_latest_wiki_version = true;
+      }
       if (!synced.id) {
         payload.bindings = synced.bindings;
       }
@@ -439,11 +496,91 @@ export const RuleStudio: React.FC<{
     }
   };
 
-  const confirmPublishWithSave = async (allowUnbound: boolean) => {
+  const changeRuleRegionPack = async (next: {
+    rule_tier: RuleTier;
+    region_pack: string | null;
+    region_pack_name: string | null;
+  }) => {
+    const prevRc =
+      ruleForm.action_config?.region_config && typeof ruleForm.action_config.region_config === "object"
+        ? ruleForm.action_config.region_config
+        : {};
+    const updatedForm: RuleDetail = {
+      ...ruleForm,
+      rule_tier: next.rule_tier,
+      region_pack: next.region_pack,
+      region_pack_name: next.region_pack_name,
+      action_config: {
+        ...(ruleForm.action_config || {}),
+        region_config: {
+          ...prevRc,
+          rule_tier: next.rule_tier,
+          region_pack: next.region_pack
+        }
+      }
+    };
+    const label =
+      next.rule_tier === "hospital"
+        ? "院内"
+        : next.rule_tier === "national"
+          ? "国家通用"
+          : next.region_pack_name || next.region_pack || next.rule_tier;
+    if (!ruleForm.id) {
+      setRuleForm(updatedForm);
+      notify(`已切换当前草稿归属为「${label}」（保存或发布时生效）`);
+      return;
+    }
+    setBusy("tier_assign");
+    try {
+      const res = await apiFetch<{ snapshot_version: number }>(
+        "/api/v1/rules/batch-tier-assign",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            rule_ids: [ruleForm.id],
+            rule_tier: next.rule_tier,
+            region_pack: next.region_pack
+          })
+        }
+      );
+      setRuleForm(updatedForm);
+      setSnapshotVersion(res.snapshot_version);
+      const packMeta = next.region_pack
+        ? regionPacks.find((p) => p.pack_code === next.region_pack)
+        : undefined;
+      const inactiveNote =
+        (next.rule_tier === "province" || next.rule_tier === "city") && packMeta && !packMeta.is_active
+          ? "（该包当前未激活，可前往「地区规则包」查看或启用）"
+          : "";
+      notify(`已将规则 [${ruleForm.rule_code}] 归属修改为「${label}」并热刷新 (v${res.snapshot_version})${inactiveNote}`);
+      await loadRulesPage();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "修改规则归属包失败", true);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const confirmPublishWithSave = async (
+    allowUnbound: boolean,
+    targetRegion?: { rule_tier: RuleTier; region_pack: string | null }
+  ) => {
     const synced = syncJsonToForm();
     if (!synced) return;
     setBusy("publish");
     try {
+      const nextActionConfig: Record<string, unknown> = { ...(synced.action_config || {}) };
+      if (targetRegion) {
+        const prevRc =
+          nextActionConfig.region_config && typeof nextActionConfig.region_config === "object"
+            ? (nextActionConfig.region_config as Record<string, unknown>)
+            : {};
+        nextActionConfig.region_config = {
+          ...prevRc,
+          rule_tier: targetRegion.rule_tier,
+          region_pack: targetRegion.region_pack
+        };
+      }
       const payload: Record<string, unknown> = {
         rule_code: synced.rule_code,
         rule_name: synced.rule_name,
@@ -457,7 +594,7 @@ export const RuleStudio: React.FC<{
         effective_from: synced.effective_from || "2020-01-01",
         effective_to: synced.effective_to || "2099-12-31",
         ast_payload: synced.ast_payload,
-        action_config: synced.action_config,
+        action_config: nextActionConfig,
         source_wiki_page_id: synced.source_wiki_page_id ?? null,
         source_wiki_version: synced.source_wiki_version ?? null
       };
@@ -519,7 +656,6 @@ export const RuleStudio: React.FC<{
       setLineageRefreshKey((k) => k + 1);
       hasAutoSelectedRef.current = true;
       switchTab("editor");
-      setSubTab("logic");
       notify(
         `已克隆规则生成草稿 [${cloned.rule_code}]${wikiPageId ? ` 并关联政策 Wiki #${wikiPageId}` : ""}`
       );
@@ -556,7 +692,7 @@ export const RuleStudio: React.FC<{
     setBusy("delete");
     try {
       await apiFetch(`/api/v1/rules/${ruleForm.id}`, { method: "DELETE" });
-      const blank = makeBlankRule();
+      const blank = makeBlankRule({ rule_tier: "hospital" });
       setRuleForm(blank);
       setJsonText(JSON.stringify(blank.ast_payload, null, 2));
       setSandboxOut(null);
@@ -710,9 +846,7 @@ export const RuleStudio: React.FC<{
             visitScopeOptions={visitScopeOptions}
             patientScopeOptions={patientScopeOptions}
             busy={busy}
-            activeStep={subTab}
             snapshotVersion={snapshotVersion}
-            onStepChange={(s) => setSubTab(s)}
             onReloadEngine={() => void reloadEngine()}
             onChange={setRuleForm}
             onSave={() => void saveRule()}
@@ -727,23 +861,42 @@ export const RuleStudio: React.FC<{
             onClone={() => void cloneCurrentRule()}
             onDelete={() => void deleteCurrentRule()}
             onOpenDrawer={() => {
+              setDrawerOpen(true);
               void runSandbox();
             }}
-            onJumpToScope={() => setSubTab("scope")}
+            onOpenReplay={() => setReplayOpen(true)}
+            onJumpToScope={focusScopeBindings}
             onOpenWikiDrawer={(pid) => setWikiDrawerPageId(pid)}
+            onSyncWikiVersion={() => void saveRule(undefined, { syncToLatestWikiVersion: true })}
+            onOpenOrgGovernance={() => setOrgGovOpen(true)}
+            onExportRule={() => setSingleExportOpen(true)}
+            onOpenRegionPacks={onOpenRegionPacks}
+            regionPacks={regionPacks}
+            onChangeRegionPack={(n) => void changeRuleRegionPack(n)}
           />
 
-          <div className="va-3col">
+          <div className="va-rs-layout">
             {/* Col 1: New Rule CTA + Rule Sidebar + Linked Wiki Slot */}
             <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, height: "100%", minHeight: 0, overflow: "hidden" }}>
-              <button
-                type="button"
-                className="va-btn va-btn-soft"
-                style={{ width: "100%", height: 34, borderRadius: 10 }}
-                onClick={() => setWizardOpen(true)}
-              >
-                <Plus size={14} /> 新建规则向导
-              </button>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="va-btn va-btn-soft"
+                  style={{ flex: 1, height: 34, borderRadius: 10 }}
+                  onClick={() => setWizardOpen(true)}
+                >
+                  <Plus size={14} /> 新建规则向导
+                </button>
+                <button
+                  type="button"
+                  className="va-btn"
+                  style={{ height: 34, borderRadius: 10, padding: "0 10px" }}
+                  onClick={() => setSingleImportOpen(true)}
+                  title="导入单条规则 (.vrule.json / .vpkg.zip)"
+                >
+                  <Upload size={13} /> 导入
+                </button>
+              </div>
               {missingTermsTotal > 0 && (
                 <button
                   type="button"
@@ -771,6 +924,7 @@ export const RuleStudio: React.FC<{
                 keyword={keyword}
                 statusFilter={statusFilter}
                 categoryFilter={categoryFilter}
+                bindingTypeFilter={bindingTypeFilter}
                 missingOnly={missingOnly}
                 onKeywordChange={(v) => {
                   setKeyword(v);
@@ -782,6 +936,10 @@ export const RuleStudio: React.FC<{
                 }}
                 onCategoryFilterChange={(c) => {
                   setCategoryFilter(c);
+                  setPage(1);
+                }}
+                onBindingTypeFilterChange={(bt) => {
+                  setBindingTypeFilter(bt);
                   setPage(1);
                 }}
                 onMissingOnlyChange={(v) => {
@@ -807,60 +965,90 @@ export const RuleStudio: React.FC<{
               </ExtensionSlot>
             </div>
 
-            {/* Col 2: Main Stepper Workspace */}
-            <div className="va-card" style={{ padding: 14, minWidth: 0, height: "100%", minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <strong style={{ fontSize: 14, color: "#0F172A" }}>
-                    {subTab === "logic" ? "AST 判定逻辑树" : subTab === "scope" ? "适用范围与编码绑定" : "触发动作与历史回放"}
-                  </strong>
-                  <span className="va-pill va-pill-indigo" style={{ fontSize: 10.5 }}>Kleene 三值逻辑</span>
-                  {missCnt > 0 && <span className="va-pill va-pill-red" style={{ fontSize: 10.5 }}>断链 {missCnt}</span>}
+            {/* Right Wide Split: AST Logic (left) + Scope & Bindings (right) */}
+            <div className="va-rs-split">
+              {/* Pane 1: AST Logic & Lineage */}
+              <div
+                className="va-card"
+                style={{
+                  padding: 12,
+                  minWidth: 0,
+                  height: "100%",
+                  minHeight: 0,
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 13.5, color: "#0F172A" }}>AST 判定逻辑与血缘</strong>
+                    <span className="va-pill va-pill-indigo" style={{ fontSize: 10.5 }}>Kleene 三值逻辑</span>
+                    {missCnt > 0 && <span className="va-pill va-pill-red" style={{ fontSize: 10.5 }}>断链 {missCnt}</span>}
+                  </div>
+                  <span style={{ fontSize: 11, color: "#64748B" }}>热更新 L1 快照</span>
                 </div>
-                <span style={{ fontSize: 11.5, color: "#64748B" }}>已绑定 {bindTotal} 项 · 热更新 L1 快照</span>
+                <AstTreeCanvas
+                  ruleCode={ruleForm.rule_code}
+                  ruleName={ruleForm.rule_name}
+                  astPayload={ruleForm.ast_payload}
+                  actionConfig={ruleForm.action_config}
+                  severity={ruleForm.severity}
+                  canonicalFields={canonicalFields}
+                  indicators={indicators}
+                  operators={operators}
+                  builtins={builtins}
+                  viewMode={viewMode}
+                  jsonText={jsonText}
+                  traceRoot={sandboxOut?.trace}
+                  busyNl={busy === "nl"}
+                  onAstChange={handleAstChange}
+                  onActionConfigChange={(ac) => setRuleForm((prev) => ({ ...prev, action_config: ac }))}
+                  onViewModeChange={(mode) => {
+                    if (mode === "json") {
+                      setJsonText(JSON.stringify(ruleForm.ast_payload, null, 2));
+                      setViewMode("json");
+                    } else if (syncJsonToForm()) {
+                      setViewMode("visual");
+                    }
+                  }}
+                  onJsonTextChange={setJsonText}
+                  onApplyNlDraft={(p) => void generateFromNl(p)}
+                  onOpenIndicatorManager={() => setIndManagerOpen(true)}
+                />
+                <RuleLineagePanel
+                  ruleId={ruleForm.id}
+                  refreshKey={lineageRefreshKey}
+                  onOpenIndicatorManager={() => setIndManagerOpen(true)}
+                  onOpenWikiDrawer={(pid) => setWikiDrawerPageId(pid)}
+                  onNotify={notify}
+                />
               </div>
 
-              {subTab === "logic" && (
-                <>
-                  <AstTreeCanvas
-                    ruleCode={ruleForm.rule_code}
-                    ruleName={ruleForm.rule_name}
-                    astPayload={ruleForm.ast_payload}
-                    actionConfig={ruleForm.action_config}
-                    severity={ruleForm.severity}
-                    canonicalFields={canonicalFields}
-                    indicators={indicators}
-                    operators={operators}
-                    builtins={builtins}
-                    viewMode={viewMode}
-                    jsonText={jsonText}
-                    traceRoot={sandboxOut?.trace}
-                    busyNl={busy === "nl"}
-                    onAstChange={handleAstChange}
-                    onActionConfigChange={(ac) => setRuleForm((prev) => ({ ...prev, action_config: ac }))}
-                    onViewModeChange={(mode) => {
-                      if (mode === "json") {
-                        setJsonText(JSON.stringify(ruleForm.ast_payload, null, 2));
-                        setViewMode("json");
-                      } else if (syncJsonToForm()) {
-                        setViewMode("visual");
-                      }
-                    }}
-                    onJsonTextChange={setJsonText}
-                    onApplyNlDraft={(p) => void generateFromNl(p)}
-                    onOpenIndicatorManager={() => setIndManagerOpen(true)}
-                  />
-                  <RuleLineagePanel
-                    ruleId={ruleForm.id}
-                    refreshKey={lineageRefreshKey}
-                    onOpenIndicatorManager={() => setIndManagerOpen(true)}
-                    onOpenWikiDrawer={(pid) => setWikiDrawerPageId(pid)}
-                    onNotify={notify}
-                  />
-                </>
-              )}
-
-              {subTab === "scope" && (
+              {/* Pane 2: Scope & Bindings */}
+              <div
+                ref={scopePaneRef}
+                className="va-card"
+                style={{
+                  padding: 12,
+                  minWidth: 0,
+                  height: "100%",
+                  minHeight: 0,
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  transition: "border-color 0.2s ease, box-shadow 0.2s ease",
+                  ...(scopeHighlighted
+                    ? { borderColor: "#4F46E5", boxShadow: "0 0 0 3px rgba(79, 70, 229, 0.28)" }
+                    : {})
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 13.5, color: "#0F172A" }}>适用范围与编码绑定</strong>
+                  <span className="va-pill va-pill-slate" style={{ fontSize: 10.5 }}>已绑定 {bindTotal} 项</span>
+                </div>
                 <RuleBindingPanel
                   ruleForm={ruleForm}
                   categories={categories}
@@ -871,64 +1059,8 @@ export const RuleStudio: React.FC<{
                   onNotify={notify}
                   onCountsChanged={handleBindingCountsChanged}
                 />
-              )}
-
-              {subTab === "verify" && (
-                <SandboxVerifyTab
-                  ruleId={ruleForm.id}
-                  severity={ruleForm.severity}
-                  memo={String(ruleForm.action_config?.memo || "")}
-                  astPayload={ruleForm.ast_payload}
-                  visitScopes={ruleForm.visit_scopes}
-                  patientScopes={ruleForm.patient_scopes}
-                  effectiveFrom={ruleForm.effective_from}
-                  effectiveTo={ruleForm.effective_to}
-                  actionConfig={ruleForm.action_config}
-                  bindings={ruleForm.id ? undefined : ruleForm.bindings}
-                  canonicalFields={canonicalFields}
-                  indicators={indicators}
-                  draft={sandboxDraft}
-                  sandboxOut={sandboxOut}
-                  busySandbox={busy === "sandbox"}
-                  sampleItemCode={ruleForm.bindings?.[0]?.item_code}
-                  sampleItemName={ruleForm.bindings?.[0]?.item_name || undefined}
-                  onDraftChange={setSandboxDraft}
-                  onRunManualSandbox={(ov) => void runSandbox(ov)}
-                  onApplyTrace={(trace, triggered, value, needsReview) => {
-                    setSandboxOut({
-                      value,
-                      triggered,
-                      short_circuited: false,
-                      needs_review: needsReview,
-                      elapsed_us: 0,
-                      trace
-                    });
-                    setSubTab("logic");
-                    notify("已将真实病例求值轨迹同步到积木画布");
-                  }}
-                  onNotify={notify}
-                />
-              )}
+              </div>
             </div>
-
-            {/* Col 3: Persistent Docked Live Sandbox Panel */}
-            <LiveSandboxDrawer
-              open
-              docked
-              ruleCode={ruleForm.rule_code}
-              ruleName={ruleForm.rule_name}
-              severity={ruleForm.severity}
-              memo={String(ruleForm.action_config?.memo || "")}
-              astPayload={ruleForm.ast_payload}
-              canonicalFields={canonicalFields}
-              indicators={indicators}
-              draft={sandboxDraft}
-              sandboxOut={sandboxOut}
-              busySandbox={busy === "sandbox"}
-              onDraftChange={setSandboxDraft}
-              onRun={(ov) => void runSandbox(ov)}
-              onClose={() => setDrawerOpen(false)}
-            />
           </div>
         </>
       )}
@@ -964,7 +1096,6 @@ export const RuleStudio: React.FC<{
             setSandboxOut(null);
             hasAutoSelectedRef.current = true;
             switchTab("editor");
-            setSubTab("logic");
             notify("已载入 AI 装配的规则草稿（含 AST、推荐极性与绑定编码），请核对后保存");
           }}
           onBatchSaved={(firstRuleId) => {
@@ -977,7 +1108,6 @@ export const RuleStudio: React.FC<{
           }}
           onOpenExistingRule={(rid) => {
             switchTab("editor");
-            setSubTab("logic");
             void selectRuleById(rid);
           }}
           onCloneExistingRule={cloneExistingRuleForReuse}
@@ -985,24 +1115,94 @@ export const RuleStudio: React.FC<{
         />
       )}
 
-      {/* Slide-over Live Sandbox Drawer (kept hidden when editor docked panel is active) */}
-      {activeTab !== "editor" && (
-        <LiveSandboxDrawer
-          open={drawerOpen}
-          ruleCode={ruleForm.rule_code}
-          ruleName={ruleForm.rule_name}
-          severity={ruleForm.severity}
-          memo={String(ruleForm.action_config?.memo || "")}
-          astPayload={ruleForm.ast_payload}
-          canonicalFields={canonicalFields}
-          indicators={indicators}
-          draft={sandboxDraft}
-          sandboxOut={sandboxOut}
-          busySandbox={busy === "sandbox"}
-          onDraftChange={setSandboxDraft}
-          onRun={(ov) => void runSandbox(ov)}
-          onClose={() => setDrawerOpen(false)}
-        />
+      {/* Slide-over Live Sandbox Drawer (hidden by default; opened from header button) */}
+      <LiveSandboxDrawer
+        open={drawerOpen}
+        ruleCode={ruleForm.rule_code}
+        ruleName={ruleForm.rule_name}
+        severity={ruleForm.severity}
+        memo={String(ruleForm.action_config?.memo || "")}
+        astPayload={ruleForm.ast_payload}
+        canonicalFields={canonicalFields}
+        indicators={indicators}
+        draft={sandboxDraft}
+        sandboxOut={sandboxOut}
+        busySandbox={busy === "sandbox"}
+        onDraftChange={setSandboxDraft}
+        onRun={(ov) => void runSandbox(ov)}
+        onClose={() => setDrawerOpen(false)}
+      />
+
+      {/* Slide-over Historical Replay Drawer (hidden by default; opened from header button) */}
+      {replayOpen && (
+        <>
+          <div className="rs-drawer-backdrop" onClick={() => setReplayOpen(false)} />
+          <aside
+            className="rs-drawer"
+            style={{ width: "min(760px, 94vw)", display: "flex", flexDirection: "column" }}
+          >
+            <div
+              style={{
+                padding: "12px 16px",
+                borderBottom: "1px solid #E2E8F0",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                flexShrink: 0
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <History size={15} color="#4F46E5" />
+                <strong style={{ fontSize: 14, color: "#0F172A" }}>历史病例回放与轨迹验证</strong>
+              </div>
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                style={{ padding: "0 8px" }}
+                onClick={() => setReplayOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 14 }}>
+              <SandboxVerifyTab
+                ruleId={ruleForm.id}
+                severity={ruleForm.severity}
+                memo={String(ruleForm.action_config?.memo || "")}
+                astPayload={ruleForm.ast_payload}
+                visitScopes={ruleForm.visit_scopes}
+                patientScopes={ruleForm.patient_scopes}
+                effectiveFrom={ruleForm.effective_from}
+                effectiveTo={ruleForm.effective_to}
+                actionConfig={ruleForm.action_config}
+                bindings={ruleForm.id ? undefined : ruleForm.bindings}
+                canonicalFields={canonicalFields}
+                indicators={indicators}
+                draft={sandboxDraft}
+                sandboxOut={sandboxOut}
+                busySandbox={busy === "sandbox"}
+                sampleItemCode={ruleForm.bindings?.[0]?.item_code}
+                sampleItemName={ruleForm.bindings?.[0]?.item_name || undefined}
+                onDraftChange={setSandboxDraft}
+                onRunManualSandbox={(ov) => void runSandbox(ov)}
+                onApplyTrace={(trace, triggered, value, needsReview) => {
+                  setSandboxOut({
+                    value,
+                    triggered,
+                    short_circuited: false,
+                    needs_review: needsReview,
+                    elapsed_us: 0,
+                    trace
+                  });
+                  setReplayOpen(false);
+                  notify("已将真实病例求值轨迹同步到积木画布");
+                }}
+                onNotify={notify}
+              />
+            </div>
+          </aside>
+        </>
       )}
 
       {/* Database-driven Indicator Dictionary Manager */}
@@ -1027,6 +1227,8 @@ export const RuleStudio: React.FC<{
         visitScopeOptions={visitScopeOptions}
         patientScopeOptions={patientScopeOptions}
         indicators={indicators}
+        allowRegionSelect
+        defaultRegionConfig={{ rule_tier: "hospital" }}
         onClose={() => setWizardOpen(false)}
         onRuleCreated={(created) => {
           setRuleForm(created);
@@ -1035,7 +1237,6 @@ export const RuleStudio: React.FC<{
           setSandboxOut(null);
           hasAutoSelectedRef.current = true;
           switchTab("editor");
-          setSubTab("logic");
           setLineageRefreshKey((k) => k + 1);
           void Promise.all([loadRulesPage(), loadMetadata()]);
         }}
@@ -1046,20 +1247,18 @@ export const RuleStudio: React.FC<{
           setSandboxOut(null);
           hasAutoSelectedRef.current = true;
           switchTab("editor");
-          setSubTab("logic");
           setLineageRefreshKey((k) => k + 1);
           setPublishGuardOpen(true);
           void Promise.all([loadRulesPage(), loadMetadata()]);
         }}
         onOpenAiAuthoring={() => switchTab("ai_authoring")}
-        onCreateBlankExpert={() => {
-          const blank = makeBlankRule();
+        onCreateBlankExpert={(rc) => {
+          const blank = makeBlankRule(rc || { rule_tier: "hospital" });
           setRuleForm(blank);
           setJsonText(JSON.stringify(blank.ast_payload, null, 2));
           setSandboxOut(null);
           hasAutoSelectedRef.current = true;
           switchTab("editor");
-          setSubTab("logic");
           notify("已新建空白 AST 草稿（专家模式）");
         }}
         onNotify={notify}
@@ -1071,8 +1270,40 @@ export const RuleStudio: React.FC<{
         busyPublish={busy === "publish"}
         onClose={() => setPublishGuardOpen(false)}
         onConfirmPublish={confirmPublishWithSave}
-        onJumpToScope={() => setSubTab("scope")}
-        onJumpToVerify={() => setSubTab("verify")}
+        onJumpToScope={focusScopeBindings}
+        onJumpToVerify={() => setReplayOpen(true)}
+      />
+
+      <OrgRuleGovernanceDrawer
+        open={orgGovOpen}
+        rule={ruleForm}
+        onClose={() => setOrgGovOpen(false)}
+        onSaved={(text) => {
+          notify(text);
+          void loadRulesPage();
+          if (ruleForm.id) void selectRuleById(ruleForm.id);
+        }}
+      />
+
+      <SingleRuleExportModal
+        open={singleExportOpen}
+        ruleCode={ruleForm.rule_code}
+        ruleName={ruleForm.rule_name}
+        onClose={() => setSingleExportOpen(false)}
+        onExported={(text) => notify(text)}
+      />
+
+      <SingleRuleImportModal
+        open={singleImportOpen}
+        onClose={() => setSingleImportOpen(false)}
+        onImported={(rid, rcode, openSandbox) => {
+          notify(`已成功导入规则 ${rcode}`);
+          void Promise.all([loadRulesPage(), loadMetadata()]);
+          void selectRuleById(rid);
+          if (openSandbox) {
+            setDrawerOpen(true);
+          }
+        }}
       />
     </div>
   );

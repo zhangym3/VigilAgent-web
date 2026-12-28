@@ -7,7 +7,9 @@ export type BusinessModuleId =
   | "data_hub"
   | "api_center"
   | "iam"
-  | "ai_hub";
+  | "ai_hub"
+  | "drg"
+  | "insur";
 
 export type ModuleId = "module_hub" | BusinessModuleId;
 
@@ -40,6 +42,7 @@ export interface GovernanceBanner {
   active_vector_dim?: number | null;
   deid_enforced: boolean;
   rerank_enabled: boolean;
+  ocr_service_url?: string | null;
 }
 
 export interface ModuleTabDef {
@@ -68,7 +71,7 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
   module_hub: {
     id: "module_hub",
     name: "守鉴 VigilAgent",
-    shortDesc: "模块启停 · 运行依赖 · 角色预览",
+    shortDesc: "应用总览 · 扩展插槽 · 角色预览",
     domain: "hub",
     accent: "#0F172A",
     soft: "#F1F5F9",
@@ -125,6 +128,7 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
     defaultSubTab: "editor",
     tabs: [
       { id: "editor", label: "规则工作室" },
+      { id: "region_packs", label: "地区规则包" },
       { id: "terms", label: "规则词条库" },
       { id: "groups", label: "专项分组" },
       { id: "indicators", label: "指标字典" },
@@ -161,7 +165,8 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
       { id: "std", label: "国家标准库" },
       { id: "his", label: "院内HIS目录" },
       { id: "types", label: "目录大类" },
-      { id: "import", label: "统一导入" }
+      { id: "import", label: "统一导入" },
+      { id: "exchange", label: "数据交换中心", permCode: "exchange:read" }
     ]
   },
   data_hub: {
@@ -214,7 +219,8 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
       { id: "depts", label: "部门科室", permCode: "iam:dept:view" },
       { id: "posts", label: "岗位管理", permCode: "iam:post:view" },
       { id: "roles", label: "角色授权", permCode: "iam:role:view" },
-      { id: "menus", label: "菜单权限", permCode: "iam:menu:view" }
+      { id: "menus", label: "菜单权限", permCode: "iam:menu:view" },
+      { id: "orgs", label: "医共体医院", permCode: "iam:org:view" }
     ]
   },
   ai_hub: {
@@ -229,8 +235,38 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
     tabs: [
       { id: "overview", label: "运行模式总控" },
       { id: "routes", label: "模型与场景路由" },
-      { id: "pii", label: "PII脱敏审计" },
+      { id: "pii", label: "PII脱敏审计", permCode: "ai_hub:pii:view" },
       { id: "vectors", label: "向量蓝绿治理" }
+    ]
+  },
+  drg: {
+    id: "drg",
+    name: "DRG / DIP 2.0 控费",
+    shortDesc: "多版本入组测算 · DIP 2.0 分值 · 漏编模拟与特例单议",
+    domain: "biz",
+    accent: "#7C3AED",
+    soft: "#F5F3FF",
+    rgb: "124,58,237",
+    defaultSubTab: "overview",
+    tabs: [
+      { id: "overview", label: "分组看板与病例" },
+      { id: "simulator", label: "DRG/DIP 与 What-If 试算" },
+      { id: "special", label: "超支说明与特例单议" }
+    ]
+  },
+  insur: {
+    id: "insur",
+    name: "慢特病·额度与2301",
+    shortDesc: "门诊慢特病管控 · 院科年度预算 · 医保2301交易与白名单",
+    domain: "biz",
+    accent: "#0D9488",
+    soft: "#F0FDFA",
+    rgb: "13,148,136",
+    defaultSubTab: "chronic",
+    tabs: [
+      { id: "chronic", label: "门诊慢特病" },
+      { id: "budgets", label: "年度预算额度" },
+      { id: "tx2301", label: "2301交易与白名单" }
     ]
   }
 };
@@ -264,9 +300,6 @@ export function normalizeNavTarget(target: NavTarget): NormalizedNav {
   if (rawTab === "audit" && target.subTab === "gateway") {
     return { moduleId: "api_center", subTab: "debugger", raw: target };
   }
-  if (rawTab === "drg" || rawTab === "insur") {
-    return { moduleId: "module_hub", subTab: "overview", raw: target };
-  }
   const modId: ModuleId = rawTab in MODULE_DEFS ? (rawTab as ModuleId) : "module_hub";
   const def = MODULE_DEFS[modId];
   let subTab = target.subTab || "";
@@ -286,5 +319,7 @@ export const BUSINESS_MODULE_IDS: BusinessModuleId[] = [
   "data_hub",
   "api_center",
   "iam",
-  "ai_hub"
+  "ai_hub",
+  "drg",
+  "insur"
 ];

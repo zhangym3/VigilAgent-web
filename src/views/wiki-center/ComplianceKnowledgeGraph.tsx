@@ -111,6 +111,7 @@ const JUMP_LABEL: Record<string, string> = {
 
 const ISSUE_BADGE_META: Record<string, { label: string; desc: string; bg: string; color: string; border: string }> = {
   drift: { label: "漂移", desc: "存在未修补的政策/阈值漂移告警", bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
+  lint_warn: { label: "体检告警", desc: "存在待补溯源、指标待配或场景延迟等体检提醒", bg: "#fef3c7", color: "#b45309", border: "#fcd34d" },
   dataset_disabled: { label: "已停用", desc: "底层数据源/数据集已被停用", bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
   unconfigured: { label: "待配取数", desc: "指标尚未配置取数契约或数据集映射", bg: "#fef3c7", color: "#b45309", border: "#fcd34d" },
   no_wiki_basis: { label: "无依据", desc: "已生效规则未关联任何政策 Wiki 依据", bg: "#fef3c7", color: "#b45309", border: "#fcd34d" },
@@ -2282,6 +2283,12 @@ export const ComplianceKnowledgeGraph: React.FC<ComplianceKnowledgeGraphProps> =
                 healthBorder = "#fecaca";
                 healthColor = "#991b1b";
                 healthText = "存在未修补的政策/阈值漂移告警";
+                healthWarn = true;
+              } else if (issues.includes("lint_warn")) {
+                healthBg = "#fffbeb";
+                healthBorder = "#fde68a";
+                healthColor = "#92400e";
+                healthText = "存在待补溯源、指标待配或场景延迟等体检提醒";
                 healthWarn = true;
               } else if (issues.includes("unmapped_his")) {
                 healthBg = "#fffbeb";
