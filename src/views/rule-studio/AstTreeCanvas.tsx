@@ -58,9 +58,9 @@ function traceBadgeClass(res?: string): string {
 }
 
 function traceText(res?: string): string {
-  if (res === "TRUE") return "成立 TRUE";
-  if (res === "FALSE") return "不成立 FALSE";
-  if (res === "UNKNOWN") return "缺依据 UNKNOWN";
+  if (res === "TRUE") return "成立";
+  if (res === "FALSE") return "不成立";
+  if (res === "UNKNOWN") return "缺少依据";
   if (res === "SHORT_CIRCUIT") return "特批放行";
   return res || "";
 }

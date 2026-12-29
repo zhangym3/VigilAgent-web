@@ -770,7 +770,7 @@ export const WikiCenter: React.FC<{
   const citations = detail?.citations || [];
   const activeCit = citations[activeCitIdx];
 
-  const milvusState = gov?.vector_deploy_mode === "disabled" ? "离线" : gov?.vector_index_state || "UNKNOWN";
+  const milvusState = gov?.vector_deploy_mode === "disabled" ? "离线" : gov?.vector_index_state || "未知";
   const milvusColor =
     gov?.vector_deploy_mode === "disabled" ? "#94a3b8" : gov?.vector_index_state === "READY" ? "#10b981" : "#f59e0b";
 

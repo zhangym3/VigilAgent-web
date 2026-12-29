@@ -932,7 +932,7 @@ export const RuleStudio: React.FC<{
           : res.trace?.node_type === "SelfPayExempt"
             ? `自费项目免检放行（${res.elapsed_us}µs）`
             : res.needs_review
-              ? `需转事中复核 (UNKNOWN，${res.elapsed_us}µs)${firstUnknown ? ` · ${firstUnknown.label}：${firstUnknown.reason}` : ""}`
+              ? `需转事中复核（缺少依据，${res.elapsed_us}µs）${firstUnknown ? ` · ${firstUnknown.label}：${firstUnknown.reason}` : ""}`
               : res.triggered
                 ? `命中违规 → 求值=${res.value} (${res.elapsed_us}µs)`
                 : `合规通过 → 求值=${res.value} (${res.elapsed_us}µs)`

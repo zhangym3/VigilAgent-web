@@ -985,7 +985,7 @@ export const IndicatorDictionaryView: React.FC<IndicatorDictionaryViewProps> = (
                       className="input"
                       value={form.default_value}
                       onChange={(e) => setForm({ ...form, default_value: e.target.value })}
-                      placeholder="留空则返回 UNKNOWN（交由事中复核）"
+                      placeholder="留空则按「缺少依据」处理（交由事中复核）"
                       style={{ width: "100%", fontSize: 12.5 }}
                     />
                   </div>

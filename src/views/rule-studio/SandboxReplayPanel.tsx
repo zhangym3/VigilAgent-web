@@ -288,7 +288,7 @@ const SandboxFormBody: React.FC<{
       <input className="input" style={{ fontSize: 12, padding: "4px 7px" }} value={draft.diag} onChange={(e) => onChange({ ...draft, diag: e.target.value })} />
     </div>
     <div>
-      <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>病程记录文本（留空可模拟缺依据 → UNKNOWN 转复核）</div>
+      <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>病程记录文本（留空可模拟缺少依据转复核）</div>
       <textarea className="textarea" rows={2} style={{ fontSize: 12 }} value={draft.emrText} onChange={(e) => onChange({ ...draft, emrText: e.target.value })} />
     </div>
     <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
@@ -349,6 +349,14 @@ const RejectedCandidatesBlock: React.FC<{ candidates?: RejectedScopeCandidate[] 
   );
 };
 
+function formatEvalValueCn(val?: string): string {
+  if (val === "TRUE") return "成立";
+  if (val === "FALSE") return "不成立";
+  if (val === "UNKNOWN") return "缺少依据";
+  if (val === "SHORT_CIRCUIT") return "特批放行";
+  return val || "—";
+}
+
 const EvalResultCard: React.FC<{
   sandboxOut: SandboxOut | null;
   severity: string;
@@ -396,7 +404,7 @@ const EvalResultCard: React.FC<{
     const reasons = collectUnknownTraceReasons(sandboxOut.trace, fieldLabelMap);
     return (
       <div style={{ padding: "10px 12px", borderRadius: 9, background: "#fffbeb", border: "1px solid #fcd34d", color: "#92400e", fontSize: 12.5 }}>
-        <strong>⚠ 需转事中复核 (UNKNOWN)</strong>（耗时 {sandboxOut.elapsed_us}µs）
+        <strong>⚠ 需转事中复核（缺少依据）</strong>（耗时 {sandboxOut.elapsed_us}µs）
         {reasons.length > 0 ? (
           <ul style={{ margin: "5px 0 0", paddingLeft: 16, fontSize: 11.5, lineHeight: 1.5 }}>
             {reasons.slice(0, 4).map((r, i) => (
@@ -415,7 +423,7 @@ const EvalResultCard: React.FC<{
   if (sandboxOut.triggered) {
     return (
       <div style={{ padding: "10px 12px", borderRadius: 9, background: "#fef2f2", border: "1px solid #fca5a5", color: "#991b1b", fontSize: 12.5 }}>
-        <strong>✕ 命中违规 · 触发「{sev.label}」</strong>（求值={sandboxOut.value}，耗时 {sandboxOut.elapsed_us}µs）
+        <strong>✕ 命中违规 · 触发「{sev.label}」</strong>（求值={formatEvalValueCn(sandboxOut.value)}，耗时 {sandboxOut.elapsed_us}µs）
         {memo && <div style={{ fontSize: 11.5, marginTop: 2 }}>{memo}</div>}
         <RejectedCandidatesBlock candidates={rejectedCandidates} />
       </div>
@@ -423,7 +431,7 @@ const EvalResultCard: React.FC<{
   }
   return (
     <div style={{ padding: "10px 12px", borderRadius: 9, background: "#ecfdf5", border: "1px solid #86efac", color: "#065f46", fontSize: 12.5 }}>
-      <strong>✓ 合规通过 · 未触发拦截</strong>（求值={sandboxOut.value}，耗时 {sandboxOut.elapsed_us}µs）
+      <strong>✓ 合规通过 · 未触发拦截</strong>（求值={formatEvalValueCn(sandboxOut.value)}，耗时 {sandboxOut.elapsed_us}µs）
       <RejectedCandidatesBlock candidates={rejectedCandidates} />
     </div>
   );
@@ -734,7 +742,7 @@ export const SandboxVerifyTab: React.FC<SandboxVerifyTabProps> = ({
                       <td className="tabular">{c.item_count}</td>
                       <td>
                         <span className={`pill ${c.new_value === "TRUE" ? "pill-green" : c.new_value === "UNKNOWN" ? "pill-amber" : "pill-gray"}`} style={{ fontSize: 10 }}>
-                          {c.new_value}
+                          {formatEvalValueCn(c.new_value)}
                         </span>
                       </td>
                       <td>

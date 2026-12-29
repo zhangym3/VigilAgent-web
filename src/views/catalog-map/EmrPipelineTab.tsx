@@ -82,7 +82,7 @@ const DEFAULT_CFG: EmrPipelineConfig = {
 function matchBadge(result?: string): { cls: string; text: string } {
   if (result === "TRUE") return { cls: "pill-green", text: "命中指征 (TRUE)" };
   if (result === "FALSE") return { cls: "pill-red", text: "未命中 / 被否定窗拦截 (FALSE)" };
-  return { cls: "pill-amber", text: "缺少依据 (UNKNOWN)" };
+  return { cls: "pill-amber", text: "缺少依据" };
 }
 
 export const EmrPipelineTab: React.FC<EmrPipelineTabProps> = ({
