@@ -127,7 +127,7 @@ export const DataHubModule: React.FC<{
   const triggerManualSync = async () => {
     setBusy("sync");
     try {
-      await apiFetch("/api/v1/patrol/run", { method: "POST", body: JSON.stringify({}) });
+      await apiFetch("/api/v1/patrol/trigger", { method: "POST", body: JSON.stringify({ mode: "incremental", dry_run: false }) });
       setMsg("已触发最新数据同步");
       await loadOverview();
     } catch (e) {

@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatLocalDateTime } from "../../lib/datetime";
 import {
   Activity,
   AlertCircle,
+  ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Download,
   FileSpreadsheet,
@@ -11,6 +13,7 @@ import {
   History,
   Layers,
   ListChecks,
+  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -20,7 +23,9 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Wallet,
+  X,
 } from "lucide-react";
 import { DrgAppliesInlinePanel, SpecialApprovalsInlinePanel } from "./WorkbenchCategoryPanels";
 import { PaginationBar } from "../../components/PaginationBar";
@@ -39,6 +44,8 @@ import {
   ReviewRole,
   SEVERITY_META,
   SelfPayComparisonRow,
+  VerifyFailureDetail,
+  VerifyFeedbackBanner,
   WorkbenchData,
   WorkbenchFinding,
   WorkbenchSceneMode,
@@ -119,6 +126,8 @@ interface FindingListPanelProps {
   busy: string;
   toast: string;
   err: string;
+  verifyFeedback?: VerifyFeedbackBanner | null;
+  onInspectFailedDetail?: (detail: VerifyFailureDetail) => void;
   onClearBanner: () => void;
 }
 
@@ -209,9 +218,13 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   busy,
   toast,
   err,
+  verifyFeedback = null,
+  onInspectFailedDetail,
   onClearBanner,
 }) => {
-  const [diagOpen, setDiagOpen] = useState(false);
+  const [openPopover, setOpenPopover] = useState<null | "clinical" | "approvals" | "actions" | "moreTabs" | "filters">(null);
+  const popScopeRef = useRef<HTMLDivElement | null>(null);
+  const [verifyFeedbackExpanded, setVerifyFeedbackExpanded] = useState(false);
   const [chargeChip, setChargeChip] = useState<ChargeFilterChip>("all");
   const [chargeKw, setChargeKw] = useState("");
   const [selectedChargeIds, setSelectedChargeIds] = useState<number[]>([]);
@@ -221,12 +234,36 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   const [expandedIfaceDateKeys, setExpandedIfaceDateKeys] = useState<Record<string, boolean>>({});
   const [showAllIfaceDates, setShowAllIfaceDates] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    if (!openPopover) return;
+    const onDoc = (e: MouseEvent) => {
+      if (popScopeRef.current && !popScopeRef.current.contains(e.target as Node)) {
+        setOpenPopover(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenPopover(null);
+    };
+    document.addEventListener("mousedown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [openPopover]);
+
   const currentWbEncId = wb?.encounter.id ?? null;
   useEffect(() => {
     setExpandedIfaceTraceKeys(new Set());
     setExpandedIfaceDateKeys({});
     setShowAllIfaceDates({});
+    setVerifyFeedbackExpanded(false);
+    setOpenPopover(null);
   }, [currentWbEncId]);
+
+  useEffect(() => {
+    setVerifyFeedbackExpanded(false);
+  }, [verifyFeedback]);
 
   const toggleIfaceTraceExpand = (groupKey: string) => {
     setExpandedIfaceTraceKeys((prev) => {
@@ -412,20 +449,243 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
     </div>
   );
 
+  const togglePopover = (key: "clinical" | "approvals" | "actions" | "moreTabs" | "filters") => {
+    setOpenPopover((cur) => (cur === key ? null : key));
+  };
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, flex: 1, minHeight: 0 }}>
-      {(toast || err) && (
+    <div
+      ref={popScopeRef}
+      style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0, flex: 1, height: "100%", minHeight: 0, overflow: "hidden" }}
+    >
+      {verifyFeedback && (
         <div
           style={{
-            padding: "8px 12px",
+            padding: "8px 11px",
             borderRadius: 10,
+            background: verifyFeedback.tone === "error" ? "#fef2f2" : verifyFeedback.tone === "warn" ? "#fffbeb" : "#ecfdf5",
+            border: `1px solid ${verifyFeedback.tone === "error" ? "#fecaca" : verifyFeedback.tone === "warn" ? "#fde68a" : "#a7f3d0"}`,
+            fontSize: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            maxHeight: 168,
+            overflowY: "auto",
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+              <AlertCircle
+                size={15}
+                style={{
+                  color: verifyFeedback.tone === "error" ? "#dc2626" : verifyFeedback.tone === "warn" ? "#d97706" : "#059669",
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontWeight: 700,
+                  color: verifyFeedback.tone === "error" ? "#991b1b" : verifyFeedback.tone === "warn" ? "#92400e" : "#065f46",
+                }}
+              >
+                {verifyFeedback.title}
+              </span>
+              {verifyFeedback.syncBadge && (
+                <span
+                  style={{
+                    fontSize: 11,
+                    color: "#334155",
+                    background: "rgba(255,255,255,0.85)",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 999,
+                    padding: "1px 8px",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {verifyFeedback.syncBadge}
+                </span>
+              )}
+              {verifyFeedback.extraBadges.map((badge, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    fontSize: 11,
+                    color: "#475569",
+                    background: "rgba(255,255,255,0.8)",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 999,
+                    padding: "1px 8px",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {badge}
+                </span>
+              ))}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              {verifyFeedback.failedDetails.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setVerifyFeedbackExpanded((v) => !v)}
+                  style={{
+                    border: "1px solid #cbd5e1",
+                    background: "#fff",
+                    borderRadius: 6,
+                    padding: "2px 8px",
+                    fontSize: 11.5,
+                    color: "#334155",
+                    cursor: "pointer",
+                  }}
+                >
+                  {verifyFeedbackExpanded ? "收起" : `展开全部 (${verifyFeedback.failedDetails.length})`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClearBanner}
+                style={{ border: 0, background: "transparent", cursor: "pointer", color: "#64748b", fontSize: 14, lineHeight: 1 }}
+                title="关闭提示"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {(verifyFeedbackExpanded ? verifyFeedback.failedDetails : verifyFeedback.failedDetails.slice(0, 3)).map((d, idx) => {
+              const sevMeta = SEVERITY_META[d.severity] || { label: d.severity, cls: "pill-amber" };
+              const itemTitle = d.item_name || d.item_code || "当前项目";
+              const ruleTitle = d.rule_name || d.rule_code || "合规规则";
+              return (
+                <div
+                  key={`${d.finding_id}-${d.rule_id ?? idx}`}
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 8,
+                    padding: "8px 10px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                      <span className={`pill ${sevMeta.cls}`} style={{ fontSize: 10.5, padding: "0 6px" }}>
+                        {sevMeta.label}
+                      </span>
+                      <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                        {itemTitle}
+                        {d.item_code && d.item_name && d.item_code !== d.item_name && (
+                          <span style={{ fontWeight: 400, color: "#64748b", marginLeft: 4 }}>({d.item_code})</span>
+                        )}
+                      </span>
+                      <span style={{ color: "#94a3b8" }}>·</span>
+                      <span style={{ fontWeight: 600, color: "#991b1b" }}>{ruleTitle}</span>
+                      {d.rule_code && (
+                        <code
+                          style={{
+                            fontSize: 11,
+                            color: "#475569",
+                            background: "#f1f5f9",
+                            border: "1px solid #e2e8f0",
+                            borderRadius: 4,
+                            padding: "0 5px",
+                          }}
+                        >
+                          {d.rule_code}
+                        </code>
+                      )}
+                      {d.check_source && (
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            color: "#1e40af",
+                            background: "#eff6ff",
+                            border: "1px solid #bfdbfe",
+                            borderRadius: 4,
+                            padding: "0 5px",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {d.check_source}
+                        </span>
+                      )}
+                    </div>
+                    {onInspectFailedDetail && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectFailedDetail(d)}
+                        style={{
+                          border: "1px solid #bfdbfe",
+                          background: "#eff6ff",
+                          color: "#1d4ed8",
+                          borderRadius: 6,
+                          padding: "2px 8px",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        查看证据 →
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#334155", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#7f1d1d" }}>未通过原因：</strong>
+                    {d.summary}
+                  </div>
+                  {d.actual_snapshot && (
+                    <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.45 }}>
+                      <strong style={{ color: "#334155" }}>实测数据：</strong>
+                      {d.actual_snapshot}
+                    </div>
+                  )}
+                  {d.cross_source_hint && (
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "#1e40af",
+                        background: "#eff6ff",
+                        border: "1px solid #bfdbfe",
+                        borderRadius: 6,
+                        padding: "4px 8px",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <strong>跨源提示：</strong>
+                      {d.cross_source_hint}
+                    </div>
+                  )}
+                  {d.action_hint && (
+                    <div style={{ fontSize: 11.5, color: "#64748b", lineHeight: 1.4 }}>
+                      <strong>建议处理：</strong>
+                      {d.action_hint}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!verifyFeedback && (toast || err) && (
+        <div
+          style={{
+            padding: "5px 10px",
+            borderRadius: 8,
             background: err ? "var(--danger-soft)" : "var(--primary-soft)",
             color: err ? "var(--danger)" : "var(--primary)",
             border: `1px solid ${err ? "#fecaca" : "#bfdbfe"}`,
-            fontSize: 12.5,
+            fontSize: 12,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            flexShrink: 0,
           }}
         >
           <span>{err || toast}</span>
@@ -473,806 +733,662 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
         </div>
       ) : (
         <>
-          {/* Sticky 2-Row Patient Cockpit + 6 Legacy Tabs */}
-          <div className="card" style={{ padding: "12px 14px 0", display: "flex", flexDirection: "column", gap: 10 }}>
-            {/* Row 1: Identity + Diagnosis Ribbon + Pre-Discharge Gate + Role Switch */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-              <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-                  <h3 style={{ margin: 0, fontSize: 16 }}>
-                    {wb.encounter.patient_name_masked || `患者#${wb.encounter.id}`}
-                  </h3>
-                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    {wb.encounter.gender || "-"} · {wb.encounter.age_years != null ? `${wb.encounter.age_years}岁` : "-岁"} · {wb.encounter.dept_name || "-"} ·{" "}
-                    <span className="tabular">{wb.encounter.visit_no}</span>
-                  </span>
-                  {wb.encounter.doctor_name && (
-                    <span className="pill" style={{ fontSize: 11.5 }}>
-                      管床：{wb.encounter.doctor_name}
-                    </span>
-                  )}
-                  <span className={`pill ${statusMeta.cls}`} style={{ fontSize: 11.5 }}>
-                    {statusMeta.label}
-                  </span>
-                  {wb.encounter.stay_days ? (
-                    <span className="pill pill-blue tabular" style={{ fontSize: 11.5 }}>
-                      {wb.encounter.stay_days}天
-                    </span>
-                  ) : null}
-                </div>
+          {/* Ultra-Compact 2-Row Patient Cockpit (~82px) */}
+          {(() => {
+            const b = wb?.approval_badges;
+            const approvalPills: Array<{ key: string; label: string; count: number; color: string; bg: string; border: string; action?: () => void }> = [];
+            if (b) {
+              if ((b.self_to_insur_pending ?? 0) > 0) approvalPills.push({ key: "self_to_insur", label: `自费转医保待审 ×${b.self_to_insur_pending}`, count: b.self_to_insur_pending!, color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE" });
+              if ((b.dept_review_pending ?? 0) > 0) approvalPills.push({ key: "mid_appeal", label: `明细申诉·待科审 ×${b.dept_review_pending}`, count: b.dept_review_pending!, color: "#0F766E", bg: "#F0FDFA", border: "#99F6E4" });
+              if ((b.mid_appeal_pending ?? 0) > 0) approvalPills.push({ key: "mid_appeal", label: `明细申诉·待终审 ×${b.mid_appeal_pending}`, count: b.mid_appeal_pending!, color: "#2563EB", bg: "#EFF6FF", border: "#BFDBFE" });
+              if ((b.fixed_appr_pending ?? 0) > 0) approvalPills.push({ key: "fixed_appr", label: `固定费用免收待审 ×${b.fixed_appr_pending}`, count: b.fixed_appr_pending!, color: "#EA580C", bg: "#FFF7ED", border: "#FED7AA" });
+              if ((b.fixed_appr_approved ?? 0) > 0) approvalPills.push({ key: "fixed_appr", label: `固定费用免收已核准 ×${b.fixed_appr_approved}`, count: b.fixed_appr_approved!, color: "#9A3412", bg: "#FFEDD5", border: "#FDBA74" });
+              if ((b.repeat_hosp_pending ?? 0) > 0) approvalPills.push({ key: "repeat_hospitalization", label: `15天重复住院待审 ×${b.repeat_hosp_pending}`, count: b.repeat_hosp_pending!, color: "#DC2626", bg: "#FEF2F2", border: "#FECACA" });
+              if ((b.repeat_hosp_approved ?? 0) > 0) approvalPills.push({ key: "repeat_hospitalization", label: `重复住院已核准 ×${b.repeat_hosp_approved}`, count: b.repeat_hosp_approved!, color: "#991B1B", bg: "#FEE2E2", border: "#FCA5A5" });
+              if ((b.special_item_pending ?? 0) > 0) approvalPills.push({ key: "special_item_quota", label: `耗材/病种特批待审 ×${b.special_item_pending}`, count: b.special_item_pending!, color: "#92400E", bg: "#FEF3C7", border: "#FDE68A" });
+              if ((b.drg_apply_pending ?? 0) > 0) approvalPills.push({ key: "drg_apply", label: `DRG高倍率/特单待审 ×${b.drg_apply_pending}`, count: b.drg_apply_pending!, color: "#059669", bg: "#ECFDF5", border: "#A7F3D0" });
+              if ((b.self_pay_unsigned ?? 0) > 0) approvalPills.push({ key: "self_pay_notice", label: `自费告知未签 ×${b.self_pay_unsigned}`, count: b.self_pay_unsigned!, color: "#B45309", bg: "#FFFBEB", border: "#FDE68A", action: () => onCenterTabChange("selfbill") });
+            }
+            const approvalTotal = approvalPills.reduce((sum, p) => sum + p.count, 0);
+            const hasRiskAlert = Boolean(
+              wb.drg_preview?.overrun_flag ||
+                wb.emr_status?.missing_emr ||
+                (wb.risk_signals && wb.risk_signals.length > 0)
+            );
+            const canUndoPreDischarge =
+              wb.encounter.status === "pre_discharge" || Boolean(wb.encounter.discharge_at);
+            const canUndoTransfer = wb.encounter.status === "transferred";
+            const drgCount = (wb?.drg_applies || []).length;
+            const drgPending = (wb?.drg_applies || []).filter((d) => d.status === "submitted").length;
+            const spPending = (wb?.special_approvals || []).filter((s) => s.status === "pending").length;
+            const showDrgTab = drgCount > 0 || Boolean(wb?.drg_preview?.overrun_flag) || centerTab === "drg_applies";
+            const isSecondaryTabActive =
+              centerTab === "special_approvals" ||
+              centerTab === "drg_applies" ||
+              centerTab === "budget" ||
+              centerTab === "logs" ||
+              centerTab === "sync";
+            const secondaryTabLabel =
+              centerTab === "special_approvals"
+                ? "特批与免收"
+                : centerTab === "drg_applies"
+                  ? "DRG/特单"
+                  : centerTab === "budget"
+                    ? "预算信息"
+                    : centerTab === "logs"
+                      ? `日志(${events.length})`
+                      : centerTab === "sync"
+                        ? "同步任务"
+                        : "更多视图";
+            const gateText = canPassGate
+              ? "准予放行"
+              : staleBlockedState
+                ? "待刷新状态"
+                : blockingCount > 0 && preOrderOpenCount > 0
+                  ? `阻断 · ${blockingCount}拦+${preOrderOpenCount}事前`
+                  : preOrderOpenCount > 0
+                    ? `阻断 · ${preOrderOpenCount}事前`
+                    : `阻断 · ${blockingCount}硬拦`;
+            const gateTitle = canPassGate
+              ? "硬拦截与事前拦截已清零 · 可办理整案审核"
+              : staleBlockedState
+                ? "点击「费用校验」更新放行结论"
+                : preOrderOpenCount > 0 && blockingCount === 0
+                  ? "点击前往「事前开单拦截」完成重验或登记通过"
+                  : `未核销违规额 ¥${fmtMoney(summary?.unwritten_violation_amount)}`;
 
-                <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap", position: "relative", fontSize: 12 }}>
-                  <span style={{ color: "var(--text-muted)" }}>主诊断：</span>
-                  <strong style={{ color: "var(--text-main)" }}>
-                    {wb.encounter.primary_diag_code ? `${wb.encounter.primary_diag_code} ` : ""}
-                    {wb.encounter.primary_diag_name || "待补充"}
-                  </strong>
-                  {secondaryCount > 0 && (
+            return (
+              <div className="va-card aw-cockpit">
+                {/* Row 1: Identity + Gate Pill + Triggered Clinical/Approval Popovers + Compact Role & Primary Actions */}
+                <div className="aw-row-top">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0, flex: "1 1 360px" }}>
+                    <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 800, color: "#0F172A", whiteSpace: "nowrap" }}>
+                      {wb.encounter.patient_name_masked || `患者#${wb.encounter.id}`}
+                    </h3>
+                    <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                      {wb.encounter.gender || "-"}·{wb.encounter.age_years != null ? `${wb.encounter.age_years}岁` : "-"}·{wb.encounter.dept_name || "-"}·<span className="tabular">{wb.encounter.visit_no}</span>
+                    </span>
+                    <span className={`pill ${statusMeta.cls}`} style={{ fontSize: 10.5, padding: "1px 6px" }}>
+                      {statusMeta.label}
+                    </span>
+                    {wb.encounter.stay_days ? (
+                      <span className="pill pill-blue tabular" style={{ fontSize: 10.5, padding: "1px 6px" }}>
+                        {wb.encounter.stay_days}天
+                      </span>
+                    ) : null}
+
+                    {/* Compact Pre-Discharge Gate Pill */}
                     <button
                       type="button"
-                      className="pill pill-blue"
-                      style={{ border: "1px solid #bfdbfe", cursor: "pointer", fontSize: 11.5 }}
-                      onClick={() => setDiagOpen((o) => !o)}
-                    >
-                      +{secondaryCount} 项副诊断
-                    </button>
-                  )}
-                  {activeSpecialCount > 0 && (
-                    <button
-                      type="button"
-                      className="pill pill-green"
-                      style={{ border: "1px solid #a7f3d0", cursor: "pointer", fontSize: 11.5 }}
-                      onClick={() => onOpenDrawer(rows[0] || null, "insur")}
-                    >
-                      特批备案 ({activeSpecialCount})
-                    </button>
-                  )}
-                  {wb.encounter.discharge_at && (
-                    <span className="tabular" style={{ color: "var(--text-muted)" }}>
-                      预出：{formatLocalDateTime(wb.encounter.discharge_at, { includeSeconds: false })}
-                    </span>
-                  )}
-
-                  {diagOpen && (
-                    <div
+                      title={gateTitle}
+                      onClick={
+                        preOrderOpenCount > 0 && blockingCount === 0
+                          ? () => {
+                              onCenterTabChange("summary");
+                              onSceneModeChange("pre_order");
+                            }
+                          : undefined
+                      }
                       style={{
-                        position: "absolute",
-                        left: 0,
-                        top: 26,
-                        zIndex: 40,
-                        width: 360,
-                        maxWidth: "90vw",
-                        background: "#fff",
-                        border: "1px solid var(--border)",
-                        borderRadius: 10,
-                        padding: 12,
-                        boxShadow: "0 12px 28px rgba(15,23,42,0.14)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        padding: "1px 8px",
+                        borderRadius: 999,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        background: canPassGate ? "#ecfdf5" : staleBlockedState ? "#fffbeb" : "#fef2f2",
+                        border: `1px solid ${canPassGate ? "#a7f3d0" : staleBlockedState ? "#fde68a" : "#fecaca"}`,
+                        color: canPassGate ? "#047857" : staleBlockedState ? "#b45309" : "#b91c1c",
+                        cursor: preOrderOpenCount > 0 && blockingCount === 0 ? "pointer" : "default",
+                        whiteSpace: "nowrap",
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, paddingBottom: 6, borderBottom: "1px solid var(--border)" }}>
-                        <strong>全量结构化诊断（ICD-10）</strong>
-                        <button type="button" onClick={() => setDiagOpen(false)} style={{ border: 0, background: "transparent", cursor: "pointer" }}>
-                          ✕
-                        </button>
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column", gap: 5, maxHeight: 240, overflowY: "auto" }}>
-                        {diagEntries.map((d, i) => (
-                          <div
-                            key={`${d.diag_code}-${i}`}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              gap: 8,
-                              padding: "5px 8px",
-                              borderRadius: 6,
-                              background: "#f8fafc",
-                            }}
-                          >
-                            <span>
-                              <strong style={{ color: "var(--primary)", fontFamily: "monospace", marginRight: 6 }}>
-                                {d.diag_code}
-                              </strong>
-                              {d.diag_name || "（未同步中文名）"}
-                            </span>
-                            <span className={`pill ${d.is_main ? "pill-blue" : ""}`} style={{ fontSize: 11 }}>
-                              {d.is_main ? "主" : "副"}
-                            </span>
+                      {canPassGate ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+                      {gateText}
+                    </button>
+
+                    {/* Triggered Clinical Info / ICD-10 / DRG / EMR / Risk Popover */}
+                    <div className="aw-pop-anchor">
+                      <button
+                        type="button"
+                        onClick={() => togglePopover("clinical")}
+                        title="点击查看全量诊断、DRG 预览、病历状态、风险信号与管床信息"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          height: 22,
+                          padding: "0 7px",
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          background: openPopover === "clinical" ? "#eef2ff" : "#f8fafc",
+                          border: `1px solid ${openPopover === "clinical" ? "#818cf8" : "#e2e8f0"}`,
+                          color: "#334155",
+                          cursor: "pointer",
+                          maxWidth: 230,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {wb.encounter.primary_diag_name || wb.encounter.primary_diag_code || "诊断待补充"}
+                        </span>
+                        {secondaryCount > 0 && <span style={{ color: "#2563eb", flexShrink: 0 }}>+{secondaryCount}</span>}
+                        {hasRiskAlert && (
+                          <span
+                            style={{ width: 6, height: 6, borderRadius: 999, background: wb.drg_preview?.overrun_flag ? "#dc2626" : "#d97706", flexShrink: 0 }}
+                            title="存在 DRG 超支 / 缺病历 / 风险信号"
+                          />
+                        )}
+                        <ChevronDown size={11} style={{ flexShrink: 0, color: "#94a3b8" }} />
+                      </button>
+
+                      {openPopover === "clinical" && (
+                        <div className="aw-popover aw-popover-left" style={{ width: 380, maxWidth: "90vw", padding: 11, gap: 8 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #eef2f6", paddingBottom: 5 }}>
+                            <strong style={{ fontSize: 12.5, color: "#0f172a" }}>临床诊断与风险概况</strong>
+                            <button type="button" onClick={() => setOpenPopover(null)} style={{ border: 0, background: "transparent", cursor: "pointer", color: "#64748b" }}>
+                              <X size={13} />
+                            </button>
                           </div>
-                        ))}
-                      </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, fontSize: 11.5, color: "#475569" }}>
+                            {wb.encounter.doctor_name && <span className="pill" style={{ fontSize: 11 }}>管床：{wb.encounter.doctor_name}</span>}
+                            {wb.encounter.discharge_at && (
+                              <span className="pill tabular" style={{ fontSize: 11 }}>
+                                预出：{formatLocalDateTime(wb.encounter.discharge_at, { includeSeconds: false })}
+                              </span>
+                            )}
+                            {activeSpecialCount > 0 && (
+                              <button
+                                type="button"
+                                className="pill pill-green"
+                                style={{ border: "1px solid #a7f3d0", cursor: "pointer", fontSize: 11 }}
+                                onClick={() => {
+                                  setOpenPopover(null);
+                                  onOpenDrawer(rows[0] || null, "insur");
+                                }}
+                              >
+                                特批备案 ({activeSpecialCount}) →
+                              </button>
+                            )}
+                          </div>
+                          {(wb.drg_preview || wb.emr_status?.missing_emr || (wb.risk_signals && wb.risk_signals.length > 0)) && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                              {wb.drg_preview && (
+                                <span
+                                  className={`pill ${wb.drg_preview.overrun_flag ? "pill-red" : "pill-green"} tabular`}
+                                  style={{ fontSize: 11 }}
+                                >
+                                  DRG {wb.drg_preview.drg_code || "-"}
+                                  {Number(wb.drg_preview.standard_fee) > 0
+                                    ? ` · 基准¥${fmtMoney(wb.drg_preview.standard_fee)} · ${wb.drg_preview.overrun_flag ? `超支${wb.drg_preview.cost_ratio}x` : "受控"}`
+                                    : ""}
+                                </span>
+                              )}
+                              {wb.emr_status?.missing_emr && (
+                                <span className="pill pill-amber" style={{ fontSize: 11 }}>
+                                  缺电子病历（部分规则待核）
+                                </span>
+                              )}
+                              {(wb.risk_signals || [])
+                                .filter((sig) => sig.code !== "drg_severe_overrun" && sig.code !== "missing_emr_evidence")
+                                .map((sig) => (
+                                  <span
+                                    key={sig.code}
+                                    className={`pill ${sig.severity === "high" ? "pill-red" : sig.severity === "medium" ? "pill-amber" : "pill-blue"}`}
+                                    style={{ fontSize: 11 }}
+                                    title={sig.detail}
+                                  >
+                                    {sig.title}
+                                  </span>
+                                ))}
+                            </div>
+                          )}
+                          <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b" }}>全量结构化诊断（ICD-10）</div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 200, overflowY: "auto" }}>
+                            {diagEntries.length === 0 ? (
+                              <div style={{ fontSize: 12, color: "#94a3b8" }}>暂无结构化诊断</div>
+                            ) : (
+                              diagEntries.map((d, i) => (
+                                <div
+                                  key={`${d.diag_code}-${i}`}
+                                  style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "center",
+                                    gap: 8,
+                                    padding: "4px 7px",
+                                    borderRadius: 6,
+                                    background: "#f8fafc",
+                                    fontSize: 11.5,
+                                  }}
+                                >
+                                  <span>
+                                    <strong style={{ color: "var(--primary)", fontFamily: "monospace", marginRight: 5 }}>
+                                      {d.diag_code}
+                                    </strong>
+                                    {d.diag_name || "（未同步中文名）"}
+                                  </span>
+                                  <span className={`pill ${d.is_main ? "pill-blue" : ""}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                                    {d.is_main ? "主" : "副"}
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              </div>
 
-              {/* Center Pre-Discharge Gate Verdict */}
-              <div
-                onClick={
-                  preOrderOpenCount > 0 && blockingCount === 0
-                    ? () => {
-                        onCenterTabChange("summary");
-                        onSceneModeChange("pre_order");
-                      }
-                    : undefined
-                }
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: "7px 12px",
-                  borderRadius: 10,
-                  background: canPassGate ? "#ecfdf5" : staleBlockedState ? "#fffbeb" : "#fef2f2",
-                  border: `1px solid ${canPassGate ? "#a7f3d0" : staleBlockedState ? "#fde68a" : "#fecaca"}`,
-                  color: canPassGate ? "#047857" : staleBlockedState ? "#b45309" : "#b91c1c",
-                  flexShrink: 0,
-                  cursor: preOrderOpenCount > 0 && blockingCount === 0 ? "pointer" : "default",
-                }}
-              >
-                {canPassGate ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}
-                <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.3 }}>
-                    {canPassGate
-                      ? "准予预出院放行"
-                      : staleBlockedState
-                        ? "病例状态待刷新 · 暂无未核销硬拦截"
-                        : blockingCount > 0 && preOrderOpenCount > 0
-                          ? `阻断放行 · ${blockingCount} 项硬拦截 + ${preOrderOpenCount} 条事前拦截`
-                          : preOrderOpenCount > 0
-                            ? `阻断放行 · 剩 ${preOrderOpenCount} 条事前开单拦截未处理`
-                            : `阻断放行 · 剩 ${blockingCount} 项硬拦截`}
+                    {/* Triggered Approval Badges Popover (shown ONLY when pending items exist) */}
+                    {approvalPills.length > 0 && (
+                      <div className="aw-pop-anchor">
+                        <button
+                          type="button"
+                          onClick={() => togglePopover("approvals")}
+                          className="pill pill-purple"
+                          style={{
+                            border: "1px solid #c4b5fd",
+                            fontSize: 10.5,
+                            padding: "1px 7px",
+                            cursor: "pointer",
+                            fontWeight: 700,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          分类审批 ×{approvalTotal} <ChevronDown size={10} />
+                        </button>
+                        {openPopover === "approvals" && (
+                          <div className="aw-popover aw-popover-left" style={{ minWidth: 230, padding: 8, gap: 5 }}>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", padding: "0 2px" }}>本患者分类审批快捷入口</div>
+                            {approvalPills.map((pl) => (
+                              <button
+                                key={pl.label}
+                                type="button"
+                                onClick={() => {
+                                  setOpenPopover(null);
+                                  if (pl.action) pl.action();
+                                  else onOpenApprovalCategory?.(pl.key);
+                                }}
+                                style={{
+                                  border: `1px solid ${pl.border}`,
+                                  background: pl.bg,
+                                  color: pl.color,
+                                  borderRadius: 7,
+                                  padding: "5px 9px",
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  textAlign: "left",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                }}
+                              >
+                                <span>{pl.label}</span>
+                                <span>→</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="tabular" style={{ fontSize: 12, opacity: 0.9, lineHeight: 1.3 }}>
-                    {canPassGate
-                      ? "硬拦截与事前拦截已清零 · 可办理整案审核"
-                      : staleBlockedState
-                        ? "点击「重新校验」更新放行结论"
-                        : preOrderOpenCount > 0 && blockingCount === 0
-                          ? "点击前往「事前开单拦截」完成重验或登记通过"
-                          : `未核销违规额 ¥${fmtMoney(summary?.unwritten_violation_amount)}`}
-                  </div>
-                </div>
-              </div>
 
-              {/* Role Switcher */}
-              {roleSwitcher}
-            </div>
+                  {/* Right: Compact Role Toggle + Primary Actions + More Actions Popover */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0, flexWrap: "wrap" }}>
+                    {canSwitchRole ? (
+                      <button
+                        type="button"
+                        onClick={() => onRoleChange(role === "auditor" ? "doctor" : "auditor")}
+                        title="点击切换「医保预审核 / 临床事中审核」视角"
+                        style={{
+                          height: 26,
+                          padding: "0 8px",
+                          borderRadius: 7,
+                          border: `1px solid ${role === "auditor" ? "#bfdbfe" : "#ddd6fe"}`,
+                          background: role === "auditor" ? "#eff6ff" : "#f5f3ff",
+                          color: role === "auditor" ? "#1d4ed8" : "#6d28d9",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {role === "auditor" ? "医保视角" : "临床视角"}
+                        <ArrowLeftRight size={11} />
+                      </button>
+                    ) : (
+                      <span className="pill" style={{ fontSize: 10.5, color: "#6d28d9", background: "#f5f3ff", borderColor: "#ddd6fe", padding: "1px 6px" }}>
+                        临床权限
+                      </span>
+                    )}
 
-            {/* Risk Signal & DRG / EMR Ribbon */}
-            {(wb.drg_preview || wb.emr_status?.missing_emr || (wb.risk_signals && wb.risk_signals.length > 0)) && (
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 11.5 }}>
-                {wb.drg_preview && (
-                  <span
-                    className={`pill ${wb.drg_preview.overrun_flag ? "pill-red" : "pill-green"} tabular`}
-                    style={{ fontSize: 11.5 }}
-                    title={`DRG ${wb.drg_preview.drg_code || ""} ${wb.drg_preview.drg_name}（${wb.drg_preview.version_code}）· 基准 ¥${fmtMoney(wb.drg_preview.standard_fee)} · 当前 ¥${fmtMoney(wb.drg_preview.actual_fee)} · 结余/超支 ¥${fmtMoney(wb.drg_preview.profit_loss)}`}
-                  >
-                    DRG {wb.drg_preview.drg_code || "-"}
-                    {Number(wb.drg_preview.standard_fee) > 0
-                      ? ` · 基准¥${fmtMoney(wb.drg_preview.standard_fee)} · ${wb.drg_preview.overrun_flag ? `超支${wb.drg_preview.cost_ratio}x` : "费用受控"}`
-                      : ""}
-                  </span>
-                )}
-                {wb.emr_status?.missing_emr && (
-                  <span
-                    className="pill pill-amber"
-                    style={{ fontSize: 11.5 }}
-                    title="未同步到电子病历文书，依赖病程记录的限用规则可能暂挂待核"
-                  >
-                    缺电子病历（部分规则待核）
-                  </span>
-                )}
-                {(wb.risk_signals || [])
-                  .filter((sig) => sig.code !== "drg_severe_overrun" && sig.code !== "missing_emr_evidence")
-                  .map((sig) => (
-                    <span
-                      key={sig.code}
-                      className={`pill ${sig.severity === "high" ? "pill-red" : sig.severity === "medium" ? "pill-amber" : "pill-blue"}`}
-                      style={{ fontSize: 11.5 }}
-                      title={sig.detail}
-                    >
-                      {sig.title}
-                    </span>
-                  ))}
-              </div>
-            )}
-
-            {/* Row 2: Role-specific Legacy Operation Toolbar + Compact KPI */}
-            <div
-              style={{
-                paddingTop: 9,
-                borderTop: "1px solid var(--border-soft)",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 8,
-                flexWrap: "wrap",
-              }}
-            >
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                {(() => {
-                  const canUndoPreDischarge =
-                    wb.encounter.status === "pre_discharge" || Boolean(wb.encounter.discharge_at);
-                  const canUndoTransfer = wb.encounter.status === "transferred";
-                  if (role === "auditor") {
-                    return (
+                    {role === "auditor" ? (
                       <>
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
+                          style={{ height: 26, padding: "0 9px", fontSize: 11.5 }}
                           disabled={Boolean(busy)}
                           onClick={() => onPatientAction("insur_approve")}
                         >
-                          <ShieldCheck size={13} /> 审核通过（整案）
-                        </button>
-                        {wb.encounter.status === "discharged" && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={Boolean(busy)}
-                            onClick={() => onPatientAction("undo_insur_approve")}
-                          >
-                            撤消审核
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={Boolean(busy)}
-                          onClick={() => onPatientAction("pre_discharge")}
-                        >
-                          预出院
-                        </button>
-                        {canUndoPreDischarge && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={Boolean(busy)}
-                            onClick={() => onPatientAction("undo_pre_discharge")}
-                          >
-                            撤消预出
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={Boolean(busy)}
-                          onClick={() => onPatientAction("transfer_dept")}
-                        >
-                          转出科室
-                        </button>
-                        {canUndoTransfer && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={Boolean(busy)}
-                            onClick={() => onPatientAction("undo_transfer_dept")}
-                          >
-                            撤消转科
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          title="直接从 HIS 同步当前患者的最新费用、诊断与退费并重新审签"
-                          disabled={Boolean(busy)}
-                          onClick={onSyncCurrent}
-                        >
-                          {busy === "sync_current" ? "同步中..." : "费用同步"}
+                          <ShieldCheck size={12} /> 审核通过
                         </button>
                         <button
                           type="button"
                           className="btn btn-sm"
-                          title="向 HIS 核查当前患者增量费用/退费并执行全案重算（在院走事中监测，预出院走 1010 门禁）"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                          title="向 HIS 核查当前患者增量费用/退费并执行全案重算"
                           disabled={busy === "recheck"}
                           onClick={onRecheck}
                         >
-                          <RefreshCw size={12} /> {busy === "recheck" ? "校验中..." : "费用校验"}
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={onExportCsv}>
-                          <Download size={12} /> 导出
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={onOpenSpecialModal}>
-                          <Plus size={12} /> 登记特批
+                          <RefreshCw size={11} /> {busy === "recheck" ? "校验中..." : "费用校验"}
                         </button>
                         {onToggleDrawer && (
                           <button
                             type="button"
                             className={`btn btn-sm ${drawerOpen ? "btn-primary" : ""}`}
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
                             onClick={onToggleDrawer}
                             title={drawerOpen ? "收起右侧证据抽屉" : "展开右侧证据与AI抽屉"}
                           >
-                            {drawerOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />} 证据侧栏
+                            {drawerOpen ? <PanelRightClose size={12} /> : <PanelRightOpen size={12} />} 证据
                           </button>
                         )}
                       </>
-                    );
-                  }
-                  return (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={Boolean(busy)}
-                        onClick={() => onPatientAction("pre_discharge")}
-                      >
-                        预出院
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={Boolean(busy) || !canUndoPreDischarge}
-                        onClick={() => onPatientAction("undo_pre_discharge")}
-                      >
-                        撤消预出
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={Boolean(busy)}
-                        onClick={() => onPatientAction("transfer_dept")}
-                      >
-                        转出科室
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={Boolean(busy) || !canUndoTransfer}
-                        onClick={() => onPatientAction("undo_transfer_dept")}
-                      >
-                        撤消转科
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        title="直接从 HIS 同步当前患者的最新费用、诊断与退费并重新审签"
-                        disabled={Boolean(busy)}
-                        onClick={onSyncCurrent}
-                      >
-                        {busy === "sync_current" ? "同步中..." : "费用同步"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        title="向 HIS 核查当前患者增量费用/退费并执行全案重算（在院走事中监测，预出院走 1010 门禁）"
-                        disabled={busy === "recheck"}
-                        onClick={onRecheck}
-                      >
-                        <RefreshCw size={12} /> {busy === "recheck" ? "校验中..." : "费用校验"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
-                        disabled={Boolean(busy)}
-                        onClick={() => onPatientAction("inp_repeat")}
-                      >
-                        报指征
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => onCenterTabChange("selfbill")}>
-                        <Printer size={12} /> 打印自费告知
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={onExportCsv}>
-                        <Download size={12} /> 导出
-                      </button>
-                    </>
-                  );
-                })()}
-              </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          style={{ height: 26, padding: "0 9px", fontSize: 11.5 }}
+                          disabled={Boolean(busy)}
+                          onClick={() => onPatientAction("pre_discharge")}
+                        >
+                          预出院
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                          title="向 HIS 核查当前患者增量费用/退费并执行全案重算"
+                          disabled={busy === "recheck"}
+                          onClick={onRecheck}
+                        >
+                          <RefreshCw size={11} /> {busy === "recheck" ? "校验中..." : "费用校验"}
+                        </button>
+                      </>
+                    )}
 
-              <div style={{ display: "flex", gap: 12, fontSize: 12, flexWrap: "wrap" }} className="tabular">
-                <span style={{ color: "var(--text-muted)" }}>
-                  总费用 <strong style={{ color: "var(--text-main)" }}>¥{fmtMoney(wb.encounter.total_amount)}</strong>
-                </span>
-                <span style={{ color: "var(--text-muted)" }}>
-                  待审违规 <strong style={{ color: "#dc2626" }}>¥{fmtMoney(summary?.unwritten_violation_amount)}</strong>
-                </span>
-                <span style={{ color: "var(--text-muted)" }}>
-                  自费合计 <strong style={{ color: "#b45309" }}>¥{fmtMoney(budget?.self_pay_amount)}</strong>
-                </span>
-                <span style={{ color: "var(--text-muted)" }}>
-                  待处置申诉 <strong style={{ color: "#1d4ed8" }}>{summary?.open_appeal_count ?? 0}</strong>
-                </span>
-              </div>
-            </div>
+                    <div className="aw-pop-anchor">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ height: 26, width: 28, padding: 0 }}
+                        onClick={() => togglePopover("actions")}
+                        title="更多病例操作"
+                        aria-label="更多病例操作"
+                      >
+                        <MoreHorizontal size={14} />
+                      </button>
+                      {openPopover === "actions" && (
+                        <div className="aw-popover" role="menu">
+                          {role === "auditor" ? (
+                            <>
+                              {wb.encounter.status === "discharged" && (
+                                <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("undo_insur_approve"); }}>
+                                  撤消审核
+                                </button>
+                              )}
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("pre_discharge"); }}>
+                                预出院
+                              </button>
+                              {canUndoPreDischarge && (
+                                <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("undo_pre_discharge"); }}>
+                                  撤消预出
+                                </button>
+                              )}
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("transfer_dept"); }}>
+                                转出科室
+                              </button>
+                              {canUndoTransfer && (
+                                <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("undo_transfer_dept"); }}>
+                                  撤消转科
+                                </button>
+                              )}
+                              <div className="rs-more-divider" />
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onSyncCurrent(); }}>
+                                <RefreshCw size={12} /> {busy === "sync_current" ? "同步中..." : "费用同步（从 HIS 拉取）"}
+                              </button>
+                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onOpenSpecialModal(); }}>
+                                <Plus size={12} /> 登记特批
+                              </button>
+                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onExportCsv(); }}>
+                                <Download size={12} /> 导出明细 CSV
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy) || !canUndoPreDischarge} onClick={() => { setOpenPopover(null); onPatientAction("undo_pre_discharge"); }}>
+                                撤消预出
+                              </button>
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("transfer_dept"); }}>
+                                转出科室
+                              </button>
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy) || !canUndoTransfer} onClick={() => { setOpenPopover(null); onPatientAction("undo_transfer_dept"); }}>
+                                撤消转科
+                              </button>
+                              <div className="rs-more-divider" />
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onSyncCurrent(); }}>
+                                <RefreshCw size={12} /> {busy === "sync_current" ? "同步中..." : "费用同步（从 HIS 拉取）"}
+                              </button>
+                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("inp_repeat"); }}>
+                                报指征（重复住院）
+                              </button>
+                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("selfbill"); }}>
+                                <Printer size={12} /> 打印自费告知
+                              </button>
+                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onExportCsv(); }}>
+                                <Download size={12} /> 导出明细 CSV
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
-            {clinicalVitals && (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                  gap: 8,
-                  paddingTop: 2
-                }}
-              >
-                <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <span style={{ fontSize: 11, color: "#64748B" }}>在院天数</span>
-                  <b className="tabular" style={{ fontSize: 13 }}>{clinicalVitals.stay_days ?? "—"} 天</b>
-                </div>
-                <div
-                  style={{
-                    background: canPassGate ? "#ECFDF5" : staleBlockedState ? "#FFFBEB" : "#FEF2F2",
-                    border: `1px solid ${canPassGate ? "#A7F3D0" : staleBlockedState ? "#FDE68A" : "#FECACA"}`,
-                    borderRadius: 8,
-                    padding: "6px 10px",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "baseline",
-                  }}
-                >
-                  <span style={{ fontSize: 11, color: canPassGate ? "#047857" : staleBlockedState ? "#B45309" : "#B91C1C" }}>
-                    出院门禁
-                  </span>
-                  <b style={{ fontSize: 12.5, color: canPassGate ? "#059669" : staleBlockedState ? "#D97706" : "#DC2626" }}>
-                    {canPassGate ? "正常放行" : staleBlockedState ? "待刷新状态" : "阻断待处置"}
-                  </b>
-                </div>
-                <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <span style={{ fontSize: 11, color: "#64748B" }}>累计费用</span>
-                  <b className="tabular" style={{ fontSize: 13 }}>¥{fmtMoney(clinicalVitals.total_amount)}</b>
-                </div>
-                <div
-                  title="仅统计硬阻断/转自费等建议核减项金额；含警示在内的全部待审违规见上方「待审违规」"
-                  style={{ background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "6px 10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}
-                >
-                  <span style={{ fontSize: 11, color: "#B45309" }}>待核减</span>
-                  <b className="tabular" style={{ fontSize: 13, color: "#B45309" }}>¥{fmtMoney(clinicalVitals.pending_deduct)}</b>
-                </div>
-              </div>
-            )}
-
-            {/* Prominent Patient-Level 7-Category Approval Strip */}
-            {(() => {
-              const b = wb?.approval_badges;
-              if (!b) return null;
-              const pills: Array<{ key: string; label: string; color: string; bg: string; border: string; action?: () => void }> = [];
-              if ((b.self_to_insur_pending ?? 0) > 0) pills.push({ key: "self_to_insur", label: `自费转医保待审 ×${b.self_to_insur_pending}`, color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE" });
-              if ((b.dept_review_pending ?? 0) > 0) pills.push({ key: "mid_appeal", label: `明细申诉·待科审 ×${b.dept_review_pending}`, color: "#0F766E", bg: "#F0FDFA", border: "#99F6E4" });
-              if ((b.mid_appeal_pending ?? 0) > 0) pills.push({ key: "mid_appeal", label: `明细申诉·待终审 ×${b.mid_appeal_pending}`, color: "#2563EB", bg: "#EFF6FF", border: "#BFDBFE" });
-              if ((b.fixed_appr_pending ?? 0) > 0) pills.push({ key: "fixed_appr", label: `固定费用免收待审 ×${b.fixed_appr_pending}`, color: "#EA580C", bg: "#FFF7ED", border: "#FED7AA" });
-              if ((b.fixed_appr_approved ?? 0) > 0) pills.push({ key: "fixed_appr", label: `固定费用免收已核准 ×${b.fixed_appr_approved}`, color: "#9A3412", bg: "#FFEDD5", border: "#FDBA74" });
-              if ((b.repeat_hosp_pending ?? 0) > 0) pills.push({ key: "repeat_hospitalization", label: `15天重复住院待审 ×${b.repeat_hosp_pending}`, color: "#DC2626", bg: "#FEF2F2", border: "#FECACA" });
-              if ((b.repeat_hosp_approved ?? 0) > 0) pills.push({ key: "repeat_hospitalization", label: `重复住院已核准 ×${b.repeat_hosp_approved}`, color: "#991B1B", bg: "#FEE2E2", border: "#FCA5A5" });
-              if ((b.special_item_pending ?? 0) > 0) pills.push({ key: "special_item_quota", label: `耗材/病种特批待审 ×${b.special_item_pending}`, color: "#92400E", bg: "#FEF3C7", border: "#FDE68A" });
-              if ((b.drg_apply_pending ?? 0) > 0) pills.push({ key: "drg_apply", label: `DRG高倍率/特单待审 ×${b.drg_apply_pending}`, color: "#059669", bg: "#ECFDF5", border: "#A7F3D0" });
-              if ((b.self_pay_unsigned ?? 0) > 0) pills.push({ key: "self_pay_notice", label: `自费告知未签 ×${b.self_pay_unsigned}`, color: "#B45309", bg: "#FFFBEB", border: "#FDE68A", action: () => onCenterTabChange("selfbill") });
-              if (pills.length === 0) return null;
-              return (
-                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, padding: "6px 10px", borderRadius: 8, background: "#F8FAFC", border: "1px dashed #CBD5E1" }}>
-                  <span style={{ fontSize: 11.5, fontWeight: 700, color: "#475569", marginRight: 2 }}>本患者分类审批:</span>
-                  {pills.map((pl) => (
+                {/* Row 2: Unified Single-Row Tab Strip + Compact Inline KPI Summary */}
+                <div className="aw-row-tabs">
+                  <div className="aw-tab-strip">
                     <button
-                      key={pl.label}
                       type="button"
-                      onClick={() => (pl.action ? pl.action() : onOpenApprovalCategory?.(pl.key))}
-                      style={{
-                        border: `1px solid ${pl.border}`,
-                        background: pl.bg,
-                        color: pl.color,
-                        borderRadius: 999,
-                        padding: "2px 9px",
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
+                      className={`aw-tab-btn ${centerTab === "summary" && !isPreOrderView ? "active" : ""}`}
+                      onClick={() => onSceneModeChange("workbench")}
                     >
-                      {pl.label} →
+                      <ClipboardCheck size={13} />
+                      在院/出院审签
+                      <span className="va-rs-trigger-count tabular">
+                        {summary?.workbench_open_count ?? summary?.unwritten_findings ?? summary?.total_findings ?? 0}
+                      </span>
                     </button>
-                  ))}
-                </div>
-              );
-            })()}
-
-            {/* Prominent 3-Core Category Color-Coded Switcher + Compact Secondary Sub-Tabs */}
-            {(() => {
-              const drgCount = (wb?.drg_applies || []).length;
-              const drgPending = (wb?.drg_applies || []).filter((d) => d.status === "submitted").length;
-              const spPending = (wb?.special_approvals || []).filter((s) => s.status === "pending").length;
-              const showDrgTab = drgCount > 0 || Boolean(wb?.drg_preview?.overrun_flag) || centerTab === "drg_applies";
-              const cards: Array<{
-                key: string;
-                label: string;
-                badge: string | number;
-                color: string;
-                bg: string;
-                bd: string;
-                active: boolean;
-                highlight: boolean;
-                icon: React.ReactNode;
-                onClick: () => void;
-              }> = [
-                {
-                  key: "in_stay",
-                  label: "在院/出院审签",
-                  badge: summary?.workbench_open_count ?? summary?.unwritten_findings ?? summary?.total_findings ?? 0,
-                  color: "#2563EB",
-                  bg: "#EFF6FF",
-                  bd: "#93C5FD",
-                  active: centerTab === "summary" && !isPreOrderView,
-                  highlight: (summary?.workbench_open_count ?? summary?.unwritten_findings ?? 0) > 0,
-                  icon: <ClipboardCheck size={14} />,
-                  onClick: () => {
-                    onSceneModeChange("workbench");
-                  },
-                },
-                {
-                  key: "pre_order",
-                  label: "事前开单拦截",
-                  badge: preOrderBadge,
-                  color: "#7C3AED",
-                  bg: "#F5F3FF",
-                  bd: "#C4B5FD",
-                  active: centerTab === "summary" && isPreOrderView,
-                  highlight: preOrderBadge > 0,
-                  icon: <AlertCircle size={14} />,
-                  onClick: () => {
-                    onSceneModeChange("pre_order");
-                  },
-                },
-                {
-                  key: "selfbill",
-                  label: "自费告知核验",
-                  badge: spUnsignedCount > 0 ? `未签 ${spUnsignedCount}` : spTotalCount,
-                  color: "#D97706",
-                  bg: "#FFFBEB",
-                  bd: "#FCD34D",
-                  active: centerTab === "selfbill",
-                  highlight: spUnsignedCount > 0,
-                  icon: <FileText size={14} />,
-                  onClick: () => onCenterTabChange("selfbill"),
-                },
-              ];
-              return (
-                <>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8, paddingTop: 4 }}>
-                    {cards.map((c) => (
-                      <button
-                        key={c.key}
-                        type="button"
-                        onClick={c.onClick}
+                    <button
+                      type="button"
+                      className={`aw-tab-btn ${centerTab === "summary" && isPreOrderView ? "active-purple" : ""}`}
+                      onClick={() => onSceneModeChange("pre_order")}
+                    >
+                      <AlertCircle size={13} />
+                      事前拦截
+                      <span
+                        className="tabular"
                         style={{
-                          border: c.active ? `2px solid ${c.color}` : `1px solid ${c.highlight ? c.bd : "#E2E8F0"}`,
-                          borderTop: `3px solid ${c.active || c.highlight ? c.color : "#CBD5E1"}`,
-                          background: c.active ? c.bg : c.highlight ? "#FFFFFF" : "#F8FAFC",
-                          borderRadius: 10,
-                          padding: "7px 11px",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 6,
-                          cursor: "pointer",
-                          boxShadow: c.active ? `0 4px 12px -4px ${c.color}44` : "none",
+                          padding: "0 5px",
+                          borderRadius: 999,
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          background: preOrderBadge > 0 ? "#7C3AED" : "#E2E8F0",
+                          color: preOrderBadge > 0 ? "#FFFFFF" : "#475569",
                         }}
                       >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: c.active || c.highlight ? c.color : "#475569", whiteSpace: "nowrap" }}>
-                          {c.icon}
-                          {c.label}
-                        </span>
-                        <span
-                          className="tabular"
-                          style={{
-                            fontSize: 12,
-                            fontWeight: 800,
-                            padding: "1px 7px",
-                            borderRadius: 999,
-                            background: c.highlight ? c.color : "#E2E8F0",
-                            color: c.highlight ? "#FFFFFF" : "#475569",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {c.badge}
-                        </span>
+                        {preOrderBadge}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`aw-tab-btn ${centerTab === "selfbill" ? "active-amber" : ""}`}
+                      onClick={() => onCenterTabChange("selfbill")}
+                    >
+                      <FileText size={13} />
+                      自费告知
+                      <span
+                        className="tabular"
+                        style={{
+                          padding: "0 5px",
+                          borderRadius: 999,
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          background: spUnsignedCount > 0 ? "#D97706" : "#E2E8F0",
+                          color: spUnsignedCount > 0 ? "#FFFFFF" : "#475569",
+                        }}
+                      >
+                        {spUnsignedCount > 0 ? `未签${spUnsignedCount}` : spTotalCount}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`aw-tab-btn ${centerTab === "detail" ? "active" : ""}`}
+                      onClick={() => onCenterTabChange("detail")}
+                    >
+                      <Receipt size={13} />
+                      明细审核
+                      <span className="va-rs-trigger-count tabular">{charges.length}</span>
+                    </button>
+
+                    <div className="aw-pop-anchor">
+                      <button
+                        type="button"
+                        className={`aw-tab-btn ${isSecondaryTabActive ? "active" : ""}`}
+                        onClick={() => togglePopover("moreTabs")}
+                      >
+                        {secondaryTabLabel}
+                        {(spPending > 0 || drgPending > 0) && (
+                          <span style={{ width: 6, height: 6, borderRadius: 999, background: "#DC2626" }} />
+                        )}
+                        <ChevronDown size={11} />
                       </button>
-                    ))}
+                      {openPopover === "moreTabs" && (
+                        <div className="aw-popover aw-popover-left" style={{ minWidth: 185 }}>
+                          <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("special_approvals"); }}>
+                            <ShieldAlert size={13} /> 特批与免收
+                            <span style={{ marginLeft: "auto", fontSize: 10.5, color: spPending > 0 ? "#dc2626" : "#64748b" }}>
+                              {spPending > 0 ? `待审${spPending}` : activeSpecialCount}
+                            </span>
+                          </button>
+                          {showDrgTab && (
+                            <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("drg_applies"); }}>
+                              <Activity size={13} /> DRG高倍率/特单
+                              <span style={{ marginLeft: "auto", fontSize: 10.5, color: drgPending > 0 ? "#dc2626" : "#64748b" }}>
+                                {drgPending > 0 ? `待审${drgPending}` : drgCount > 0 ? drgCount : "超支"}
+                              </span>
+                            </button>
+                          )}
+                          <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("budget"); }}>
+                            <Wallet size={13} /> 预算信息
+                          </button>
+                          <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("logs"); }}>
+                            <History size={13} /> 审核日志
+                            <span style={{ marginLeft: "auto", fontSize: 10.5, color: "#64748b" }}>{events.length}</span>
+                          </button>
+                          <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("sync"); }}>
+                            <ListChecks size={13} /> 同步任务
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Secondary Inspection Sub-Tabs */}
-                  <div className="u-tabs" style={{ gap: 18, overflowX: "auto", whiteSpace: "nowrap", borderTop: "1px solid var(--border-soft)", paddingTop: 2 }}>
-                    <button type="button" className={`u-tab ${centerTab === "summary" ? "active" : ""}`} onClick={() => onCenterTabChange("summary")}>
-                      <Layers size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      审签疑点列表 ({isPreOrderView ? (preOrderTotalCount > 0 ? `${preOrderOpenCount}/${preOrderTotalCount}` : 0) : (summary?.workbench_open_count ?? summary?.total_findings ?? rows.length)})
-                    </button>
-                    <button type="button" className={`u-tab ${centerTab === "detail" ? "active" : ""}`} onClick={() => onCenterTabChange("detail")}>
-                      <Receipt size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      明细审核 ({charges.length})
-                    </button>
-                    <button type="button" className={`u-tab ${centerTab === "budget" ? "active" : ""}`} onClick={() => onCenterTabChange("budget")}>
-                      <Wallet size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      预算信息
-                    </button>
-                    <button type="button" className={`u-tab ${centerTab === "special_approvals" ? "active" : ""}`} onClick={() => onCenterTabChange("special_approvals")}>
-                      <ShieldAlert size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      特批与免收
-                      {spPending > 0
-                        ? ` (待审 ${spPending})`
-                        : activeSpecialCount > 0
-                          ? ` (${activeSpecialCount})`
-                          : ""}
-                    </button>
-                    {showDrgTab && (
-                      <button type="button" className={`u-tab ${centerTab === "drg_applies" ? "active" : ""}`} onClick={() => onCenterTabChange("drg_applies")}>
-                        <Activity size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                        DRG高倍率/特单
-                        {drgPending > 0
-                          ? ` (待审 ${drgPending})`
-                          : drgCount > 0
-                            ? ` (${drgCount})`
-                            : wb?.drg_preview?.overrun_flag
-                              ? " (超支)"
-                              : ""}
-                      </button>
+                  {/* Single-line Inline KPI Strip (replaces redundant KPI row + 4-card vitals grid) */}
+                  <div className="aw-kpi-inline tabular">
+                    <span>总费 <strong style={{ color: "#0f172a" }}>¥{fmtMoney(wb.encounter.total_amount)}</strong></span>
+                    <span>待审 <strong style={{ color: "#dc2626" }}>¥{fmtMoney(summary?.unwritten_violation_amount)}</strong></span>
+                    {clinicalVitals && (
+                      <span title="仅统计硬阻断/转自费等建议核减项金额">
+                        待核减 <strong style={{ color: "#b45309" }}>¥{fmtMoney(clinicalVitals.pending_deduct)}</strong>
+                      </span>
                     )}
-                    <button type="button" className={`u-tab ${centerTab === "logs" ? "active" : ""}`} onClick={() => onCenterTabChange("logs")}>
-                      <History size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      审核日志 ({events.length})
-                    </button>
-                    <button type="button" className={`u-tab ${centerTab === "sync" ? "active" : ""}`} onClick={() => onCenterTabChange("sync")}>
-                      <ListChecks size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                      同步任务
-                    </button>
+                    <span>自费 <strong style={{ color: "#b45309" }}>¥{fmtMoney(budget?.self_pay_amount)}</strong></span>
+                    {(summary?.open_appeal_count ?? 0) > 0 && (
+                      <span>申诉 <strong style={{ color: "#1d4ed8" }}>{summary?.open_appeal_count}</strong></span>
+                    )}
                   </div>
-                </>
-              );
-            })()}
-          </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {centerTab === "special_approvals" && (
-            <SpecialApprovalsInlinePanel
-              wb={wb}
-              isAuditor={role === "auditor"}
-              onOpenNew={onOpenSpecialModal}
-              onChanged={(msg) => onReloadWorkbench?.(msg)}
-              onError={(msg) => onReloadWorkbench?.(msg)}
-            />
+            <div className="va-card aw-workspace-card">
+              <div className="aw-scroll-body" style={{ padding: 10 }}>
+                <SpecialApprovalsInlinePanel
+                  wb={wb}
+                  isAuditor={role === "auditor"}
+                  onOpenNew={onOpenSpecialModal}
+                  onChanged={(msg) => onReloadWorkbench?.(msg)}
+                  onError={(msg) => onReloadWorkbench?.(msg)}
+                />
+              </div>
+            </div>
           )}
 
           {centerTab === "drg_applies" && (
-            <DrgAppliesInlinePanel
-              wb={wb}
-              isAuditor={role === "auditor"}
-              onChanged={(msg) => onReloadWorkbench?.(msg)}
-              onError={(msg) => onReloadWorkbench?.(msg)}
-            />
+            <div className="va-card aw-workspace-card">
+              <div className="aw-scroll-body" style={{ padding: 10 }}>
+                <DrgAppliesInlinePanel
+                  wb={wb}
+                  isAuditor={role === "auditor"}
+                  onChanged={(msg) => onReloadWorkbench?.(msg)}
+                  onError={(msg) => onReloadWorkbench?.(msg)}
+                />
+              </div>
+            </div>
           )}
 
-          {/* TAB 1: 汇总审查 (Wide 3-Zone Rows, Zero Nested Fixed-Height Scrollbox) */}
-          {centerTab === "summary" && (
-            <>
-              {((summary?.self_pay_notice_count ?? 0) > 0 || spUnsignedCount > 0) && (
-                <div
-                  style={{
-                    padding: "9px 14px",
-                    borderRadius: 10,
-                    background: "#fffbeb",
-                    border: "1px solid #fde68a",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: 10,
-                    flexWrap: "wrap",
-                    fontSize: 12.5,
-                    color: "#92400e",
-                  }}
-                >
-                  <span>
-                    另有 <strong>{summary?.self_pay_notice_count || spTotalCount}</strong> 项「自费项目告知书」待核对
-                    （已签 <strong style={{ color: "#059669" }}>{spSignedCount}</strong> / 未签{" "}
-                    <strong style={{ color: spUnsignedCount > 0 ? "#dc2626" : "#475569" }}>{spUnsignedCount}</strong>），已默认折叠避免干扰主审。
-                  </span>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ background: "#fff", borderColor: "#fcd34d", color: "#b45309" }}
-                      onClick={onToggleShowSelfPayInSummary}
-                    >
-                      {showSelfPayInSummary ? "收起自费告知" : "在当前列表展开"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() => onCenterTabChange("selfbill")}
-                    >
-                      前往「自费告知」一键确认
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="card" style={{ padding: "8px 12px", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <div style={{ display: "inline-flex", background: "#f1f5f9", padding: 2, borderRadius: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => onSceneModeChange("workbench")}
-                      style={{
-                        border: 0,
-                        borderRadius: 4,
-                        padding: "3px 9px",
-                        fontSize: 12,
-                        background: !isPreOrderView ? "#fff" : "transparent",
-                        color: !isPreOrderView ? "#1d4ed8" : "#475569",
-                        fontWeight: !isPreOrderView ? 700 : 500,
-                        cursor: "pointer",
-                      }}
-                    >
-                      在院/出院审签
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSceneModeChange("pre_order")}
-                      style={{
-                        border: 0,
-                        borderRadius: 4,
-                        padding: "3px 9px",
-                        fontSize: 12,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 5,
-                        background: isPreOrderView ? "#fff" : "transparent",
-                        color: isPreOrderView ? "#6D28D9" : preOrderBadge > 0 ? "#7C3AED" : "#475569",
-                        fontWeight: isPreOrderView || preOrderBadge > 0 ? 700 : 500,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <span>事前开单拦截</span>
-                      {preOrderBadge > 0 && (
-                        <span
-                          className="pill tabular"
-                          style={{ fontSize: 10.5, padding: "0 5px", lineHeight: "16px", background: "#7C3AED", color: "#fff" }}
-                        >
-                          {preOrderBadge}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                  {!isPreOrderView && (
-                    <div style={{ display: "inline-flex", background: "#F8FAFC", border: "1px solid #E2E8F0", padding: 2, borderRadius: 6 }}>
-                      {([
-                        ["all", "全部分类"],
-                        ["mid_appeal", "明细申诉"],
-                        ["self_to_insur", "自费转医保"],
-                      ] as const).map(([val, lbl]) => (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setAppealKindFilter(val)}
-                          style={{
-                            border: 0,
-                            borderRadius: 4,
-                            padding: "2px 7px",
-                            fontSize: 11.5,
-                            background: appealKindFilter === val ? (val === "self_to_insur" ? "#7C3AED" : "#fff") : "transparent",
-                            color: appealKindFilter === val ? (val === "self_to_insur" ? "#fff" : "#1D4ED8") : "#64748B",
-                            fontWeight: appealKindFilter === val ? 700 : 500,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer" }}>
+          {/* TAB 1: 汇总审查 (Full-height dedicated scroll card with slim 34px toolbar) */}
+          {centerTab === "summary" && (() => {
+            const activeSummaryFilters =
+              (sevFilter ? 1 : 0) +
+              (woFilter !== (isPreOrderView ? "all" : "open") ? 1 : 0) +
+              (!isPreOrderView && appealKindFilter !== "all" ? 1 : 0) +
+              (showSelfPayInSummary ? 1 : 0);
+            return (
+            <div className="va-card aw-workspace-card">
+              <div className="aw-toolbar">
+                <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
                     <input type="checkbox" checked={allChecked} onChange={onToggleCheckAll} style={{ accentColor: isPreOrderView ? "#7c3aed" : "#2563eb" }} />
-                    全选本页
+                    全选
                   </label>
-                  <div style={{ display: "inline-flex", background: "#f1f5f9", padding: 2, borderRadius: 6 }}>
+                  <div style={{ display: "inline-flex", background: "#eef2f6", padding: 2, borderRadius: 6 }}>
                     <button
                       type="button"
                       onClick={() => onGroupedChange(true)}
                       style={{
                         border: 0,
                         borderRadius: 4,
-                        padding: "3px 8px",
-                        fontSize: 12,
+                        padding: "2px 8px",
+                        fontSize: 11.5,
                         background: grouped ? "#fff" : "transparent",
                         color: grouped ? "#1d4ed8" : "#475569",
                         fontWeight: grouped ? 700 : 500,
                         cursor: "pointer",
                       }}
                     >
-                      按项目聚合
+                      聚合
                     </button>
                     <button
                       type="button"
@@ -1280,145 +1396,175 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       style={{
                         border: 0,
                         borderRadius: 4,
-                        padding: "3px 8px",
-                        fontSize: 12,
+                        padding: "2px 8px",
+                        fontSize: 11.5,
                         background: !grouped ? "#fff" : "transparent",
                         color: !grouped ? "#1d4ed8" : "#475569",
                         fontWeight: !grouped ? 700 : 500,
                         cursor: "pointer",
                       }}
                     >
-                      逐条明细
+                      逐条
                     </button>
                   </div>
-                  <select
-                    className="select"
-                    value={sevFilter}
-                    onChange={(e) => onSevFilterChange(e.target.value)}
-                    style={{ fontSize: 12, padding: "4px 8px", width: "auto", minWidth: 104 }}
-                  >
-                    <option value="">全部级别</option>
-                    <option value="block">硬拦截</option>
-                    <option value="self_pay">建议转自费</option>
-                    <option value="warn">警示</option>
-                    <option value="info">告知</option>
-                  </select>
-                  <select
-                    className="select"
-                    value={woFilter}
-                    onChange={(e) => onWoFilterChange(e.target.value as "all" | "open" | "done")}
-                    style={{ fontSize: 12, padding: "4px 8px", width: "auto", minWidth: 104 }}
-                  >
-                    <option value="open">仅未核销</option>
-                    <option value="all">全部状态</option>
-                    <option value="done">仅已核销</option>
-                  </select>
+
+                  {/* Triggered Filter Popover */}
+                  <div className="aw-pop-anchor">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{
+                        height: 26,
+                        padding: "0 8px",
+                        fontSize: 11.5,
+                        gap: 4,
+                        background: activeSummaryFilters > 0 || openPopover === "filters" ? "#eff6ff" : "#fff",
+                        borderColor: activeSummaryFilters > 0 || openPopover === "filters" ? "#93c5fd" : "var(--border)",
+                        color: activeSummaryFilters > 0 || openPopover === "filters" ? "#1d4ed8" : "#334155",
+                      }}
+                      onClick={() => togglePopover("filters")}
+                    >
+                      <SlidersHorizontal size={11} /> 筛选
+                      {activeSummaryFilters > 0 && (
+                        <span className="tabular" style={{ padding: "0 4px", borderRadius: 999, background: "#2563eb", color: "#fff", fontSize: 10, fontWeight: 700 }}>
+                          {activeSummaryFilters}
+                        </span>
+                      )}
+                    </button>
+                    {openPopover === "filters" && (
+                      <div className="aw-popover aw-popover-left" style={{ width: 256, padding: 10, gap: 9 }}>
+                        {!isPreOrderView && (
+                          <div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>申诉分类</div>
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                              {([
+                                ["all", "全部分类"],
+                                ["mid_appeal", "明细申诉"],
+                                ["self_to_insur", "自费转医保"],
+                              ] as const).map(([val, lbl]) => (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  className={`rs-chip ${appealKindFilter === val ? "primary-active" : ""}`}
+                                  onClick={() => setAppealKindFilter(val)}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                          <div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 3 }}>级别</div>
+                            <select
+                              className="select"
+                              value={sevFilter}
+                              onChange={(e) => onSevFilterChange(e.target.value)}
+                              style={{ fontSize: 11.5, padding: "3px 6px", height: 28 }}
+                            >
+                              <option value="">全部级别</option>
+                              <option value="block">硬拦截</option>
+                              <option value="self_pay">建议转自费</option>
+                              <option value="warn">警示</option>
+                              <option value="info">告知</option>
+                            </select>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 3 }}>核销状态</div>
+                            <select
+                              className="select"
+                              value={woFilter}
+                              onChange={(e) => onWoFilterChange(e.target.value as "all" | "open" | "done")}
+                              style={{ fontSize: 11.5, padding: "3px 6px", height: 28 }}
+                            >
+                              <option value="open">仅未核销</option>
+                              <option value="all">全部状态</option>
+                              <option value="done">仅已核销</option>
+                            </select>
+                          </div>
+                        </div>
+                        {((summary?.self_pay_notice_count ?? 0) > 0 || spUnsignedCount > 0) && (
+                          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", padding: "5px 8px", borderRadius: 7, cursor: "pointer" }}>
+                            <input type="checkbox" checked={showSelfPayInSummary} onChange={onToggleShowSelfPayInSummary} />
+                            <span>展开自费告知 ({spUnsignedCount > 0 ? `未签${spUnsignedCount}` : spTotalCount})</span>
+                          </label>
+                        )}
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 4, borderTop: "1px solid #eef2f6" }}>
+                          <button
+                            type="button"
+                            style={{ border: 0, background: "transparent", color: "#dc2626", fontSize: 11, fontWeight: 600, cursor: "pointer", padding: 0 }}
+                            onClick={() => {
+                              setAppealKindFilter("all");
+                              onSevFilterChange("");
+                              onWoFilterChange(isPreOrderView ? "all" : "open");
+                              if (showSelfPayInSummary) onToggleShowSelfPayInSummary();
+                            }}
+                          >
+                            重置筛选
+                          </button>
+                          <button type="button" className="btn btn-sm" style={{ height: 24, fontSize: 11 }} onClick={() => setOpenPopover(null)}>
+                            完成
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Inline compact pre-order batch buttons (replaces 55px banner) */}
+                  {isPreOrderView && onPreOrderReverifyAll && ((summary?.pre_order_open_count ?? 0) > 0 || rows.length > 0 || totalFiltered > 0) && (
+                    <>
+                      {checkedKeys.length > 0 && onPreOrderReverifyBatch && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          style={{ height: 26, fontSize: 11.5, padding: "0 8px" }}
+                          disabled={Boolean(busy) || (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0}
+                          onClick={onPreOrderReverifyBatch}
+                        >
+                          <RefreshCw size={11} /> {busy === "po_reverify_batch" ? "重验中..." : `重验已选(${checkedKeys.length})`}
+                        </button>
+                      )}
+                      {(summary?.pre_order_open_count ?? 0) > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          style={{ height: 26, fontSize: 11.5, padding: "0 8px" }}
+                          disabled={Boolean(busy)}
+                          title="从 HIS 抓取最新数据批量重验全部待处理记录"
+                          onClick={() => onPreOrderReverifyAll(false)}
+                        >
+                          <RefreshCw size={11} /> {busy === "po_reverify_all" ? "重验中..." : `批量重验(${summary?.pre_order_open_count ?? 0})`}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, fontSize: 11.5, padding: "0 8px" }}
+                          disabled={Boolean(busy)}
+                          title="从 HIS 实时抓取最新数据批量复核本患者全部可重验记录"
+                          onClick={() => onPreOrderReverifyAll(true)}
+                        >
+                          <RefreshCw size={11} /> {busy === "po_reverify_all_passed" ? "重验中..." : "重验全部"}
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
+
                 <input
                   className="input"
-                  placeholder="搜项目 / 编码 / 规则说明..."
+                  placeholder="搜项目 / 编码 / 规则..."
                   value={findingKw}
                   onChange={(e) => onFindingKwChange(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") onFindingSearchSubmit();
                   }}
-                  style={{ fontSize: 12, padding: "4px 10px", width: 200 }}
+                  style={{ fontSize: 12, padding: "0 9px", height: 26, width: 185 }}
                 />
               </div>
 
-              {isPreOrderView && (
-                <div
-                  style={{
-                    padding: "9px 14px",
-                    borderRadius: 10,
-                    background: "#eff6ff",
-                    border: "1px solid #bfdbfe",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: 10,
-                    flexWrap: "wrap",
-                    fontSize: 12.5,
-                    color: "#1e40af",
-                  }}
-                >
-                  <span>
-                    当前查看该患者「事前开单实时拦截」记录（<strong>出院预审前须全部处理完毕</strong>）；支持<strong>从 HIS 抓取最新数据重新校验</strong>或<strong>登记通过</strong>（可标记为转自费）。
-                  </span>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {checkedKeys.length > 0 && onPreOrderReverifyBatch && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        style={{ background: "#2563eb", borderColor: "#2563eb" }}
-                        disabled={Boolean(busy) || (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0}
-                        title={
-                          (selectedPreOrderReverifyCount ?? selectedFindingIdsCount) === 0
-                            ? "所选记录均已通过弹窗转自费/人工登记闭环，无需重复 HIS 重验"
-                            : "仅从 HIS 实时抓取最新数据批量重验所选记录（自动跳过受保护闭环子项）"
-                        }
-                        onClick={onPreOrderReverifyBatch}
-                      >
-                        <RefreshCw size={12} />{" "}
-                        {busy === "po_reverify_batch"
-                          ? "批量重验中..."
-                          : `批量重验（已选 ${checkedKeys.length} 组）`}
-                      </button>
-                    )}
-                    {onPreOrderReverifyAll && ((summary?.pre_order_open_count ?? 0) > 0 || rows.length > 0 || totalFiltered > 0) && (
-                      (summary?.pre_order_open_count ?? 0) > 0 ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
-                            disabled={Boolean(busy)}
-                            title="从 HIS 抓取最新数据批量重验全部待处理记录"
-                            onClick={() => onPreOrderReverifyAll(false)}
-                          >
-                            <RefreshCw size={12} />{" "}
-                            {busy === "po_reverify_all"
-                              ? "HIS重验中..."
-                              : `批量重验待处理（${summary?.pre_order_open_count ?? 0}）`}
-                          </button>
-                          {(totalFiltered > (summary?.pre_order_open_count ?? 0) || rows.some((r) => r.is_written_off)) && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ background: "#fff", borderColor: "#93c5fd", color: "#1d4ed8" }}
-                              disabled={Boolean(busy)}
-                              title="从 HIS 实时抓取最新数据批量复核本患者全部可重验记录（自动保留弹窗转自费/人工闭环记录）"
-                              onClick={() => onPreOrderReverifyAll(true)}
-                            >
-                              {busy === "po_reverify_all_passed" ? "重验中..." : "重验全部（含已通过）"}
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={Boolean(busy)}
-                          title="从 HIS 实时抓取最新数据批量复核本患者全部可重验记录（自动保留弹窗转自费/人工闭环记录）"
-                          onClick={() => onPreOrderReverifyAll(true)}
-                        >
-                          <RefreshCw size={12} />{" "}
-                          {busy === "po_reverify_all_passed" ? "批量重验中..." : "批量重验全部"}
-                        </button>
-                      )
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ background: "#fff", borderColor: "#93c5fd", color: "#1d4ed8" }}
-                      onClick={() => onSceneModeChange("workbench")}
-                    >
-                      返回在院/出院审签
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="aw-scroll-body" style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 8 }}>
                 {(isSceneTransitioning || (wbLoading && rows.length === 0)) && (
                   <div
                     className="card"
@@ -2719,28 +2865,26 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
-
-              <PaginationBar compact total={totalFiltered} page={findingPage} pageSize={findingPageSize} onPageChange={onFindingPageChange} />
 
               {/* Sticky Bottom Dark Frosted Batch Action Capsule (shown ONLY when items are selected) */}
               {selectedFindingIdsCount > 0 && (
               <div
                 style={{
                   position: "sticky",
-                  bottom: 12,
+                  bottom: 6,
                   zIndex: 20,
+                  marginTop: "auto",
                   background: "rgba(15, 23, 42, 0.94)",
                   backdropFilter: "blur(12px)",
                   color: "#FFFFFF",
                   borderRadius: 999,
-                  padding: "8px 14px 8px 18px",
+                  padding: "7px 12px 7px 16px",
                   boxShadow: "0 14px 32px rgba(15, 23, 42, 0.28)",
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
                   flexWrap: "wrap",
-                  gap: 10,
+                  gap: 8,
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -2919,14 +3063,19 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                 </div>
               </div>
               )}
-            </>
-          )}
+              </div>
+              <div className="aw-table-foot">
+                <PaginationBar compact total={totalFiltered} page={findingPage} pageSize={findingPageSize} onPageChange={onFindingPageChange} />
+              </div>
+            </div>
+            );
+          })()}
 
-          {/* TAB 2: 明细审核 (Full Legacy Filter Chips + HIS已销帐 Guard) */}
+          {/* TAB 2: 明细审核 (Full-height sticky-header table) */}
           {centerTab === "detail" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div className="card" style={{ padding: "8px 12px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <div className="va-card aw-workspace-card">
+              <div className="aw-toolbar">
+                <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
                   {CHARGE_FILTER_CHIPS.map((ch) => {
                     const active = chargeChip === ch.id;
                     return (
@@ -2939,8 +3088,8 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           background: active ? "#eff6ff" : "#fff",
                           color: active ? "#1d4ed8" : "#475569",
                           borderRadius: 999,
-                          padding: "3px 10px",
-                          fontSize: 12,
+                          padding: "2px 9px",
+                          fontSize: 11.5,
                           fontWeight: active ? 700 : 500,
                           cursor: "pointer",
                         }}
@@ -2949,22 +3098,25 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       </button>
                     );
                   })}
+                  <span className="tabular" style={{ fontSize: 11, color: "#94a3b8", marginLeft: 4 }}>
+                    共 {filteredCharges.length} 条
+                  </span>
                 </div>
                 <input
                   className="input"
                   value={chargeKw}
                   onChange={(e) => setChargeKw(e.target.value)}
                   placeholder="搜项目 / 医保码 / 分类..."
-                  style={{ fontSize: 12, padding: "4px 10px", width: 200 }}
+                  style={{ fontSize: 12, padding: "0 9px", height: 26, width: 190 }}
                 />
               </div>
-              <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+              <div className="aw-scroll-body">
                 {filteredCharges.length === 0 ? (
                   <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
                     当前筛选下暂无费用明细
                   </div>
                 ) : (
-                  <table className="table" style={{ width: "100%", fontSize: 12, minWidth: 960 }}>
+                  <table className="aw-table" style={{ minWidth: 780 }}>
                     <thead>
                       <tr>
                         <th style={{ width: 38, textAlign: "center" }}>选</th>
@@ -3066,19 +3218,19 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
             </div>
           )}
 
-          {/* TAB 3: 自费告知 (SelfPayNotice vs ChargeItem / legacy result=8 comparison) */}
+          {/* TAB 3: 自费告知 (Full-height sticky-header table) */}
           {centerTab === "selfbill" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div className="card" style={{ padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 12.5, color: "var(--text-sub)" }}>
-                  共 <strong>{spTotalCount}</strong> 项自费告知比对 ·{" "}
+            <div className="va-card aw-workspace-card">
+              <div className="aw-toolbar">
+                <span style={{ fontSize: 12, color: "var(--text-sub)" }}>
+                  共 <strong>{spTotalCount}</strong> 项 ·{" "}
                   <strong style={{ color: "#059669" }}>已签 {spSignedCount}</strong> /{" "}
                   <strong style={{ color: spUnsignedCount > 0 ? "#dc2626" : "var(--text-muted)" }}>
                     未签 {spUnsignedCount}
                   </strong>
                   {budget?.self_pay_amount && (
                     <>
-                      {" "}· 金额合计{" "}
+                      {" "}· 合计{" "}
                       <strong className="tabular" style={{ color: "#b45309" }}>
                         ¥{fmtMoney(budget.self_pay_amount)}
                       </strong>
@@ -3089,38 +3241,39 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   <button
                     type="button"
                     className="btn btn-sm"
+                    style={{ height: 26, fontSize: 11.5 }}
                     title="重新校验并刷新自费告知对比清单"
                     disabled={busy === "recheck"}
                     onClick={onRecheck}
                   >
-                    <RefreshCw size={12} /> {busy === "recheck" ? "对比中..." : "同步对比"}
+                    <RefreshCw size={11} /> {busy === "recheck" ? "对比中..." : "同步对比"}
                   </button>
                   {spUnsignedCount > 0 && spItems.length > 0 && (
                     <button
                       type="button"
                       className="btn btn-sm"
-                      style={{ color: "#047857", borderColor: "#a7f3d0", background: "#ecfdf5" }}
+                      style={{ height: 26, fontSize: 11.5, color: "#047857", borderColor: "#a7f3d0", background: "#ecfdf5" }}
                       disabled={Boolean(busy)}
                       onClick={() => onConfirmSelfPayNotices(spItems.filter((x) => x.notice_status !== "signed"))}
                     >
-                      批量确认全部已签
+                      批量确认已签
                     </button>
                   )}
-                  <button type="button" className="btn btn-sm" onClick={onExportCsv}>
-                    <FileSpreadsheet size={12} /> 导出 CSV
+                  <button type="button" className="btn btn-sm" style={{ height: 26, fontSize: 11.5 }} onClick={onExportCsv}>
+                    <FileSpreadsheet size={11} /> CSV
                   </button>
-                  <button type="button" className="btn btn-sm btn-primary" onClick={onPrint}>
-                    <Printer size={12} /> 打印自费告知单
+                  <button type="button" className="btn btn-sm btn-primary" style={{ height: 26, fontSize: 11.5 }} onClick={onPrint}>
+                    <Printer size={11} /> 打印告知单
                   </button>
                 </div>
               </div>
-              <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+              <div className="aw-scroll-body">
                 {spItems.length === 0 ? (
                   <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
                     当前患者暂无自费告知比对项目
                   </div>
                 ) : (
-                  <table className="table" style={{ width: "100%", fontSize: 12.5, minWidth: 820 }}>
+                  <table className="aw-table" style={{ minWidth: 680 }}>
                     <thead>
                       <tr>
                         <th>项目编码</th>
@@ -3214,85 +3367,92 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
 
           {/* TAB 4: 预算信息 */}
           {centerTab === "budget" && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
-              {[
-                { label: "医疗总费用（剔除退费）", val: `¥${fmtMoney(budget?.total_amount ?? wb.encounter.total_amount)}`, color: "#0f172a", note: "按 Decimal 精确汇总" },
-                { label: "医保范围金额", val: `¥${fmtMoney(budget?.insur_scope_amount)}`, color: "#1d4ed8", note: "已上报医保费用合计" },
-                { label: "自费合计", val: `¥${fmtMoney(budget?.self_pay_amount)}`, color: "#b45309", note: "含医生/审核转自费项" },
-                { label: "超最高限价金额", val: `¥${fmtMoney(budget?.over_limit_amount)}`, color: Number(budget?.over_limit_amount || 0) > 0 ? "#dc2626" : "#0f172a", note: "单价超出限价部分" },
-                { label: "未核销违规额", val: `¥${fmtMoney(summary?.unwritten_violation_amount)}`, color: Number(summary?.unwritten_violation_amount || 0) > 0 ? "#dc2626" : "#059669", note: `剩 ${blockingCount} 项硬拦截` },
-                { label: "HIS 已销帐笔数", val: `${budget?.refunded_count ?? 0} 笔`, color: "#475569", note: "明细审核已自动置灰保护" },
-              ].map((card) => (
-                <div key={card.label} className="card" style={{ padding: 16 }}>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{card.label}</div>
-                  <div className="tabular" style={{ fontSize: 22, fontWeight: 700, color: card.color, marginTop: 6 }}>
-                    {card.val}
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>{card.note}</div>
+            <div className="va-card aw-workspace-card">
+              <div className="aw-scroll-body" style={{ padding: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+                  {[
+                    { label: "医疗总费用（剔除退费）", val: `¥${fmtMoney(budget?.total_amount ?? wb.encounter.total_amount)}`, color: "#0f172a", note: "按 Decimal 精确汇总" },
+                    { label: "医保范围金额", val: `¥${fmtMoney(budget?.insur_scope_amount)}`, color: "#1d4ed8", note: "已上报医保费用合计" },
+                    { label: "自费合计", val: `¥${fmtMoney(budget?.self_pay_amount)}`, color: "#b45309", note: "含医生/审核转自费项" },
+                    { label: "超最高限价金额", val: `¥${fmtMoney(budget?.over_limit_amount)}`, color: Number(budget?.over_limit_amount || 0) > 0 ? "#dc2626" : "#0f172a", note: "单价超出限价部分" },
+                    { label: "未核销违规额", val: `¥${fmtMoney(summary?.unwritten_violation_amount)}`, color: Number(summary?.unwritten_violation_amount || 0) > 0 ? "#dc2626" : "#059669", note: `剩 ${blockingCount} 项硬拦截` },
+                    { label: "HIS 已销帐笔数", val: `${budget?.refunded_count ?? 0} 笔`, color: "#475569", note: "明细审核已自动置灰保护" },
+                  ].map((card) => (
+                    <div key={card.label} className="card" style={{ padding: 16 }}>
+                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{card.label}</div>
+                      <div className="tabular" style={{ fontSize: 22, fontWeight: 700, color: card.color, marginTop: 6 }}>
+                        {card.val}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>{card.note}</div>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              </div>
             </div>
           )}
 
           {/* TAB 5: 审核日志 */}
           {centerTab === "logs" && (
-            <div className="card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-              {eventsLoading ? (
-                <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>加载审核日志中...</div>
-              ) : events.length === 0 ? (
-                <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>暂无操作留痕记录</div>
-              ) : (
-                events.map((ev) => (
-                  <div
-                    key={ev.id}
-                    style={{
-                      padding: "9px 12px",
-                      borderRadius: 8,
-                      background: "#f8fafc",
-                      border: "1px solid var(--border)",
-                      fontSize: 12,
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
-                      <strong style={{ color: "#1e293b" }}>{ev.event_type}</strong>
-                      <span className="tabular" style={{ color: "var(--text-muted)" }}>
-                        {formatLocalDateTime(ev.created_at, { empty: "-" })}
-                      </span>
-                    </div>
-                    <div style={{ color: "#475569" }}>
-                      操作员：{ev.actor_name_snapshot || ev.actor_id || "system"}
-                      {ev.finding_id ? ` · 疑点 #${ev.finding_id}` : ""}
-                    </div>
-                    {ev.event_detail && Object.keys(ev.event_detail).length > 0 && (
-                      <div style={{ color: "#64748b", marginTop: 3, wordBreak: "break-word" }}>
-                        {JSON.stringify(ev.event_detail)}
+            <div className="va-card aw-workspace-card">
+              <div className="aw-scroll-body" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                {eventsLoading ? (
+                  <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>加载审核日志中...</div>
+                ) : events.length === 0 ? (
+                  <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>暂无操作留痕记录</div>
+                ) : (
+                  events.map((ev) => (
+                    <div
+                      key={ev.id}
+                      style={{
+                        padding: "9px 12px",
+                        borderRadius: 8,
+                        background: "#f8fafc",
+                        border: "1px solid var(--border)",
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
+                        <strong style={{ color: "#1e293b" }}>{ev.event_type}</strong>
+                        <span className="tabular" style={{ color: "var(--text-muted)" }}>
+                          {formatLocalDateTime(ev.created_at, { empty: "-" })}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))
-              )}
+                      <div style={{ color: "#475569" }}>
+                        操作员：{ev.actor_name_snapshot || ev.actor_id || "system"}
+                        {ev.finding_id ? ` · 疑点 #${ev.finding_id}` : ""}
+                      </div>
+                      {ev.event_detail && Object.keys(ev.event_detail).length > 0 && (
+                        <div style={{ color: "#64748b", marginTop: 3, wordBreak: "break-word" }}>
+                          {JSON.stringify(ev.event_detail)}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
 
           {/* TAB 6: 同步任务 */}
           {centerTab === "sync" && (
-            <div className="card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                <div style={{ fontSize: 12.5, color: "var(--text-sub)" }}>
+            <div className="va-card aw-workspace-card">
+              <div className="aw-toolbar">
+                <div style={{ fontSize: 12, color: "var(--text-sub)" }}>
                   展示该患者的 HIS 同步、预出院与校验任务留痕
                 </div>
-                <button type="button" className="btn btn-sm btn-primary" disabled={busy === "recheck"} onClick={onRecheck}>
-                  <RefreshCw size={12} /> {busy === "recheck" ? "执行中..." : "立即重新校验"}
+                <button type="button" className="btn btn-sm btn-primary" style={{ height: 26, fontSize: 11.5 }} disabled={busy === "recheck"} onClick={onRecheck}>
+                  <RefreshCw size={11} /> {busy === "recheck" ? "执行中..." : "立即重新校验"}
                 </button>
               </div>
-              {eventsLoading ? (
-                <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>加载任务记录中...</div>
-              ) : syncEvents.length === 0 ? (
-                <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>
-                  暂无该患者同步/校验任务记录（点击右上角「立即重新校验」可触发最新审签）
-                </div>
-              ) : (
-                <table className="table" style={{ width: "100%", fontSize: 12 }}>
+              <div className="aw-scroll-body">
+                {eventsLoading ? (
+                  <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>加载任务记录中...</div>
+                ) : syncEvents.length === 0 ? (
+                  <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>
+                    暂无该患者同步/校验任务记录（点击右上角「立即重新校验」可触发最新审签）
+                  </div>
+                ) : (
+                  <table className="aw-table">
                   <thead>
                     <tr>
                       <th>时间</th>
@@ -3326,8 +3486,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              )}
+                  </table>
+                )}
+              </div>
             </div>
           )}
         </>

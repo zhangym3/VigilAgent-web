@@ -42,6 +42,7 @@ interface RuleBindingPanelProps {
   interfaces: InterfaceOption[];
   visitScopeOptions?: ScopeOption[];
   patientScopeOptions?: ScopeOption[];
+  sectionMode?: "all" | "bindings" | "scope";
   onRuleChange: (next: RuleDetail) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
   onCountsChanged?: (
@@ -93,6 +94,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   interfaces,
   visitScopeOptions = DEFAULT_VISIT_SCOPES,
   patientScopeOptions = DEFAULT_PATIENT_SCOPES,
+  sectionMode = "all",
   onRuleChange,
   onNotify,
   onCountsChanged
@@ -123,6 +125,8 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   };
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [deptSectionOpen, setDeptSectionOpen] = useState(false);
+  const [regSectionOpen, setRegSectionOpen] = useState(false);
   const [fixedParamText, setFixedParamText] = useState("");
   const [fixedParamErr, setFixedParamErr] = useState("");
   const [simOpen, setSimOpen] = useState(false);
@@ -783,19 +787,28 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   const selfPayPolicy = resolveSelfPayPolicy(ac);
   const allBatchChecked = batchItems.length > 0 && batchItems.every((i) => batchSelected[i.std_code]);
 
+  const showBindings = sectionMode !== "scope";
+  const showScope = sectionMode !== "bindings";
+  const hasRegMeta = Boolean(
+    ac.regulatory_meta?.qual_score_band ||
+      ac.regulatory_meta?.negative_list_code ||
+      ac.regulatory_meta?.policy_doc_ref
+  );
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14, flexShrink: 0, minWidth: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, flexShrink: 0, minWidth: 0 }}>
       {/* Plain-Chinese Scope Summary + Simulator Trigger */}
+      {showScope && (
       <div
         style={{
           background: "#eef2ff",
           border: "1px solid #c7d2fe",
           borderRadius: 10,
-          padding: "10px 14px",
+          padding: "8px 12px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          gap: 12,
+          gap: 10,
           flexWrap: "wrap"
         }}
       >
@@ -812,17 +825,19 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           <Search size={12} /> 范围诊断模拟
         </button>
       </div>
+      )}
 
       {/* Card A: 3D Bindings */}
+      {showBindings && (
       <div
         style={{
           background: "#ffffff",
           border: "1px solid var(--border)",
           borderRadius: 10,
-          padding: 14,
+          padding: 11,
           display: "flex",
           flexDirection: "column",
-          gap: 12
+          gap: 10
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -1088,7 +1103,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
               setNewCode(code);
               setNewName(interfaces.find((i) => i.code === code)?.name || "");
             }}
-            style={{ width: 210, fontSize: 12 }}
+            style={{ flex: "1 1 150px", minWidth: 130, fontSize: 12 }}
           >
             <option value="">-- 选择标准业务触发环节 --</option>
             {interfaces.map((ev) => (
@@ -1108,7 +1123,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                 if (e.target.value.trim().length >= 1) void searchCatalog(e.target.value.trim(), targetType);
               }}
               placeholder={targetType === "item" ? "搜索标准编码/名称..." : "搜索标准目录分类..."}
-              style={{ width: 195, fontSize: 12 }}
+              style={{ flex: "1 1 150px", minWidth: 130, fontSize: 12 }}
             />
             <button type="button" className="btn btn-sm" onClick={() => void searchCatalog(newCode.trim(), targetType)}>
               <Search size={12} /> 检索
@@ -1120,7 +1135,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           placeholder="名称备注"
-          style={{ width: 130, fontSize: 12 }}
+          style={{ flex: "1 1 105px", minWidth: 96, fontSize: 12 }}
         />
         <DeptCodePicker
           value={newDept}
@@ -1128,13 +1143,13 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           placeholder="限定科室(全院)"
           allowClear
           clearLabel="全院通用"
-          width={165}
+          width={145}
         />
         <select
           className="select"
           value={newOvrSev}
           onChange={(e) => setNewOvrSev(e.target.value)}
-          style={{ width: 120, fontSize: 12 }}
+          style={{ flex: "0 1 116px", minWidth: 100, fontSize: 12 }}
         >
           <option value="">跟随规则级别</option>
           {(Object.keys(SEVERITY_META) as RuleSeverity[]).map((k) => (
@@ -1189,16 +1204,16 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
       </div>
 
       <div style={{ border: "1px solid var(--border)", borderRadius: 10, overflowX: "auto", flexShrink: 0 }}>
-        <table className="table" style={{ width: "100%", fontSize: 12 }}>
+        <table className="table rs-bindings-table" style={{ width: "100%" }}>
           <thead>
             <tr>
-              <th style={{ width: 80, whiteSpace: "nowrap" }}>作用</th>
-              <th style={{ whiteSpace: "nowrap" }}>目标编码</th>
-              <th style={{ whiteSpace: "nowrap" }}>名称</th>
-              <th style={{ width: 165, whiteSpace: "nowrap" }}>限定科室</th>
-              <th style={{ width: 120, whiteSpace: "nowrap" }}>覆写级别</th>
-              <th style={{ width: 65, whiteSpace: "nowrap" }}>启用</th>
-              <th style={{ width: 55, whiteSpace: "nowrap" }}>操作</th>
+              <th style={{ width: 66, whiteSpace: "nowrap" }}>作用</th>
+              <th style={{ minWidth: 105, whiteSpace: "nowrap" }}>目标编码</th>
+              <th style={{ minWidth: 85, whiteSpace: "nowrap" }}>名称</th>
+              <th style={{ width: 125, whiteSpace: "nowrap" }}>限定科室</th>
+              <th style={{ width: 98, whiteSpace: "nowrap" }}>覆写级别</th>
+              <th style={{ width: 48, whiteSpace: "nowrap" }}>启用</th>
+              <th style={{ width: 36, whiteSpace: "nowrap" }}>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -1235,13 +1250,13 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                       style={{
                         fontFamily: "ui-monospace, Consolas, monospace",
                         wordBreak: "break-all",
-                        minWidth: 130,
-                        maxWidth: 210
+                        minWidth: 105,
+                        maxWidth: 185
                       }}
                     >
                       {row.item_code}
                     </td>
-                    <td style={{ minWidth: 100 }}>
+                    <td style={{ minWidth: 85 }}>
                       <strong>{row.item_name || interfaces.find((i) => i.code === row.item_code)?.name || "-"}</strong>
                     </td>
                     <td>
@@ -1335,23 +1350,25 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         </div>
       )}
       </div>
+      )}
 
       {/* Scope & Basic Attributes Card (B) */}
+      {showScope && (
       <div
         style={{
           background: "#f8fafc",
           border: "1px solid var(--border)",
           borderRadius: 10,
-          padding: 14,
+          padding: 11,
           display: "flex",
           flexDirection: "column",
-          gap: 12
+          gap: 10
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <strong style={{ fontSize: 13, color: "#0F172A" }}>B · 适用范围与基础属性</strong>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 10 }}>
+        <div className="rs-grid-code-cat">
           <div>
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>规则编码</div>
             <input
@@ -1379,7 +1396,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         </div>
 
         {/* Rule Kind & Execution Track (always visible) */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <div className="rs-grid-2col">
           <div>
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>规则类型</div>
             <select
@@ -1408,7 +1425,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         </div>
 
         {/* Visit & Patient Scopes */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <div className="rs-grid-2col">
           <div>
             <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-sub)", marginBottom: 5 }}>就诊范围（不限或可多选）</div>
             <div className="rs-chip-row">
@@ -1462,7 +1479,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         </div>
 
         {/* Audit Scenes & Rollout Mode */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 220px", gap: 12, alignItems: "end" }}>
+        <div className="rs-grid-scene-rollout">
           <div>
             <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-sub)", marginBottom: 5 }}>
               生效审核阶段（留空表示全部阶段）
@@ -1502,7 +1519,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         </div>
 
         {/* Effective Date Window + Date Basis + Self-Pay Policy */}
-        <div style={{ display: "grid", gridTemplateColumns: "145px 145px 145px 1fr", gap: 10, alignItems: "end" }}>
+        <div className="rs-grid-date-policy">
           <div>
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>生效日期</div>
             <input
@@ -1551,209 +1568,215 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           </div>
         </div>
 
-        {/* Rule-level Department Scope */}
-        <div
-          style={{
-            background: "#fff",
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            padding: "10px 12px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 8
-          }}
-        >
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-sub)" }}>规则级科室范围：</span>
-            <div className="rs-chip-row">
-              {(
-                [
-                  { k: "all", label: "全院通用" },
-                  { k: "include", label: "仅限指定科室" },
-                  { k: "exclude", label: "全院排除指定科室" }
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.k}
-                  type="button"
-                  className={`rs-chip ${deptScopeMode === m.k ? "primary-active" : ""}`}
-                  onClick={() => patchActionConfig({ dept_scope_mode: m.k })}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            {deptScopeMode !== "all" && (
-              <select
-                className="select"
-                value={deptMatchBasis}
-                onChange={(e) => patchActionConfig({ dept_match_basis: e.target.value as DeptMatchBasis })}
-                style={{ width: 155, fontSize: 11.5, height: 28 }}
-              >
-                <option value="encounter_dept">按就诊科室匹配</option>
-                <option value="order_dept">按开单科室匹配</option>
-                <option value="either">就诊/开单任一命中</option>
-              </select>
-            )}
-          </div>
-          {deptScopeMode !== "all" && (
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <DeptCodePicker
-                value={newScopeDept}
-                onChange={setNewScopeDept}
-                onSelectAndCommit={(code) => addDeptScopeCode(code)}
-                placeholder="添加科室..."
-                allowClear={false}
-                width={210}
-                compact
-              />
-              <button type="button" className="btn btn-sm" onClick={() => addDeptScopeCode(newScopeDept)}>
-                <Plus size={12} /> 添加科室
-              </button>
-              <div className="rs-chip-row" style={{ gap: 5 }}>
-                {deptScopeCodes.map((dc) => (
-                  <span
-                    key={dc}
-                    className={`pill ${deptScopeMode === "exclude" ? "pill-red" : "pill-blue"}`}
-                    style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
-                  >
-                    {deptScopeMode === "exclude" ? "排:" : "限:"}
-                    {formatDeptLabel(dc, deptByCode)}
+        {/* Rule-level Department Scope (collapsible) */}
+        <div className="rs-collapsible-sec">
+          <button
+            type="button"
+            className="rs-collapsible-head"
+            onClick={() => setDeptSectionOpen((v) => !v)}
+          >
+            <span>{deptSectionOpen ? "▾" : "▸"} 规则级科室范围</span>
+            <span
+              className={`pill ${deptScopeMode === "all" ? "pill-gray" : "pill-blue"}`}
+              style={{ fontSize: 10.5, padding: "1px 7px" }}
+            >
+              {deptScopeMode === "all"
+                ? "全院通用"
+                : deptScopeMode === "include"
+                  ? `限 ${deptScopeCodes.length} 科室`
+                  : `排 ${deptScopeCodes.length} 科室`}
+            </span>
+          </button>
+          {deptSectionOpen && (
+            <div className="rs-collapsible-body">
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <div className="rs-chip-row">
+                  {(
+                    [
+                      { k: "all", label: "全院通用" },
+                      { k: "include", label: "仅限指定科室" },
+                      { k: "exclude", label: "全院排除指定科室" }
+                    ] as const
+                  ).map((m) => (
                     <button
+                      key={m.k}
                       type="button"
-                      onClick={() => removeDeptScopeCode(dc)}
-                      style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, color: "inherit" }}
+                      className={`rs-chip ${deptScopeMode === m.k ? "primary-active" : ""}`}
+                      onClick={() => patchActionConfig({ dept_scope_mode: m.k })}
                     >
-                      <X size={10} />
+                      {m.label}
                     </button>
-                  </span>
-                ))}
-                {deptScopeCodes.length === 0 && (
-                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>暂未选择科室（留空则等同全院通用）</span>
+                  ))}
+                </div>
+                {deptScopeMode !== "all" && (
+                  <select
+                    className="select"
+                    value={deptMatchBasis}
+                    onChange={(e) => patchActionConfig({ dept_match_basis: e.target.value as DeptMatchBasis })}
+                    style={{ width: 155, fontSize: 11.5, height: 28 }}
+                  >
+                    <option value="encounter_dept">按就诊科室匹配</option>
+                    <option value="order_dept">按开单科室匹配</option>
+                    <option value="either">就诊/开单任一命中</option>
+                  </select>
                 )}
+              </div>
+              {deptScopeMode !== "all" && (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <DeptCodePicker
+                    value={newScopeDept}
+                    onChange={setNewScopeDept}
+                    onSelectAndCommit={(code) => addDeptScopeCode(code)}
+                    placeholder="添加科室..."
+                    allowClear={false}
+                    width={210}
+                    compact
+                  />
+                  <button type="button" className="btn btn-sm" onClick={() => addDeptScopeCode(newScopeDept)}>
+                    <Plus size={12} /> 添加科室
+                  </button>
+                  <div className="rs-chip-row" style={{ gap: 5 }}>
+                    {deptScopeCodes.map((dc) => (
+                      <span
+                        key={dc}
+                        className={`pill ${deptScopeMode === "exclude" ? "pill-red" : "pill-blue"}`}
+                        style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        {deptScopeMode === "exclude" ? "排:" : "限:"}
+                        {formatDeptLabel(dc, deptByCode)}
+                        <button
+                          type="button"
+                          onClick={() => removeDeptScopeCode(dc)}
+                          style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, color: "inherit" }}
+                        >
+                          <X size={10} />
+                        </button>
+                      </span>
+                    ))}
+                    {deptScopeCodes.length === 0 && (
+                      <span style={{ fontSize: 11, color: "var(--text-muted)" }}>暂未选择科室（留空则等同全院通用）</span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Regulatory score band & negative list metadata (collapsible) */}
+        <div className="rs-collapsible-sec">
+          <button
+            type="button"
+            className="rs-collapsible-head"
+            onClick={() => setRegSectionOpen((v) => !v)}
+          >
+            <span>{regSectionOpen ? "▾" : "▸"} 监管记分与负面清单（选填）</span>
+            <span className={`pill ${hasRegMeta ? "pill-blue" : "pill-gray"}`} style={{ fontSize: 10.5, padding: "1px 7px" }}>
+              {hasRegMeta ? "已配置" : "未配置"}
+            </span>
+          </button>
+          {regSectionOpen && (
+            <div className="rs-collapsible-body">
+              <div className="rs-grid-reg-meta">
+                <select
+                  aria-label="潜在记分档次"
+                  className="select"
+                  style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+                  value={ac.regulatory_meta?.qual_score_band || ""}
+                  onChange={(e) => {
+                    const nextMeta: RuleRegulatoryMeta = {
+                      ...(ac.regulatory_meta || {}),
+                      qual_score_band: (e.target.value || null) as QualScoreBand | null
+                    };
+                    patchActionConfig({ regulatory_meta: nextMeta });
+                  }}
+                >
+                  <option value="">不标注记分档次</option>
+                  {(Object.keys(QUAL_SCORE_BAND_META) as QualScoreBand[]).map((k) => (
+                    <option key={k} value={k}>
+                      {QUAL_SCORE_BAND_META[k].shortLabel}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="豁免类别"
+                  className="select"
+                  style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+                  value={ac.regulatory_meta?.exemption_class || "fund_only"}
+                  onChange={(e) => {
+                    const nextMeta: RuleRegulatoryMeta = {
+                      ...(ac.regulatory_meta || {}),
+                      exemption_class: e.target.value as "fund_only" | "clinical_safety"
+                    };
+                    patchActionConfig({ regulatory_meta: nextMeta });
+                  }}
+                >
+                  <option value="fund_only">基金支付类（可豁免）</option>
+                  <option value="clinical_safety">临床安全类（不可豁免）</option>
+                </select>
+                <input
+                  aria-label="负面清单编码"
+                  className="input"
+                  style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+                  value={ac.regulatory_meta?.negative_list_code || ""}
+                  onChange={(e) => {
+                    const nextMeta: RuleRegulatoryMeta = {
+                      ...(ac.regulatory_meta || {}),
+                      negative_list_code: e.target.value || null
+                    };
+                    patchActionConfig({ regulatory_meta: nextMeta });
+                  }}
+                  placeholder="如：JL-NEG-C06"
+                />
+                <input
+                  aria-label="政策依据文号"
+                  className="input"
+                  style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
+                  value={ac.regulatory_meta?.policy_doc_ref || ""}
+                  onChange={(e) => {
+                    const nextMeta: RuleRegulatoryMeta = {
+                      ...(ac.regulatory_meta || {}),
+                      policy_doc_ref: e.target.value || null
+                    };
+                    patchActionConfig({ regulatory_meta: nextMeta });
+                  }}
+                  placeholder="如：吉医保规〔2025〕1号"
+                />
               </div>
             </div>
           )}
         </div>
 
-        {/* Regulatory score band & negative list metadata */}
-        <div
-          style={{
-            borderTop: "1px dashed #CBD5E1",
-            paddingTop: 10,
-            display: "flex",
-            flexDirection: "column",
-            gap: 6
-          }}
-        >
-          <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-sub)" }}>
-            监管记分与负面清单（选填 · 关联驾照式记分与 86 条负面清单）
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "150px 135px 135px 1fr", gap: 8 }}>
-            <select
-              aria-label="潜在记分档次"
-              className="select"
-              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
-              value={ac.regulatory_meta?.qual_score_band || ""}
-              onChange={(e) => {
-                const nextMeta: RuleRegulatoryMeta = {
-                  ...(ac.regulatory_meta || {}),
-                  qual_score_band: (e.target.value || null) as QualScoreBand | null
-                };
-                patchActionConfig({ regulatory_meta: nextMeta });
-              }}
-            >
-              <option value="">不标注记分档次</option>
-              {(Object.keys(QUAL_SCORE_BAND_META) as QualScoreBand[]).map((k) => (
-                <option key={k} value={k}>
-                  {QUAL_SCORE_BAND_META[k].shortLabel}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="豁免类别"
-              className="select"
-              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
-              value={ac.regulatory_meta?.exemption_class || "fund_only"}
-              onChange={(e) => {
-                const nextMeta: RuleRegulatoryMeta = {
-                  ...(ac.regulatory_meta || {}),
-                  exemption_class: e.target.value as "fund_only" | "clinical_safety"
-                };
-                patchActionConfig({ regulatory_meta: nextMeta });
-              }}
-            >
-              <option value="fund_only">基金支付类（可豁免）</option>
-              <option value="clinical_safety">临床安全类（不可豁免）</option>
-            </select>
-            <input
-              aria-label="负面清单编码"
-              className="input"
-              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
-              value={ac.regulatory_meta?.negative_list_code || ""}
-              onChange={(e) => {
-                const nextMeta: RuleRegulatoryMeta = {
-                  ...(ac.regulatory_meta || {}),
-                  negative_list_code: e.target.value || null
-                };
-                patchActionConfig({ regulatory_meta: nextMeta });
-              }}
-              placeholder="如：JL-NEG-C06"
-            />
-            <input
-              aria-label="政策依据文号"
-              className="input"
-              style={{ height: 30, padding: "0 8px", lineHeight: "normal", fontSize: 12 }}
-              value={ac.regulatory_meta?.policy_doc_ref || ""}
-              onChange={(e) => {
-                const nextMeta: RuleRegulatoryMeta = {
-                  ...(ac.regulatory_meta || {}),
-                  policy_doc_ref: e.target.value || null
-                };
-                patchActionConfig({ regulatory_meta: nextMeta });
-              }}
-              placeholder="如：吉医保规〔2025〕1号"
-            />
-          </div>
-        </div>
-
-        <div>
+        <div className="rs-collapsible-sec">
           <button
             type="button"
+            className="rs-collapsible-head"
             onClick={() => setAdvancedOpen((v) => !v)}
-            style={{
-              border: 0,
-              background: "transparent",
-              padding: 0,
-              color: "var(--primary)",
-              fontSize: 12,
-              fontWeight: 500,
-              cursor: "pointer"
-            }}
           >
-            {advancedOpen ? "▾ 收起" : "▸ 展开"} 高级：规则固定参数模板
-            {fixedParamText.trim() ? "（已配置）" : ""}
+            <span>{advancedOpen ? "▾" : "▸"} 高级：规则固定参数模板</span>
+            <span className={`pill ${fixedParamText.trim() ? "pill-blue" : "pill-gray"}`} style={{ fontSize: 10.5, padding: "1px 7px" }}>
+              {fixedParamText.trim() ? "已配置" : "未配置"}
+            </span>
           </button>
           {advancedOpen && (
-            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
-              <div>
-                <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 3 }}>
-                  规则固定参数模板（参数化规则阈值与选项配置）
-                </div>
-                <textarea
-                  className="textarea"
-                  rows={2}
-                  value={fixedParamText}
-                  onChange={(e) => applyFixedParams(e.target.value)}
-                  placeholder='例如：{"包含自费": 1, "主收费数量": 3}'
-                  style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12, background: "#fff" }}
-                />
-                {fixedParamErr && <div style={{ fontSize: 11, color: "var(--danger)", marginTop: 2 }}>{fixedParamErr}</div>}
+            <div className="rs-collapsible-body">
+              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                规则固定参数模板（参数化规则阈值与选项配置）
               </div>
+              <textarea
+                className="textarea"
+                rows={2}
+                value={fixedParamText}
+                onChange={(e) => applyFixedParams(e.target.value)}
+                placeholder='例如：{"包含自费": 1, "主收费数量": 3}'
+                style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12, background: "#fff" }}
+              />
+              {fixedParamErr && <div style={{ fontSize: 11, color: "var(--danger)" }}>{fixedParamErr}</div>}
             </div>
           )}
         </div>
       </div>
+      )}
 
       {/* Batch Add Modal */}
       {batchOpen && (

@@ -61,6 +61,36 @@ export interface HisSyncSummary {
   degraded?: string[];
 }
 
+export interface VerifyFailedCondition {
+  label: string;
+  source: string;
+  detail: string;
+}
+
+export interface VerifyFailureDetail {
+  finding_id: number;
+  item_code?: string | null;
+  item_name?: string | null;
+  rule_id?: number | null;
+  rule_code?: string | null;
+  rule_name?: string | null;
+  severity: string;
+  check_source: string;
+  summary: string;
+  actual_snapshot?: string | null;
+  cross_source_hint?: string | null;
+  action_hint?: string | null;
+  failed_conditions?: VerifyFailedCondition[];
+}
+
+export interface VerifyFeedbackBanner {
+  tone: "error" | "warn" | "ok";
+  title: string;
+  syncBadge: string;
+  extraBadges: string[];
+  failedDetails: VerifyFailureDetail[];
+}
+
 export interface VerifyFindingsResponse {
   encounter_id: number;
   scene: string;
@@ -76,6 +106,7 @@ export interface VerifyFindingsResponse {
   insur_2302_cancelled: number;
   can_discharge: boolean | null;
   violation_messages: string[];
+  failed_details?: VerifyFailureDetail[];
   latency_ms: number;
 }
 
@@ -103,6 +134,7 @@ export interface PreOrderReverifyResponse {
   passed_finding_ids: number[];
   still_violating_finding_ids: number[];
   violation_messages: string[];
+  failed_details?: VerifyFailureDetail[];
   latency_ms: number;
 }
 
@@ -862,6 +894,7 @@ export interface TraceCheckItem {
   ok: boolean;
   label: string;
   detail: string;
+  source?: string;
 }
 
 export interface EvalTraceSummary {
@@ -877,13 +910,115 @@ const NODE_TYPE_CN: Record<string, string> = {
   Range: "区间校验",
   Aggregate: "累计核验",
   BuiltinOperator: "精算核验",
+  Operator: "算子核验",
   Not: "否定条件",
   WorkflowGuard: "特批豁免",
 };
 
-export function humanizeAstDetailCn(detail: string): string {
+const FIELD_CN_LABELS: Record<string, string> = {
+  DisNote01: "HIS结构化诊断",
+  FstDisB01: "入院诊断(病历)",
+  ProNoteA02: "病程/入院病历",
+  ProNodeA03: "会诊记录",
+  ProNoteA05: "病程记录",
+  ProNoteA07: "日常病程",
+  ProNoteA09: "入院/转科记录",
+  ProNoteA17: "入院/转科记录",
+  ProNoteA10: "转科记录",
+  ProNodeA08: "收费当日病历",
+  CAmount: "当日用量",
+  TAmount: "住院累计用量",
+  Amount: "单次用量",
+  MergeTotalAmt: "合并项累计用量",
+  MCAmount_1: "同日合并用量",
+  AAmount: "病程累计用量",
+  ADosedDay: "用药天数",
+  MADosedDay: "合并用药天数",
+  PatDay: "住院天数",
+  HosDays: "住院天数",
+  FeeAgeY: "患者年龄(岁)",
+  PatAgeY: "患者年龄(岁)",
+  FeeAgeM: "患者年龄(月)",
+  PatAgeM: "患者年龄(月)",
+  FeeAgeD: "患者年龄(天)",
+  PatSex: "患者性别",
+  Gender: "患者性别",
+  Sex: "患者性别",
+  ItemPrice: "项目单价",
+  Price: "项目单价",
+  Money: "单笔金额",
+  CMoney: "当日金额",
+  TMoney: "累计金额",
+  PayPriceLimit: "最高限价",
+  TMoneyMax: "最高限价",
+  SelfPayFlag: "自费标志",
+  ItemCheck17: "主从依赖核查",
+  ItemCheck19: "主项目必配加收",
+  ItemCheck23: "按日护理费核对",
+  ItemCheck49: "限量核查",
+};
+
+const OP_CN_SYMBOLS: Record<string, string> = {
+  "<=": "≤",
+  "小于等于": "≤",
+  ">=": "≥",
+  "大于等于": "≥",
+  "==": "=",
+  "=": "=",
+  "等于": "=",
+  "!=": "≠",
+  "<>": "≠",
+  "不等于": "≠",
+  "<": "<",
+  "小于": "<",
+  ">": ">",
+  "大于": ">",
+  "包含": "包含",
+  "不包含": "不包含",
+};
+
+function cleanScalarRepr(raw: string): string {
+  let s = raw.trim();
+  if (!s || s === "None") return "空";
+  const decMatch = s.match(/^Decimal\(\s*['"]([^'"]+)['"]\s*\)$/);
+  if (decMatch) {
+    s = decMatch[1].trim();
+  } else if (s.length >= 2 && s[0] === s[s.length - 1] && (s[0] === "'" || s[0] === '"')) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s) return "空";
+  if (/^-?\d+\.\d+$/.test(s)) {
+    return s.replace(/\.?0+$/, "") || "0";
+  }
+  return s;
+}
+
+function resolveTraceSourceLabel(nt: string, field?: string | null, detail?: string | null): string {
+  const f = String(field || "").trim();
+  const det = String(detail || "").trim();
+  if (nt === "Diagnosis") {
+    return det.startsWith("fallback_fst_diag|") ? "入院诊断(病历)" : "HIS结构化诊断";
+  }
+  if (nt === "EmrMatch") return "EMR病历文书";
+  if (
+    nt === "Aggregate" ||
+    ["CAmount", "TAmount", "Amount", "MergeTotalAmt", "MCAmount_1", "AAmount", "ADosedDay", "MADosedDay", "Money", "CMoney", "TMoney", "ItemPrice", "Price", "PayPriceLimit", "TMoneyMax", "ItemCheck23", "ItemCheck49"].includes(f)
+  ) {
+    return "费用/用量核查";
+  }
+  if (nt === "Operator" || nt === "BuiltinOperator" || f === "ItemCheck17" || f === "ItemCheck19") {
+    return "排斥/依赖核查";
+  }
+  if (nt === "Compare" || nt === "Range") return "临床/指标核查";
+  return "规则条件核验";
+}
+
+export function humanizeAstDetailCn(detail: string, field?: string | null): string {
   const cleaned = detail.replace(/\|semantic_fallback_eligible/g, "").trim();
   if (!cleaned) return "未满足核验条件";
+  if (cleaned.startsWith("fallback_fst_diag|")) {
+    return `入院诊断兜底：${humanizeAstDetailCn(cleaned.slice("fallback_fst_diag|".length), "FstDisB01")}`;
+  }
   let m = cleaned.match(/matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+diagnosis\s+entries/);
   if (m) {
     return m[1]
@@ -910,6 +1045,31 @@ export function humanizeAstDetailCn(detail: string): string {
   if (m) return `缺少对应病历文书(${m[1]})`;
   m = cleaned.match(/no_docs_for_date=([^\s|]+)/);
   if (m) return `收费当日(${m[1]})缺少病历记录`;
+  m = cleaned.match(/^actual=(.+?)\s+(非空|not_empty|is_not_empty)\s*(?:None|''|"")?$/);
+  if (m) {
+    const actualS = cleanScalarRepr(m[1]);
+    return actualS === "空" ? "实测为空，要求非空" : `实测 ${actualS}（要求非空）`;
+  }
+  m = cleaned.match(/^actual=(.+?)\s+(<=|>=|!=|<>|==|=|<|>|小于等于|大于等于|不等于|等于|小于|大于|区间|range|between|包含|不包含|非空|not_empty|is_not_empty)\s+(.+)$/);
+  if (m) {
+    const actualS = cleanScalarRepr(m[1]);
+    const opRaw = m[2].trim();
+    const targetS = cleanScalarRepr(m[3]);
+    const fLabel = field && FIELD_CN_LABELS[field] ? FIELD_CN_LABELS[field] : "";
+    const opLow = opRaw.toLowerCase();
+    if (opLow === "非空" || opLow === "not_empty" || opLow === "is_not_empty") {
+      return actualS === "空" ? `${fLabel}实测为空，要求非空` : `${fLabel}实测 ${actualS}（要求非空）`;
+    }
+    if (opLow === "区间" || opLow === "range" || opLow === "between") {
+      return `${fLabel}实测 ${actualS}，不在允许区间 ${targetS} 内`;
+    }
+    const opSym = OP_CN_SYMBOLS[opRaw] || opRaw;
+    return `${fLabel}实测 ${actualS}，需满足 ${opSym} ${targetS}`;
+  }
+  m = cleaned.match(/^op=([^\s]+)\s+hits=(\d+)$/);
+  if (m) {
+    return `命中内置算子规则(${m[1]})，检出 ${m[2]} 处冲突`;
+  }
   if (cleaned.includes("no emr_facts or emr_texts available")) return "病历文书尚未同步/无可用文本";
   if (cleaned.includes("no diagnosis info in context")) return "上下文缺少诊断信息";
   if (cleaned === "unresolved term") return "未解析的规则词条";
@@ -1097,12 +1257,14 @@ export function summarizeEvalTrace(
     if (!nt && !res) return;
     const isHit = res === "TRUE" || res === "SHORT_CIRCUIT";
     const ok = negated ? !isHit : isHit;
-    const fieldLabel = node.field ? ` [${node.field}]` : "";
-    const label = `${node.term_name || NODE_TYPE_CN[nt] || nt}${fieldLabel}`;
+    const rawField = String(node.field || "").trim();
+    const fieldCn = rawField ? FIELD_CN_LABELS[rawField] || "" : "";
+    const baseLabel = node.term_name || fieldCn || NODE_TYPE_CN[nt] || nt;
     const rawDetail = String(node.detail || res || "");
-    const cnDetail = humanizeAstDetailCn(rawDetail);
+    const cnDetail = humanizeAstDetailCn(rawDetail, rawField || null);
     const detail = negated && isHit ? `命中了禁止/排除条件（${cnDetail}）` : cnDetail;
-    checks.push({ ok, label, detail });
+    const source = resolveTraceSourceLabel(nt, rawField || null, rawDetail);
+    checks.push({ ok, label: baseLabel, detail, source });
   };
 
   if (trace && typeof trace === "object") {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -77,6 +77,44 @@ interface SpecDraft {
   description: string;
   fields: Array<ContractFieldSpec & { aliases_str: string }>;
 }
+
+interface QuickFieldDraft {
+  name: string;
+  label: string;
+  data_type: string;
+  required: boolean;
+  index_hint: boolean;
+  pii_sensitive: boolean;
+  register_indicator: boolean;
+  indicator_category: string;
+  std_item: string;
+  aliases_str: string;
+  meta_desc: string;
+  physical_column: string;
+  esb_field_path: string;
+  output_alias: string;
+  transform: string;
+}
+
+const FIELD_NAME_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const createEmptyQuickFieldDraft = (): QuickFieldDraft => ({
+  name: "",
+  label: "",
+  data_type: "varchar",
+  required: false,
+  index_hint: false,
+  pii_sensitive: false,
+  register_indicator: false,
+  indicator_category: "扩展指标",
+  std_item: "",
+  aliases_str: "",
+  meta_desc: "",
+  physical_column: "",
+  esb_field_path: "",
+  output_alias: "",
+  transform: "none"
+});
 
 const CONTRACT_CODE_REGEX = /^[A-Za-z][A-Za-z0-9_]{1,47}$/;
 
@@ -358,6 +396,8 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
   >("all");
 
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
+  const [quickFieldDraft, setQuickFieldDraft] = useState<QuickFieldDraft | null>(null);
+  const [quickFieldErr, setQuickFieldErr] = useState("");
   const [esbSimJson, setEsbSimJson] = useState("");
   const [esbSimRes, setEsbSimRes] = useState<EsbIngestResponse | null>(null);
   const [specDraft, setSpecDraft] = useState<SpecDraft | null>(null);
@@ -365,6 +405,8 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
   const [specErr, setSpecErr] = useState("");
   const [introspectTables, setIntrospectTables] = useState<Array<{ full_name: string; table_type: string }>>([]);
   const [introspectCols, setIntrospectCols] = useState<IntrospectCol[]>([]);
+  const specFieldInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const pendingFocusSpecIdxRef = useRef<number | null>(null);
 
   const featureNameMap = useMemo(() => {
     const mp = new Map<string, string>();
@@ -383,12 +425,26 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (specDraft && !busy) setSpecDraft(null);
-        else if (editDraft && !busy) setEditDraft(null);
+        else if (editDraft && !busy) {
+          setQuickFieldDraft(null);
+          setEditDraft(null);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [specDraft, editDraft, busy]);
+
+  useEffect(() => {
+    const idx = pendingFocusSpecIdxRef.current;
+    if (idx === null || !specDraft) return;
+    pendingFocusSpecIdxRef.current = null;
+    const el = specFieldInputRefs.current[idx];
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+    }
+  }, [specDraft]);
 
   const loadContracts = useCallback(async () => {
     try {
@@ -619,7 +675,8 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
               .filter(Boolean),
             index_hint: Boolean(f.index_hint),
             std_item: (f.std_item || "").trim(),
-            meta_desc: (f.meta_desc || f.label || f.name).trim()
+            meta_desc: (f.meta_desc || f.label || f.name).trim(),
+            pii_sensitive: Boolean(f.pii_sensitive)
           }))
       };
       if (specDraft.isNew) {
@@ -753,6 +810,8 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
     const esbCfg = buildDefaultEsbConfig(c);
     setEsbSimJson(buildSampleEsbEventJson(c, esbCfg));
     setEsbSimRes(null);
+    setQuickFieldDraft(null);
+    setQuickFieldErr("");
     setEditDraft({
       contract: c,
       activeTab: initialTab,
@@ -844,8 +903,12 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
       onNotify(e instanceof Error ? e.message : "基础过滤 JSON 格式错误", true);
       return;
     }
+    const validFieldNames = new Set(editDraft.contract.fields.map((f) => f.name));
     const metadataList = Object.values(editDraft.metadata_mappings).filter(
-      (m) => m.field_name && (m.std_item.trim() || (m.output_alias || "").trim() || m.transform !== "none")
+      (m) =>
+        m.field_name &&
+        validFieldNames.has(m.field_name) &&
+        (m.std_item.trim() || (m.output_alias || "").trim() || m.transform !== "none")
     );
     setBusy(true);
     try {
@@ -865,11 +928,166 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
         })
       });
       onNotify(`契约 ${editDraft.contract.name} 映射、元数据与 ESB 通道保存成功`);
+      setQuickFieldDraft(null);
       setEditDraft(null);
       await loadContracts();
       if (onDatasetsChanged) await onDatasetsChanged();
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "保存契约映射失败", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openQuickAddField = () => {
+    setQuickFieldErr("");
+    setQuickFieldDraft(createEmptyQuickFieldDraft());
+  };
+
+  const submitQuickField = async () => {
+    if (!editDraft || !quickFieldDraft) return;
+    const fname = quickFieldDraft.name.trim();
+    const flabel = quickFieldDraft.label.trim();
+    if (!fname || !FIELD_NAME_REGEX.test(fname)) {
+      setQuickFieldErr("字段标识必填，需以字母或下划线开头，仅含字母/数字/下划线");
+      return;
+    }
+    if (editDraft.contract.fields.some((f) => f.name.toLowerCase() === fname.toLowerCase())) {
+      setQuickFieldErr(`契约中已存在字段标识：${fname}`);
+      return;
+    }
+    if (!flabel) {
+      setQuickFieldErr("请输入中文名称");
+      return;
+    }
+    setQuickFieldErr("");
+    setBusy(true);
+    try {
+      const updated = await apiFetch<
+        ContractItemResp & {
+          added_field?: ContractFieldSpec;
+          registered_indicator?: { code: string; feature_code: string; created: boolean };
+        }
+      >(
+        `/api/v1/his-bridge/contracts/specs/${encodeURIComponent(editDraft.contract.contract_code)}/fields`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: fname,
+            label: flabel,
+            data_type: quickFieldDraft.data_type,
+            required: quickFieldDraft.required,
+            index_hint: quickFieldDraft.index_hint,
+            pii_sensitive: quickFieldDraft.pii_sensitive,
+            register_indicator: quickFieldDraft.register_indicator,
+            indicator_category: quickFieldDraft.indicator_category.trim() || "扩展指标",
+            std_item: quickFieldDraft.std_item.trim(),
+            aliases: quickFieldDraft.aliases_str
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean),
+            meta_desc: quickFieldDraft.meta_desc.trim() || flabel,
+            physical_column: quickFieldDraft.physical_column.trim(),
+            esb_field_path: quickFieldDraft.esb_field_path.trim(),
+            output_alias: quickFieldDraft.output_alias.trim(),
+            transform: quickFieldDraft.transform || "none"
+          })
+        }
+      );
+      const physCol = quickFieldDraft.physical_column.trim();
+      const esbPath = quickFieldDraft.esb_field_path.trim();
+      const stdItem = quickFieldDraft.std_item.trim();
+      const outAlias = quickFieldDraft.output_alias.trim();
+      const xform = quickFieldDraft.transform || "none";
+      const nextColumns = physCol ? { ...editDraft.columns, [fname]: physCol } : { ...editDraft.columns };
+      const nextKeyTypes = quickFieldDraft.index_hint
+        ? { ...editDraft.key_types, [fname]: quickFieldDraft.data_type }
+        : { ...editDraft.key_types };
+      const nextMeta = { ...editDraft.metadata_mappings };
+      if (stdItem || outAlias || xform !== "none") {
+        nextMeta[fname] = {
+          field_name: fname,
+          std_item: stdItem,
+          output_alias: outAlias,
+          transform: xform,
+          desc: quickFieldDraft.meta_desc.trim() || flabel
+        };
+      }
+      const nextEsbConfig: EsbChannelConfig = {
+        ...editDraft.esb_config,
+        idempotency_keys: [...(editDraft.esb_config.idempotency_keys || [])],
+        field_paths: {
+          ...(editDraft.esb_config.field_paths || {}),
+          ...(esbPath ? { [fname]: esbPath } : {})
+        }
+      };
+      setEditDraft({
+        ...editDraft,
+        contract: updated,
+        columns: nextColumns,
+        key_types: nextKeyTypes,
+        metadata_mappings: nextMeta,
+        esb_config: nextEsbConfig
+      });
+      if (editDraft.activeTab === "esb") {
+        setEsbSimJson(buildSampleEsbEventJson(updated, nextEsbConfig));
+      }
+      setQuickFieldDraft(null);
+      const indTip = updated.registered_indicator
+        ? updated.registered_indicator.created
+          ? `，并已注册规则指标 ${updated.registered_indicator.code}`
+          : `（规则指标 ${updated.registered_indicator.code} 已存在）`
+        : "";
+      onNotify(`已向契约 ${updated.name} 新增字段 ${flabel} (${fname})${indTip}`);
+      await loadContracts();
+      if (onDatasetsChanged) await onDatasetsChanged();
+    } catch (e) {
+      const errText = e instanceof Error ? e.message : "新增契约字段失败";
+      setQuickFieldErr(errText);
+      onNotify(errText, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeCustomFieldFromEdit = async (fieldName: string, fieldLabel: string) => {
+    if (!editDraft) return;
+    if (!window.confirm(`确定删除扩展契约字段「${fieldLabel} (${fieldName})」吗？`)) return;
+    setBusy(true);
+    try {
+      const updated = await apiFetch<ContractItemResp>(
+        `/api/v1/his-bridge/contracts/specs/${encodeURIComponent(editDraft.contract.contract_code)}/fields/${encodeURIComponent(fieldName)}`,
+        { method: "DELETE" }
+      );
+      const nextCols = { ...editDraft.columns };
+      delete nextCols[fieldName];
+      const nextKeyTypes = { ...editDraft.key_types };
+      delete nextKeyTypes[fieldName];
+      const nextMeta = { ...editDraft.metadata_mappings };
+      delete nextMeta[fieldName];
+      const nextFieldPaths = { ...(editDraft.esb_config.field_paths || {}) };
+      delete nextFieldPaths[fieldName];
+      const nextEsbConfig: EsbChannelConfig = {
+        ...editDraft.esb_config,
+        idempotency_keys: (editDraft.esb_config.idempotency_keys || []).filter((k) => k !== fieldName),
+        field_paths: nextFieldPaths
+      };
+      setEditDraft({
+        ...editDraft,
+        contract: updated,
+        columns: nextCols,
+        key_types: nextKeyTypes,
+        metadata_mappings: nextMeta,
+        esb_config: nextEsbConfig
+      });
+      if (editDraft.activeTab === "esb") {
+        setEsbSimJson(buildSampleEsbEventJson(updated, nextEsbConfig));
+      }
+      onNotify(`已删除扩展字段 ${fieldLabel} (${fieldName})`);
+      await loadContracts();
+      if (onDatasetsChanged) await onDatasetsChanged();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "删除契约字段失败", true);
     } finally {
       setBusy(false);
     }
@@ -1117,6 +1335,10 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                   </div>
                   <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
                     <code>{c.contract_code}</code> · {c.logical_group} · {c.fields.length} 字段
+                    {c.is_builtin && (() => {
+                      const extCnt = c.fields.filter((f) => f.is_builtin_field === false).length;
+                      return extCnt > 0 ? <span style={{ color: "#7c3aed", fontWeight: 600 }}> · 含 {extCnt} 扩展</span> : null;
+                    })()}
                   </div>
                 </div>
                 <span className={`pill ${statusBadge.cls}`} style={{ fontSize: 11 }}>
@@ -1156,7 +1378,7 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                 <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{c.ds_code || "未绑定数据源"}</span>
                 <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                   <button type="button" className="btn btn-sm" onClick={() => openEditSpec(c)}>
-                    <Edit3 size={11} /> 维护定义
+                    <Edit3 size={11} /> 字段与定义
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => void openEdit(c, "table")}>
                     配置映射
@@ -1536,7 +1758,9 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() =>
+                      onClick={() => {
+                        const nextIdx = specDraft.fields.length;
+                        pendingFocusSpecIdxRef.current = nextIdx;
                         setSpecDraft({
                           ...specDraft,
                           fields: [
@@ -1550,13 +1774,14 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                               aliases_str: "",
                               index_hint: false,
                               std_item: "",
-                              meta_desc: ""
+                              meta_desc: "",
+                              is_builtin_field: false
                             }
                           ]
-                        })
-                      }
+                        });
+                      }}
                     >
-                      <Plus size={12} /> 空白字段
+                      <Plus size={12} /> 新增契约字段
                     </button>
                   </div>
                 </div>
@@ -1585,7 +1810,12 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                             {idx + 1}
                           </span>
                           <input
+                            ref={(el) => {
+                              specFieldInputRefs.current[idx] = el;
+                            }}
                             className="input"
+                            disabled={specDraft.isBuiltin && fld.is_builtin_field !== false}
+                            title={specDraft.isBuiltin && fld.is_builtin_field !== false ? "内置核心字段标识受保护，不可修改" : undefined}
                             style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
                             value={fld.name}
                             onChange={(e) => {
@@ -1626,6 +1856,14 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                           </select>
 
                           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            {specDraft.isBuiltin && (
+                              <span
+                                className={`pill ${fld.is_builtin_field !== false ? "pill-gray" : "pill-purple"}`}
+                                style={{ fontSize: 10, padding: "1px 6px" }}
+                              >
+                                {fld.is_builtin_field !== false ? "内置" : "扩展"}
+                              </span>
+                            )}
                             <button
                               type="button"
                               className={`pill-toggle ${fld.required ? "active-blue" : ""}`}
@@ -1647,6 +1885,18 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                               }}
                             >
                               {fld.index_hint && <Check size={11} />} 索引键
+                            </button>
+                            <button
+                              type="button"
+                              className={`pill-toggle ${fld.pii_sensitive ? "active-amber" : ""}`}
+                              onClick={() => {
+                                const next = [...specDraft.fields];
+                                next[idx] = { ...fld, pii_sensitive: !fld.pii_sensitive };
+                                setSpecDraft({ ...specDraft, fields: next });
+                              }}
+                              title="标记为敏感信息，ESB 落库时自动脱敏"
+                            >
+                              {fld.pii_sensitive && <Check size={11} />} PII
                             </button>
                           </div>
 
@@ -1672,12 +1922,13 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                             <button
                               type="button"
                               className="btn btn-sm"
-                              style={{ color: "var(--danger)" }}
+                              disabled={specDraft.isBuiltin && fld.is_builtin_field !== false}
+                              style={{ color: specDraft.isBuiltin && fld.is_builtin_field !== false ? "var(--text-muted)" : "var(--danger)" }}
                               onClick={() => {
                                 const next = specDraft.fields.filter((_, i) => i !== idx);
                                 setSpecDraft({ ...specDraft, fields: next });
                               }}
-                              title="删除字段"
+                              title={specDraft.isBuiltin && fld.is_builtin_field !== false ? "内置核心字段受保护，不可删除" : "删除字段"}
                             >
                               <Trash2 size={11} />
                             </button>
@@ -1721,7 +1972,14 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                           </div>
 
                           <div>
-                            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 2 }}>元数据说明 (可选)</div>
+                            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 2 }}>
+                              元数据说明 (可选)
+                              {fld.storage_target && (
+                                <span style={{ marginLeft: 6, color: fld.storage_mode === "fixed_column" ? "#047857" : "#4f46e5" }}>
+                                  · 去向: {fld.storage_mode === "fixed_column" ? `固定列 ${fld.storage_target}` : fld.storage_target}
+                                </span>
+                              )}
+                            </div>
                             <input
                               className="input"
                               style={{ padding: "4px 8px", fontSize: 12 }}
@@ -1786,7 +2044,15 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
 
       {/* Drawer 2: Physical Table Mapping & Metadata Mapping (Dual-Tab) */}
       {editDraft && (
-        <div className="hub-drawer-backdrop" onClick={() => !busy && setEditDraft(null)}>
+        <div
+          className="hub-drawer-backdrop"
+          onClick={() => {
+            if (!busy) {
+              setQuickFieldDraft(null);
+              setEditDraft(null);
+            }
+          }}
+        >
           <div className="hub-drawer wide" onClick={(e) => e.stopPropagation()}>
             <div className="hub-drawer-header">
               <div>
@@ -1795,7 +2061,14 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                 </h3>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{editDraft.contract.description}</div>
               </div>
-              <button type="button" className="btn btn-sm" onClick={() => setEditDraft(null)}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setQuickFieldDraft(null);
+                  setEditDraft(null);
+                }}
+              >
                 <X size={14} /> 关闭
               </button>
             </div>
@@ -1824,6 +2097,139 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                   3. ESB 实时推送
                 </button>
               </div>
+
+              {quickFieldDraft && (
+                <div
+                  className="card"
+                  style={{
+                    padding: 12,
+                    display: "grid",
+                    gap: 8,
+                    background: "#f8fafc",
+                    borderColor: "#bfdbfe"
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ fontSize: 12.5, color: "var(--primary)", display: "flex", alignItems: "center", gap: 6 }}>
+                      <Plus size={13} /> 新增契约字段到 {editDraft.contract.name} ({editDraft.contract.contract_code})
+                    </strong>
+                    <button type="button" className="btn btn-sm" onClick={() => setQuickFieldDraft(null)}>
+                      <X size={12} /> 取消
+                    </button>
+                  </div>
+                  {quickFieldErr && (
+                    <div style={{ fontSize: 11.5, color: "var(--danger)", display: "flex", alignItems: "center", gap: 4 }}>
+                      <AlertTriangle size={12} /> <span>{quickFieldErr}</span>
+                    </div>
+                  )}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 125px auto auto", gap: 8, alignItems: "center" }}>
+                    <input
+                      className="input"
+                      style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                      placeholder="字段标识 * (如 ward_code)"
+                      value={quickFieldDraft.name}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, name: e.target.value })}
+                    />
+                    <input
+                      className="input"
+                      style={{ padding: "5px 8px", fontSize: 12 }}
+                      placeholder="中文名称 * (如 病区编码)"
+                      value={quickFieldDraft.label}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, label: e.target.value })}
+                    />
+                    <select
+                      className="select"
+                      style={{ padding: "5px 8px", fontSize: 12 }}
+                      value={quickFieldDraft.data_type}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, data_type: e.target.value })}
+                    >
+                      <option value="varchar">varchar</option>
+                      <option value="int8">int8</option>
+                      <option value="int4">int4</option>
+                      <option value="numeric">numeric</option>
+                      <option value="timestamp">timestamp</option>
+                      <option value="date">date</option>
+                      <option value="boolean">boolean</option>
+                    </select>
+                    <button
+                      type="button"
+                      className={`pill-toggle ${quickFieldDraft.required ? "active-blue" : ""}`}
+                      onClick={() => setQuickFieldDraft({ ...quickFieldDraft, required: !quickFieldDraft.required })}
+                    >
+                      {quickFieldDraft.required && <Check size={11} />} 必填
+                    </button>
+                    <button
+                      type="button"
+                      className={`pill-toggle ${quickFieldDraft.index_hint ? "active-amber" : ""}`}
+                      onClick={() => setQuickFieldDraft({ ...quickFieldDraft, index_hint: !quickFieldDraft.index_hint })}
+                    >
+                      {quickFieldDraft.index_hint && <Check size={11} />} 索引键
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
+                    <input
+                      className="input"
+                      list="contract-col-suggestions"
+                      style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                      placeholder="物理列名 (可选，如 v2.ward_code)"
+                      value={quickFieldDraft.physical_column}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, physical_column: e.target.value })}
+                    />
+                    <input
+                      className="input"
+                      style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }}
+                      placeholder="ESB 报文路径 (可选，如 body.wardCode)"
+                      value={quickFieldDraft.esb_field_path}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, esb_field_path: e.target.value })}
+                    />
+                    <input
+                      className="input"
+                      list="contract-stdfeature-list"
+                      style={{ padding: "5px 8px", fontSize: 12 }}
+                      placeholder="标准数据项 std_item (可选)"
+                      value={quickFieldDraft.std_item}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, std_item: e.target.value })}
+                    />
+                    <input
+                      className="input"
+                      style={{ padding: "5px 8px", fontSize: 12 }}
+                      placeholder="匹配别名，逗号分隔 (可选)"
+                      value={quickFieldDraft.aliases_str}
+                      onChange={(e) => setQuickFieldDraft({ ...quickFieldDraft, aliases_str: e.target.value })}
+                    />
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className={`pill-toggle ${quickFieldDraft.pii_sensitive ? "active-amber" : ""}`}
+                        onClick={() => setQuickFieldDraft({ ...quickFieldDraft, pii_sensitive: !quickFieldDraft.pii_sensitive })}
+                      >
+                        {quickFieldDraft.pii_sensitive && <Check size={11} />} PII 脱敏落库
+                      </button>
+                      <button
+                        type="button"
+                        className={`pill-toggle ${quickFieldDraft.register_indicator ? "active-blue" : ""}`}
+                        onClick={() => setQuickFieldDraft({ ...quickFieldDraft, register_indicator: !quickFieldDraft.register_indicator })}
+                      >
+                        {quickFieldDraft.register_indicator && <Check size={11} />} 同步注册为规则指标
+                      </button>
+                      <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                        落库去向：<code>{editDraft.esb_config.sink_target || "none"}</code>
+                        （命中实体固定列时优先写固定列，否则写 JSONB 扩展槽）
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="button" className="btn btn-sm" onClick={() => setQuickFieldDraft(null)}>
+                        取消
+                      </button>
+                      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void submitQuickField()}>
+                        <Check size={12} /> 确认新增字段
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
             {editDraft.activeTab === "table" && (
               <>
@@ -1957,11 +2363,16 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                   ))}
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 12.5 }}>标准字段 → HIS 物理列映射</strong>
-                  <button type="button" className="btn btn-sm" onClick={() => void autoMatchDraftColumns()}>
-                    <Wand2 size={12} /> 自省并自动匹配字段
-                  </button>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={openQuickAddField}>
+                      <Plus size={12} /> 新增契约字段
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => void autoMatchDraftColumns()}>
+                      <Wand2 size={12} /> 自省并自动匹配字段
+                    </button>
+                  </div>
                 </div>
 
                 {introspectCols.length > 0 && (
@@ -1988,10 +2399,32 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                       }}
                     >
                       <div>
-                        <span>{fld.label}</span>
-                        {fld.required && <span style={{ color: "var(--danger)" }}> *</span>}
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <span>{fld.label}</span>
+                          {fld.required && <span style={{ color: "var(--danger)" }}> *</span>}
+                          {fld.is_builtin_field === false && (
+                            <>
+                              <span className="pill pill-purple" style={{ fontSize: 9.5, padding: "0 4px" }}>扩展</span>
+                              <button
+                                type="button"
+                                style={{ border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer", padding: 0, display: "inline-flex" }}
+                                title="删除扩展字段"
+                                disabled={busy}
+                                onClick={() => void removeCustomFieldFromEdit(fld.name, fld.label)}
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                         <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
                           <code>{fld.name}</code> ({fld.data_type})
+                          {fld.pii_sensitive && <span className="pill pill-amber" style={{ fontSize: 9, padding: "0 4px", marginLeft: 4 }}>PII</span>}
+                          {fld.storage_target && fld.is_builtin_field === false && (
+                            <span style={{ marginLeft: 4, color: fld.storage_mode === "fixed_column" ? "#047857" : "#4f46e5" }}>
+                              → {fld.storage_mode === "fixed_column" ? fld.storage_target.split(".").pop() : "extra"}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <input
@@ -2077,6 +2510,9 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                     将契约字段映射为平台标准数据项 (<code>std_item</code>) 与输出别名，支持值标准化转换并自动同步至关联数据集 outputs。
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={openQuickAddField}>
+                      <Plus size={12} /> 新增契约字段
+                    </button>
                     <button type="button" className="btn btn-sm" onClick={fillSuggestedMetadata}>
                       <Wand2 size={12} /> 一键填充推荐元数据
                     </button>
@@ -2121,8 +2557,30 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                         return (
                           <tr key={fld.name}>
                             <td>
-                              <div>{fld.label}</div>
-                              <code style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{fld.name}</code>
+                              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                <span>{fld.label}</span>
+                                {fld.is_builtin_field === false && (
+                                  <>
+                                    <span className="pill pill-purple" style={{ fontSize: 9.5, padding: "0 4px" }}>扩展</span>
+                                    <button
+                                      type="button"
+                                      style={{ border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer", padding: 0, display: "inline-flex" }}
+                                      title="删除扩展字段"
+                                      disabled={busy}
+                                      onClick={() => void removeCustomFieldFromEdit(fld.name, fld.label)}
+                                    >
+                                      <Trash2 size={11} />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                                <code>{fld.name}</code>
+                                {fld.pii_sensitive && <span className="pill pill-amber" style={{ fontSize: 9, padding: "0 4px", marginLeft: 4 }}>PII</span>}
+                                {fld.rule_var_name && fld.rule_var_name !== fld.name && (
+                                  <span style={{ marginLeft: 4, color: "var(--primary)" }}>→ 规则: {fld.rule_var_name}</span>
+                                )}
+                              </div>
                             </td>
                             <td>
                               <input
@@ -2326,16 +2784,43 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                 </div>
 
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                    ESB JSON 报文路径映射 (field_paths，支持如 <code>body.patient.visitNo</code>)
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
+                    <div style={{ fontSize: 12, fontWeight: 600 }}>
+                      ESB JSON 报文路径映射 (field_paths，支持如 <code>body.patient.visitNo</code>)
+                    </div>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={openQuickAddField}>
+                      <Plus size={12} /> 新增契约字段
+                    </button>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, maxHeight: 170, overflowY: "auto" }}>
                     {editDraft.contract.fields.map((fld) => (
                       <div key={fld.name} style={{ display: "grid", gridTemplateColumns: "145px 1fr", gap: 6, alignItems: "center", fontSize: 12 }}>
                         <div>
-                          <span>{fld.label}</span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            <span>{fld.label}</span>
+                            {fld.is_builtin_field === false && (
+                              <>
+                                <span className="pill pill-purple" style={{ fontSize: 9.5, padding: "0 4px" }}>扩展</span>
+                                <button
+                                  type="button"
+                                  style={{ border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer", padding: 0, display: "inline-flex" }}
+                                  title="删除扩展字段"
+                                  disabled={busy}
+                                  onClick={() => void removeCustomFieldFromEdit(fld.name, fld.label)}
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              </>
+                            )}
+                          </div>
                           <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
                             <code>{fld.name}</code>
+                            {fld.pii_sensitive && <span className="pill pill-amber" style={{ fontSize: 9, padding: "0 4px", marginLeft: 4 }}>PII</span>}
+                            {fld.storage_target && fld.is_builtin_field === false && (
+                              <span style={{ marginLeft: 4, color: fld.storage_mode === "fixed_column" ? "#047857" : "#4f46e5" }}>
+                                → {fld.storage_target}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <input
@@ -2424,7 +2909,14 @@ export const ContractMappingTab: React.FC<ContractMappingTabProps> = ({
                 数据源：<strong>{editDraft.ds_code || "-"}</strong> · 主表：<code>{editDraft.source_table || "未填写"}</code>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="btn btn-sm" onClick={() => setEditDraft(null)}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setQuickFieldDraft(null);
+                    setEditDraft(null);
+                  }}
+                >
                   取消
                 </button>
                 <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEditDraft()}>

@@ -216,6 +216,11 @@ export interface ContractFieldSpec {
   index_hint: boolean;
   std_item?: string;
   meta_desc?: string;
+  is_builtin_field?: boolean;
+  pii_sensitive?: boolean;
+  storage_mode?: "fixed_column" | "extra_attrs" | "fact_value" | "category_attrs" | "passthrough" | string;
+  storage_target?: string;
+  rule_var_name?: string;
 }
 
 export interface ContractSpecMeta {

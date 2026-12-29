@@ -18,6 +18,8 @@ import {
   ReviewRole,
   SelfPayComparisonRow,
   SelfPayRevertToInsurResponse,
+  VerifyFailureDetail,
+  VerifyFeedbackBanner,
   VerifyFindingsResponse,
   HisSyncSummary,
   formatHisSyncBadge,
@@ -181,12 +183,12 @@ export const AuditWorkbench: React.FC<{
   const [drawerFinding, setDrawerFinding] = useState<WorkbenchFinding | null>(null);
   const [drawerFocusPulse, setDrawerFocusPulse] = useState(0);
   const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia("(max-width: 1280px)").matches : false
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 1360px)").matches : false
   );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(max-width: 1280px)");
+    const mq = window.matchMedia("(max-width: 1360px)");
     const onChange = (e: MediaQueryListEvent) => setIsNarrowViewport(e.matches);
     setIsNarrowViewport(mq.matches);
     mq.addEventListener("change", onChange);
@@ -231,6 +233,7 @@ export const AuditWorkbench: React.FC<{
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
   const [err, setErr] = useState("");
+  const [verifyFeedback, setVerifyFeedback] = useState<VerifyFeedbackBanner | null>(null);
   const [preOrderDetailTarget, setPreOrderDetailTarget] = useState<{ runId: number; findingId?: number } | null>(null);
   const [preOrderDetailRefreshKey, setPreOrderDetailRefreshKey] = useState(0);
 
@@ -889,6 +892,7 @@ export const AuditWorkbench: React.FC<{
     if (!wb?.encounter.id) return;
     setBusy("recheck");
     setErr("");
+    setVerifyFeedback(null);
     const reScene = wb.encounter.status === "in_stay" ? "in_stay" : "pre_discharge";
     try {
       const re = await apiFetch<{
@@ -949,6 +953,8 @@ export const AuditWorkbench: React.FC<{
       }
       setBusy(busyKey);
       setErr("");
+      setToast("");
+      setVerifyFeedback(null);
       const reScene = wb.encounter.status === "in_stay" ? "in_stay" : "pre_discharge";
       try {
         const expectedStatuses: Record<string, string> = {};
@@ -973,20 +979,38 @@ export const AuditWorkbench: React.FC<{
             }),
           }
         );
-        const extras: string[] = [];
+        const extraBadges: string[] = [];
         if (res.insur_2302_cancelled > 0) {
-          extras.push(`已撤销医保上传 ${res.insur_2302_cancelled} 项`);
+          extraBadges.push(`已撤销医保上传 ${res.insur_2302_cancelled} 项`);
         }
         if (reScene === "pre_discharge" && res.can_discharge !== null) {
-          extras.push(`放行门禁：${res.can_discharge ? "准予放行" : "仍阻断"}`);
+          extraBadges.push(`放行门禁：${res.can_discharge ? "准予放行" : "仍阻断"}`);
         }
-        extras.push(formatHisSyncBadge(res.his_live, res.his_sync_summary));
-        const suffix = extras.length > 0 ? ` · ${extras.join(" · ")}` : "";
-        const displayMsg = humanizeVerifyMessage(res.message);
-        if (res.outcome === "still_violating") {
-          setErr(`${displayMsg}${suffix}`);
+        const syncBadge = formatHisSyncBadge(res.his_live, res.his_sync_summary);
+        const allFailed = Array.isArray(res.failed_details) ? res.failed_details : [];
+        if (allFailed.length > 0 && (res.outcome === "still_violating" || res.outcome === "partial")) {
+          const title =
+            res.outcome === "partial"
+              ? `核验完成：已销账/通过 ${res.written_off_count} 条，仍有 ${res.still_violating_count} 条规则未满足`
+              : `核验未通过：仍有 ${res.still_violating_count} 条规则未满足`;
+          setVerifyFeedback({
+            tone: res.outcome === "still_violating" ? "error" : "warn",
+            title,
+            syncBadge,
+            extraBadges,
+            failedDetails: allFailed,
+          });
+          setErr("");
+          setToast("");
         } else {
-          setToast(`${displayMsg}${suffix}`);
+          const suffixParts = [...extraBadges, syncBadge];
+          const suffix = suffixParts.length > 0 ? ` · ${suffixParts.join(" · ")}` : "";
+          const displayMsg = humanizeVerifyMessage(res.message);
+          if (res.outcome === "still_violating") {
+            setErr(`${displayMsg}${suffix}`);
+          } else {
+            setToast(`${displayMsg}${suffix}`);
+          }
         }
         await loadWorkbench(wb.encounter.id);
         await loadQueue(wb.encounter.id, { refreshWorkbench: false });
@@ -1028,6 +1052,8 @@ export const AuditWorkbench: React.FC<{
       if (findingIds !== null && findingIds.length === 0) return;
       setBusy(busyKey);
       setErr("");
+      setToast("");
+      setVerifyFeedback(null);
       try {
         const res = await apiFetch<PreOrderReverifyResponse>(
           `/api/v1/audit/encounters/${wb.encounter.id}/pre-order/reverify`,
@@ -1043,11 +1069,28 @@ export const AuditWorkbench: React.FC<{
         const fetchHint = res.his_live
           ? `HIS实时抓取：诊断${fs.diag_count ?? 0}条 / 病历${fs.emr_doc_count ?? 0}份 / 费用${fs.charge_count ?? 0}笔`
           : "HIS未连接，已使用本地数据校验";
-        const msg = `${res.message} · ${fetchHint}`;
-        if (res.outcome === "still_violating") {
-          setErr(msg);
+        const allFailed = Array.isArray(res.failed_details) ? res.failed_details : [];
+        if (allFailed.length > 0 && (res.outcome === "still_violating" || res.outcome === "partial")) {
+          const title =
+            res.outcome === "partial"
+              ? `HIS 重验完成：已通过 ${res.passed_count} 条，仍有 ${res.still_violating_count} 条规则未满足`
+              : `HIS 重验未通过：仍有 ${res.still_violating_count} 条规则未满足`;
+          setVerifyFeedback({
+            tone: res.outcome === "still_violating" ? "error" : "warn",
+            title,
+            syncBadge: fetchHint,
+            extraBadges: [],
+            failedDetails: allFailed,
+          });
+          setErr("");
+          setToast("");
         } else {
-          setToast(msg);
+          const msg = `${humanizeVerifyMessage(res.message)} · ${fetchHint}`;
+          if (res.outcome === "still_violating") {
+            setErr(msg);
+          } else {
+            setToast(msg);
+          }
         }
         if (opts?.clearSelection) {
           setCheckedKeys([]);
@@ -1583,6 +1626,7 @@ export const AuditWorkbench: React.FC<{
           setCenterTab("summary");
           setFindingPage(1);
           setDrawerOpen(false);
+          setVerifyFeedback(null);
           if (autoPreOrder) {
             setToast(`该患者在院/出院无未核销疑点，已自动定位至 事前开单拦截（${preCnt} 条）`);
           }
@@ -1602,7 +1646,7 @@ export const AuditWorkbench: React.FC<{
         loading={queueLoading}
       />
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, height: "100%", minHeight: 0, overflowY: "auto" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0, height: "100%", minHeight: 0, overflow: "hidden" }}>
         <FindingListPanel
         wb={wb}
         wbLoading={wbLoading}
@@ -1739,9 +1783,34 @@ export const AuditWorkbench: React.FC<{
         busy={busy}
         toast={toast}
         err={err}
+        verifyFeedback={verifyFeedback}
+        onInspectFailedDetail={(detail: VerifyFailureDetail) => {
+          const list = wb?.findings || [];
+          const hit =
+            list.find(
+              (x) =>
+                x.id === detail.finding_id ||
+                x.latest_finding_id === detail.finding_id ||
+                (x.finding_ids || []).includes(detail.finding_id)
+            ) ||
+            list.find(
+              (x) =>
+                Boolean(detail.item_code) &&
+                x.item_code === detail.item_code &&
+                (detail.rule_id != null ? x.rule_id === detail.rule_id : true)
+            ) ||
+            null;
+          if (hit) {
+            setDrawerFinding(hit);
+          }
+          setDrawerTab("rule");
+          setDrawerOpen(true);
+          setDrawerFocusPulse((n) => n + 1);
+        }}
         onClearBanner={() => {
           setErr("");
           setToast("");
+          setVerifyFeedback(null);
         }}
       />
       </div>

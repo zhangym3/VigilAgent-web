@@ -5,6 +5,7 @@ export interface EvalTraceCheckItem {
   ok: boolean;
   label: string;
   detail: string;
+  source?: string;
 }
 
 interface EvalTraceChecklistProps {
@@ -64,8 +65,27 @@ export const EvalTraceChecklist: React.FC<EvalTraceChecklistProps> = ({
           }}
         >
           <XCircle size={iconSize} style={{ color: "#dc2626", flexShrink: 0, marginTop: 1 }} />
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 600, color: "#7f1d1d" }}>{ck.label}</div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span style={{ fontWeight: 600, color: "#7f1d1d" }}>{ck.label}</span>
+              {ck.source && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: "#991b1b",
+                    background: "#fee2e2",
+                    border: "1px solid #fecaca",
+                    borderRadius: 4,
+                    padding: "0 5px",
+                    lineHeight: "16px",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {ck.source}
+                </span>
+              )}
+            </div>
             {ck.detail && (
               <div style={{ color: "#475569", marginTop: compact ? 1 : 2, wordBreak: "break-word" }}>
                 {ck.detail}
@@ -119,8 +139,27 @@ export const EvalTraceChecklist: React.FC<EvalTraceChecklistProps> = ({
             }}
           >
             <CheckCircle2 size={iconSize} style={{ color: "#059669", flexShrink: 0, marginTop: 1 }} />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600, color: "#065f46" }}>{ck.label}</div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 600, color: "#065f46" }}>{ck.label}</span>
+                {ck.source && (
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      color: "#047857",
+                      background: "#d1fae5",
+                      border: "1px solid #a7f3d0",
+                      borderRadius: 4,
+                      padding: "0 5px",
+                      lineHeight: "16px",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {ck.source}
+                  </span>
+                )}
+              </div>
               {ck.detail && (
                 <div style={{ color: "#475569", marginTop: compact ? 1 : 2, wordBreak: "break-word" }}>
                   {ck.detail}

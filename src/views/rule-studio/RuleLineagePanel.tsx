@@ -64,6 +64,8 @@ interface StdSearchHit {
 interface RuleLineagePanelProps {
   ruleId?: number | null;
   refreshKey?: number;
+  defaultExpanded?: boolean;
+  embedded?: boolean;
   onOpenIndicatorManager?: () => void;
   onOpenWikiDrawer?: (pageId: number) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
@@ -87,13 +89,15 @@ const GROUP_TYPE_LABEL: Record<string, string> = {
 export const RuleLineagePanel: React.FC<RuleLineagePanelProps> = ({
   ruleId,
   refreshKey = 0,
+  defaultExpanded = false,
+  embedded = false,
   onOpenIndicatorManager,
   onOpenWikiDrawer,
   onNotify
 }) => {
   const [data, setData] = useState<LineageSummary | null>(null);
   const [loading, setLoading] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [addingGroupSig, setAddingGroupSig] = useState<string | null>(null);
   const [searchKw, setSearchKw] = useState("");
   const [hits, setHits] = useState<StdSearchHit[]>([]);
@@ -202,31 +206,37 @@ export const RuleLineagePanel: React.FC<RuleLineagePanelProps> = ({
 
   return (
     <div
-      className="card"
-      style={{
-        marginTop: 12,
-        padding: 0,
-        overflow: "hidden",
-        borderColor: allReady ? "var(--border)" : "#fcd34d"
-      }}
+      className={embedded ? undefined : "card"}
+      style={
+        embedded
+          ? { display: "flex", flexDirection: "column", gap: 12 }
+          : {
+              marginTop: 12,
+              padding: 0,
+              overflow: "hidden",
+              borderColor: allReady ? "var(--border)" : "#fcd34d"
+            }
+      }
     >
       {/* Compact Header Strip */}
       <div
         style={{
-          padding: "9px 14px",
+          padding: embedded ? "8px 12px" : "9px 14px",
+          borderRadius: embedded ? 9 : 0,
+          border: embedded ? `1px solid ${allReady ? "var(--border)" : "#fcd34d"}` : undefined,
           background: allReady ? "#f8fafc" : "#fffbeb",
-          borderBottom: expanded ? "1px solid var(--border)" : "none",
+          borderBottom: !embedded && expanded ? "1px solid var(--border)" : embedded ? `1px solid ${allReady ? "var(--border)" : "#fcd34d"}` : "none",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
           flexWrap: "wrap",
           gap: 8,
-          cursor: "pointer"
+          cursor: embedded ? "default" : "pointer"
         }}
-        onClick={() => setExpanded((v) => !v)}
+        onClick={embedded ? undefined : () => setExpanded((v) => !v)}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {!embedded && (expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
           <strong style={{ color: "var(--text-main)" }}>规则数据来源与关联分组一览</strong>
           {loading && !data ? (
             <span style={{ color: "var(--text-muted)" }}>加载中...</span>
@@ -263,13 +273,15 @@ export const RuleLineagePanel: React.FC<RuleLineagePanelProps> = ({
             </>
           ) : null}
         </div>
-        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-          {expanded ? "收起" : "展开查看数据集与排斥/合并成员"}
-        </span>
+        {!embedded && (
+          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            {expanded ? "收起" : "展开查看数据集与排斥/合并成员"}
+          </span>
+        )}
       </div>
 
-      {expanded && data && (
-        <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+      {(embedded || expanded) && data && (
+        <div style={{ padding: embedded ? 0 : 12, display: "flex", flexDirection: "column", gap: 12 }}>
           {/* Block 1: Data Sources */}
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>

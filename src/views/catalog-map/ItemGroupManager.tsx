@@ -31,6 +31,7 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
   const [appliedKw, setAppliedKw] = useState("");
   const [tierFilter, setTierFilter] = useState("");
   const [packFilter, setPackFilter] = useState("");
+  const [onlyActiveTier, setOnlyActiveTier] = useState(true);
   const [fTier, setFTier] = useState<"national" | "province" | "city" | "hospital">("national");
   const [fPack, setFPack] = useState("");
   const [fOverrideKey, setFOverrideKey] = useState("");
@@ -66,12 +67,19 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
 
   const loadSummary = useCallback(async () => {
     try {
-      const res = await apiFetch<{ items: ItemGroupSummary[] }>("/api/v1/catalog/item-groups/summary");
+      const qs = new URLSearchParams();
+      if (onlyActiveTier) qs.set("only_active_tier", "true");
+      if (tierFilter) qs.set("rule_tier", tierFilter);
+      if (packFilter.trim()) qs.set("region_pack", packFilter.trim().toUpperCase());
+      const qstr = qs.toString();
+      const res = await apiFetch<{ items: ItemGroupSummary[] }>(
+        qstr ? `/api/v1/catalog/item-groups/summary?${qstr}` : "/api/v1/catalog/item-groups/summary"
+      );
       setSummaries(res.items || []);
     } catch {
       setSummaries([]);
     }
-  }, []);
+  }, [onlyActiveTier, tierFilter, packFilter]);
 
   const loadGroups = useCallback(async () => {
     try {
@@ -81,6 +89,7 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
         offset: String((groupPage - 1) * 10)
       });
       if (appliedKw.trim()) qs.set("keyword", appliedKw.trim());
+      if (onlyActiveTier) qs.set("only_active_tier", "true");
       if (tierFilter) qs.set("rule_tier", tierFilter);
       if (packFilter.trim()) qs.set("region_pack", packFilter.trim().toUpperCase());
       const res = await apiFetch<{ total: number; items: ItemGroupHeader[] }>(
@@ -98,7 +107,7 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
     } catch (e) {
       onError(e instanceof Error ? e.message : "加载控费分组列表失败");
     }
-  }, [activeType, groupPage, appliedKw, tierFilter, packFilter, onError]);
+  }, [activeType, groupPage, appliedKw, onlyActiveTier, tierFilter, packFilter, onError]);
 
   const loadMembers = useCallback(async () => {
     if (!selectedGroup) {
@@ -376,6 +385,29 @@ export const ItemGroupManager: React.FC<ItemGroupManagerProps> = ({
               }}
             />
           )}
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 3,
+              fontSize: 11,
+              color: "var(--text-sub)",
+              marginLeft: "auto",
+              cursor: "pointer",
+              whiteSpace: "nowrap"
+            }}
+            title="开启后左侧12类计数与中间列表均仅展示当前生效地区包的分组"
+          >
+            <input
+              type="checkbox"
+              checked={onlyActiveTier}
+              onChange={(e) => {
+                setOnlyActiveTier(e.target.checked);
+                setGroupPage(1);
+              }}
+            />
+            仅生效包
+          </label>
         </div>
 
         <div style={{ display: "flex", gap: 6 }}>

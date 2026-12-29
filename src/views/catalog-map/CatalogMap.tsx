@@ -194,7 +194,7 @@ export const CatalogMap: React.FC<{
   const loadMeta = useCallback(async () => {
     try {
       const [dsRes, sumRes, typeList] = await Promise.all([
-        apiFetch<Array<{ ds_code: string; ds_name: string }>>("/api/v1/his/datasources").catch(() => []),
+        apiFetch<Array<{ ds_code: string; ds_name: string }>>("/api/v1/his-bridge/datasources").catch(() => []),
         apiFetch<{ items: HisSourceSummary[] }>("/api/v1/catalog/his-summary").catch(() => ({ items: [] })),
         fetchCatalogTargetTypes(true)
       ]);

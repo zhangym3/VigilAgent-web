@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Edit3, Plus, Save, Trash2 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import {
+  RegionPackDeleteConfirmModal,
+  RegionPackFormModal
+} from "./RegionPackManageModals";
 import {
   ActiveRegionPackEntry,
   ActiveRegionPacksSummary,
@@ -45,6 +49,8 @@ export const RegionPacksPanel: React.FC<RegionPacksPanelProps> = ({
   const [newParent, setNewParent] = useState("");
   const [newDrg, setNewDrg] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [editingPack, setEditingPack] = useState<RegionPackItem | null>(null);
+  const [deletingPack, setDeletingPack] = useState<RegionPackItem | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -170,19 +176,6 @@ export const RegionPacksPanel: React.FC<RegionPacksPanelProps> = ({
       await loadAll();
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "新增地区包失败", true);
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const deletePack = async (code: string) => {
-    setBusy(`del_${code}`);
-    try {
-      await apiFetch(`/api/v1/rules/region-packs/${encodeURIComponent(code)}`, { method: "DELETE" });
-      onNotify(`已删除地区包 ${code}`);
-      await loadAll();
-    } catch (e) {
-      onNotify(e instanceof Error ? e.message : "删除地区包失败", true);
     } finally {
       setBusy("");
     }
@@ -560,7 +553,7 @@ export const RegionPacksPanel: React.FC<RegionPacksPanelProps> = ({
                 <th>区划码</th>
                 <th>规则 / 分组</th>
                 <th>状态</th>
-                <th style={{ width: 64 }}>操作</th>
+                <th style={{ width: 120, textAlign: "right" }}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -574,18 +567,29 @@ export const RegionPacksPanel: React.FC<RegionPacksPanelProps> = ({
                     </span>
                   </td>
                   <td>{p.admdvs || "-"}</td>
-                  <td className="tabular">{p.rule_count ?? 0} / {p.group_count ?? 0}</td>
-                  <td>{p.is_active ? "生效中" : "未激活"}</td>
-                  <td>
+                  <td className="tabular">
+                    {p.rule_count ?? 0} / {p.group_count ?? 0}
+                    {(p.pack_policy_count ?? 0) > 0 ? ` (参${p.pack_policy_count})` : ""}
+                  </td>
+                  <td>{p.status === "archived" ? "已归档" : p.is_active ? "生效中" : "未激活"}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ height: 22, padding: "0 6px", marginRight: 4 }}
+                      onClick={() => setEditingPack(p)}
+                      title="编辑地区包"
+                    >
+                      <Edit3 size={11} /> 编辑
+                    </button>
                     <button
                       type="button"
                       className="btn btn-sm"
                       style={{ height: 22, padding: "0 6px", color: "#DC2626" }}
-                      disabled={busy === `del_${p.pack_code}` || Boolean(p.is_active) || (p.rule_count ?? 0) > 0 || (p.group_count ?? 0) > 0}
-                      onClick={() => void deletePack(p.pack_code)}
-                      title="仅未激活且无引用地区包可删除"
+                      onClick={() => setDeletingPack(p)}
+                      title="删除地区包（需特殊确认）"
                     >
-                      删除
+                      <Trash2 size={11} /> 删除
                     </button>
                   </td>
                 </tr>
@@ -594,6 +598,31 @@ export const RegionPacksPanel: React.FC<RegionPacksPanelProps> = ({
           </table>
         </div>
       )}
+
+      <RegionPackFormModal
+        open={Boolean(editingPack)}
+        editingPack={editingPack}
+        packs={packs}
+        onClose={() => setEditingPack(null)}
+        onSaved={() => {
+          void loadAll();
+        }}
+        onNotify={onNotify}
+      />
+
+      <RegionPackDeleteConfirmModal
+        pack={deletingPack}
+        onClose={() => setDeletingPack(null)}
+        onDeleted={(res) => {
+          onSnapshotVersion?.(res.snapshot_version);
+          const c = res.deleted_counts;
+          onNotify(
+            `已永久删除地区包 ${res.deleted}（清理规则 ${c.rules} 条、分组 ${c.groups} 组、驱动参数 ${c.pack_policies} 项）`
+          );
+          void loadAll();
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

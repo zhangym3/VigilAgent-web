@@ -40,9 +40,53 @@ export interface RegionPackItem {
   rule_count?: number;
   verified_rule_count?: number;
   group_count?: number;
+  pack_policy_count?: number;
+  child_pack_count?: number;
   is_active?: boolean;
   active_mode?: PackActivationMode | null;
   active_order?: number | null;
+}
+
+export interface RegionPackDeleteBlocker {
+  code: string;
+  message: string;
+}
+
+export interface RegionPackDeleteSampleRule {
+  id: number;
+  rule_code: string;
+  rule_name: string;
+  status: string;
+}
+
+export interface RegionPackDeletePreview {
+  pack: RegionPackItem;
+  is_active: boolean;
+  is_legacy_policy_target: boolean;
+  child_packs: Array<{ pack_code: string; pack_name: string }>;
+  rule_count: number;
+  verified_rule_count: number;
+  binding_count: number;
+  group_count: number;
+  group_member_count: number;
+  pack_policy_count: number;
+  pack_policy_keys: string[];
+  sample_rules: RegionPackDeleteSampleRule[];
+  has_assets: boolean;
+  can_delete: boolean;
+  blockers: RegionPackDeleteBlocker[];
+  required_confirm_code: string;
+}
+
+export interface RegionPackDeleteCounts {
+  rules: number;
+  bindings: number;
+  org_rule_overrides: number;
+  wiki_links: number;
+  resolved_lint_issues: number;
+  groups: number;
+  group_members: number;
+  pack_policies: number;
 }
 
 export interface ActiveRegionPackEntry {

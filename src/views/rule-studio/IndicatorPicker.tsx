@@ -95,7 +95,7 @@ export const IndicatorPicker: React.FC<IndicatorPickerProps> = ({
   const dot = selected ? CONN_META[selStatus] : { color: "#94a3b8", pill: "pill-gray", label: "历史", short: "历史" };
 
   return (
-    <div ref={wrapRef} style={{ position: "relative", width: 220 }}>
+    <div ref={wrapRef} style={{ position: "relative", flex: "1 1 170px", minWidth: 145, maxWidth: 230 }}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -129,8 +129,7 @@ export const IndicatorPicker: React.FC<IndicatorPickerProps> = ({
             position: "absolute",
             top: "calc(100% + 4px)",
             left: 0,
-            width: 420,
-            maxWidth: "88vw",
+            width: "min(420px, 88vw)",
             zIndex: 120,
             padding: 8,
             boxShadow: "0 18px 44px rgba(15, 23, 42, 0.18)",

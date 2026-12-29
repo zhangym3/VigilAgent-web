@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
 import {
   RULE_KIND_META,
   RULE_TIER_META,
@@ -35,6 +35,18 @@ interface RuleSidebarProps {
   onSelectRule: (id: number) => void;
 }
 
+const STATUS_LABEL: Record<string, string> = {
+  verified: "生效中",
+  draft: "草稿",
+  disabled: "停用"
+};
+
+const BINDING_LABEL: Record<string, string> = {
+  interface: "接口触发",
+  item: "具体项目",
+  category: "目录分类"
+};
+
 export const RuleSidebar: React.FC<RuleSidebarProps> = ({
   rules,
   total,
@@ -59,7 +71,26 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
   onPageChange,
   onSelectRule
 }) => {
-  const [catPopOpen, setCatPopOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const topRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (topRef.current && !topRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFilterOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [filterOpen]);
 
   const flatCatOptions = useMemo(() => {
     const codeSet = new Set(categories.map((c) => c.code));
@@ -84,143 +115,243 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
   }, [categories]);
 
   const activeCatLabel = useMemo(() => {
-    if (!categoryFilter) return "分类 ▾";
+    if (!categoryFilter) return "";
     if (categoryFilter === "__uncategorized__") return "未分类";
     return categories.find((c) => c.code === categoryFilter)?.name || categoryFilter;
   }, [categoryFilter, categories]);
+
+  const activeFilterCount =
+    (statusFilter ? 1 : 0) +
+    (categoryFilter ? 1 : 0) +
+    (bindingTypeFilter ? 1 : 0) +
+    (missingOnly ? 1 : 0);
+
+  const resetAllFilters = () => {
+    onStatusFilterChange("");
+    onCategoryFilterChange("");
+    onBindingTypeFilterChange?.("");
+    onMissingOnlyChange(false);
+  };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div className="card rs-sidebar">
-      <div className="rs-sidebar-top">
-        <div style={{ position: "relative" }}>
-          <div style={{ display: "flex", gap: 6 }}>
-            <div style={{ position: "relative", flex: 1 }}>
-              <Search size={13} style={{ position: "absolute", left: 8, top: 9, color: "#94a3b8" }} />
-              <input
-                className="input"
-                value={keyword}
-                onChange={(e) => onKeywordChange(e.target.value)}
-                placeholder="搜索规则编码或名称..."
-                style={{ fontSize: 12, paddingLeft: 26, width: "100%", height: 31 }}
-              />
-            </div>
-            <button
-              type="button"
-              className={`btn btn-sm ${categoryFilter ? "" : ""}`}
-              onClick={() => setCatPopOpen((v) => !v)}
-              style={{
-                maxWidth: 108,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                background: categoryFilter ? "#eff6ff" : "#fff",
-                borderColor: categoryFilter ? "#93c5fd" : "var(--border)",
-                color: categoryFilter ? "#1d4ed8" : "var(--text-sub)"
-              }}
-              title="按规则分类树筛选"
-            >
-              {activeCatLabel}
-            </button>
+      <div className="rs-sidebar-top" ref={topRef} style={{ position: "relative" }}>
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+            <Search size={13} style={{ position: "absolute", left: 8, top: 8, color: "#94a3b8" }} />
+            <input
+              className="input"
+              value={keyword}
+              onChange={(e) => onKeywordChange(e.target.value)}
+              placeholder="搜索编码或名称..."
+              style={{ fontSize: 12, paddingLeft: 26, width: "100%", height: 29 }}
+            />
           </div>
-
-          {catPopOpen && (
-            <div className="rs-cat-popover">
-              <div
-                className={`rs-cat-node ${categoryFilter === "" ? "active" : ""}`}
-                onClick={() => {
-                  onCategoryFilterChange("");
-                  setCatPopOpen(false);
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setFilterOpen((v) => !v)}
+            aria-expanded={filterOpen}
+            title="筛选规则（状态 / 触发形态 / 分类 / 断链）"
+            style={{
+              height: 29,
+              padding: "0 8px",
+              flexShrink: 0,
+              gap: 4,
+              background: activeFilterCount > 0 || filterOpen ? "#eef2ff" : "#fff",
+              borderColor: activeFilterCount > 0 || filterOpen ? "#818cf8" : "var(--border)",
+              color: activeFilterCount > 0 || filterOpen ? "#3730a3" : "var(--text-sub)"
+            }}
+          >
+            <SlidersHorizontal size={12} />
+            <span style={{ fontSize: 11.5 }}>筛选</span>
+            {activeFilterCount > 0 && (
+              <span
+                className="tabular"
+                style={{
+                  minWidth: 15,
+                  height: 15,
+                  padding: "0 4px",
+                  borderRadius: 999,
+                  background: "#4f46e5",
+                  color: "#fff",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center"
                 }}
               >
-                <span>全部分类</span>
-                <span className="tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>{totalAllRules}</span>
-              </div>
-              {flatCatOptions.map(({ node, depth }) => (
-                <div
-                  key={node.code}
-                  className={`rs-cat-node ${categoryFilter === node.code ? "active" : ""}`}
-                  style={{ paddingLeft: 8 + depth * 14 }}
-                  onClick={() => {
-                    onCategoryFilterChange(node.code);
-                    setCatPopOpen(false);
-                  }}
-                >
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {depth > 0 ? "└ " : ""}{node.name}
-                  </span>
-                  <span className="tabular" style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 6 }}>
-                    {node.rule_count ?? 0}
-                  </span>
-                </div>
-              ))}
-              {uncategorizedCount > 0 && (
-                <div
-                  className={`rs-cat-node ${categoryFilter === "__uncategorized__" ? "active" : ""}`}
-                  onClick={() => {
-                    onCategoryFilterChange("__uncategorized__");
-                    setCatPopOpen(false);
-                  }}
-                >
-                  <span>未分类</span>
-                  <span className="tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>{uncategorizedCount}</span>
-                </div>
-              )}
-            </div>
-          )}
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
         </div>
 
-        <div className="rs-chip-row">
-          {[
-            { k: "", label: "全部" },
-            { k: "verified", label: "生效中" },
-            { k: "draft", label: "草稿" },
-            { k: "disabled", label: "停用" }
-          ].map((st) => (
-            <button
-              key={st.k || "all"}
-              type="button"
-              onClick={() => {
-                onMissingOnlyChange(false);
-                onStatusFilterChange(st.k);
-              }}
-              className={`rs-chip ${!missingOnly && statusFilter === st.k ? "active" : ""}`}
-            >
-              {st.label}
-            </button>
-          ))}
-          {missingTermsTotal > 0 && (
-            <button
-              type="button"
-              onClick={() => onMissingOnlyChange(!missingOnly)}
-              className={`rs-chip danger ${missingOnly ? "active" : ""}`}
-            >
-              <AlertTriangle size={11} /> 断链 ({missingTermsTotal})
-            </button>
-          )}
-        </div>
-
-        {onBindingTypeFilterChange && (
-          <div className="rs-chip-row">
-            {(
-              [
-                { k: "", label: "全部形态" },
-                { k: "interface", label: "接口触发" },
-                { k: "item", label: "具体项目" },
-                { k: "category", label: "目录分类" }
-              ] as const
-            ).map((bt) => (
-              <button
-                key={bt.k || "all-bt"}
-                type="button"
-                onClick={() => onBindingTypeFilterChange(bt.k)}
-                className={`rs-chip ${bindingTypeFilter === bt.k ? "primary-active" : ""}`}
-                style={{ fontSize: 11, padding: "2px 8px" }}
-              >
-                {bt.label}
+        {/* Active filter removable tags (hidden when no filter is applied) */}
+        {activeFilterCount > 0 && (
+          <div className="rs-chip-row" style={{ gap: 4 }}>
+            {missingOnly && (
+              <button type="button" className="rs-chip danger active" onClick={() => onMissingOnlyChange(false)}>
+                断链 <X size={10} />
               </button>
-            ))}
+            )}
+            {statusFilter && (
+              <button type="button" className="rs-chip active" onClick={() => onStatusFilterChange("")}>
+                {STATUS_LABEL[statusFilter] || statusFilter} <X size={10} />
+              </button>
+            )}
+            {bindingTypeFilter && (
+              <button
+                type="button"
+                className="rs-chip primary-active"
+                onClick={() => onBindingTypeFilterChange?.("")}
+              >
+                {BINDING_LABEL[bindingTypeFilter] || bindingTypeFilter} <X size={10} />
+              </button>
+            )}
+            {categoryFilter && (
+              <button
+                type="button"
+                className="rs-chip active"
+                onClick={() => onCategoryFilterChange("")}
+                style={{ maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis" }}
+                title={`分类：${activeCatLabel}`}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {activeCatLabel}
+                </span>
+                <X size={10} style={{ flexShrink: 0 }} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Unified Triggered Filter Popover */}
+        {filterOpen && (
+          <div className="rs-filter-popover">
+            <div>
+              <div className="rs-filter-sec-label">规则状态</div>
+              <div className="rs-chip-row">
+                {[
+                  { k: "", label: "全部" },
+                  { k: "verified", label: "生效中" },
+                  { k: "draft", label: "草稿" },
+                  { k: "disabled", label: "停用" }
+                ].map((st) => (
+                  <button
+                    key={st.k || "all"}
+                    type="button"
+                    onClick={() => {
+                      onMissingOnlyChange(false);
+                      onStatusFilterChange(st.k);
+                    }}
+                    className={`rs-chip ${!missingOnly && statusFilter === st.k ? "active" : ""}`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+                {missingTermsTotal > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onMissingOnlyChange(!missingOnly)}
+                    className={`rs-chip danger ${missingOnly ? "active" : ""}`}
+                  >
+                    <AlertTriangle size={11} /> 断链 ({missingTermsTotal})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {onBindingTypeFilterChange && (
+              <div>
+                <div className="rs-filter-sec-label">触发形态</div>
+                <div className="rs-chip-row">
+                  {(
+                    [
+                      { k: "", label: "全部" },
+                      { k: "interface", label: "接口触发" },
+                      { k: "item", label: "具体项目" },
+                      { k: "category", label: "目录分类" }
+                    ] as const
+                  ).map((bt) => (
+                    <button
+                      key={bt.k || "all-bt"}
+                      type="button"
+                      onClick={() => onBindingTypeFilterChange(bt.k)}
+                      className={`rs-chip ${bindingTypeFilter === bt.k ? "primary-active" : ""}`}
+                    >
+                      {bt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div className="rs-filter-sec-label">规则分类</div>
+              <div style={{ maxHeight: 196, overflowY: "auto", border: "1px solid #eef2f6", borderRadius: 8, padding: 4 }}>
+                <div
+                  className={`rs-cat-node ${categoryFilter === "" ? "active" : ""}`}
+                  onClick={() => {
+                    onCategoryFilterChange("");
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span>全部分类</span>
+                  <span className="tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>{totalAllRules}</span>
+                </div>
+                {flatCatOptions.map(({ node, depth }) => (
+                  <div
+                    key={node.code}
+                    className={`rs-cat-node ${categoryFilter === node.code ? "active" : ""}`}
+                    style={{ paddingLeft: 8 + depth * 12 }}
+                    onClick={() => {
+                      onCategoryFilterChange(node.code);
+                      setFilterOpen(false);
+                    }}
+                  >
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {depth > 0 ? "└ " : ""}{node.name}
+                    </span>
+                    <span className="tabular" style={{ fontSize: 11, color: "var(--text-muted)", marginLeft: 6 }}>
+                      {node.rule_count ?? 0}
+                    </span>
+                  </div>
+                ))}
+                {uncategorizedCount > 0 && (
+                  <div
+                    className={`rs-cat-node ${categoryFilter === "__uncategorized__" ? "active" : ""}`}
+                    onClick={() => {
+                      onCategoryFilterChange("__uncategorized__");
+                      setFilterOpen(false);
+                    }}
+                  >
+                    <span>未分类</span>
+                    <span className="tabular" style={{ fontSize: 11, color: "var(--text-muted)" }}>{uncategorizedCount}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 4, borderTop: "1px solid #eef2f6" }}>
+              {activeFilterCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  style={{ border: 0, background: "transparent", color: "#dc2626", fontSize: 11.5, fontWeight: 600, cursor: "pointer", padding: "2px 4px" }}
+                >
+                  重置全部筛选
+                </button>
+              ) : (
+                <span style={{ fontSize: 11, color: "#94a3b8" }}>点击条件即时筛选</span>
+              )}
+              <button type="button" className="btn btn-sm" onClick={() => setFilterOpen(false)} style={{ height: 24, fontSize: 11 }}>
+                完成
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -253,94 +384,73 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
             const catLabel =
               r.category_name ||
               (r.category_code ? categories.find((c) => c.code === r.category_code)?.name || r.category_code : "");
+            const cardTitle = `${r.rule_name} | ${r.rule_code} | ${kindMeta.label} | ${triggerMeta.label}${catLabel ? ` | ${catLabel}` : ""}`;
             return (
               <div
                 key={r.id}
                 onClick={() => onSelectRule(r.id)}
                 className={`rs-rule-card ${active ? "active" : ""}`}
                 style={{ ["--rs-sev-color" as string]: meta.color }}
+                title={cardTitle}
               >
-                <div className="rs-rule-card-title">{r.rule_name}</div>
-                <div className="rs-rule-card-meta">
-                  <span style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>{r.rule_code}</span>
+                {/* Line 1: Title + Status dot */}
+                <div className="rs-rule-card-head">
+                  <span className="rs-rule-card-title-1line">{r.rule_name}</span>
                   <span
-                    title={`规则类型：${kindMeta.label}`}
                     style={{
                       fontSize: 10,
-                      padding: "0 6px",
-                      borderRadius: 4,
                       fontWeight: 700,
-                      color: kindMeta.color,
-                      background: kindMeta.bg,
-                      border: `1px solid ${kindMeta.border}`
-                    }}
-                  >
-                    {kindMeta.shortLabel}
-                  </span>
-                  <span
-                    title={triggerMeta.label}
-                    style={{
-                      fontSize: 10,
-                      padding: "0 6px",
-                      borderRadius: 4,
-                      fontWeight: 700,
-                      color: triggerMeta.color,
-                      background: triggerMeta.bg,
-                      border: `1px solid ${triggerMeta.border}`
-                    }}
-                  >
-                    {triggerMeta.shortLabel}
-                  </span>
-                  {catLabel && (
-                    <span
-                      title={`所属分类：${catLabel}`}
-                      style={{
-                        fontSize: 10,
-                        padding: "0 5px",
-                        borderRadius: 4,
-                        color: "#475569",
-                        background: "#F1F5F9",
-                        maxWidth: 92,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap"
-                      }}
-                    >
-                      {catLabel}
-                    </span>
-                  )}
-                  <span
-                    title={`归属：${tMeta.label}${r.region_pack_name ? ` · ${r.region_pack_name}` : r.region_pack ? ` · ${r.region_pack}` : ""}`}
-                    style={{
-                      fontSize: 10,
-                      padding: "0 6px",
-                      borderRadius: 4,
-                      fontWeight: 700,
-                      color: tMeta.color,
-                      background: tMeta.bg,
-                      border: `1px solid ${tMeta.border}`
-                    }}
-                  >
-                    {packBadgeText}
-                  </span>
-                  <span className={`pill ${meta.pill}`} style={{ fontSize: 10, padding: "0 6px" }}>
-                    {meta.label}
-                  </span>
-                  <span
-                    style={{
-                      fontWeight: 600,
+                      flexShrink: 0,
                       color: r.status === "verified" ? "#059669" : r.status === "draft" ? "#d97706" : "#64748b"
                     }}
                   >
                     ● {r.status === "verified" ? "生效" : r.status === "draft" ? "草稿" : "停用"}
                   </span>
+                </div>
+                {/* Line 2: Code + Severity + Region Pack + Optional Missing / Binding Count */}
+                <div className="rs-rule-card-meta" style={{ flexWrap: "nowrap", overflow: "hidden" }}>
+                  <span
+                    style={{
+                      fontFamily: "ui-monospace, Consolas, monospace",
+                      fontSize: 10.5,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      minWidth: 0
+                    }}
+                  >
+                    {r.rule_code}
+                  </span>
+                  <span className={`pill ${meta.pill}`} style={{ fontSize: 9.5, padding: "0 5px", flexShrink: 0 }}>
+                    {meta.label}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 9.5,
+                      padding: "0 5px",
+                      borderRadius: 4,
+                      fontWeight: 700,
+                      color: tMeta.color,
+                      background: tMeta.bg,
+                      border: `1px solid ${tMeta.border}`,
+                      maxWidth: 68,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0
+                    }}
+                  >
+                    {packBadgeText}
+                  </span>
                   {missCnt > 0 && (
-                    <span className="pill pill-red" style={{ fontSize: 10, padding: "0 5px" }}>
+                    <span className="pill pill-red" style={{ fontSize: 9.5, padding: "0 4px", flexShrink: 0 }}>
                       断链{missCnt}
                     </span>
                   )}
                   {(r.binding_count ?? 0) > 0 && (
-                    <span style={{ marginLeft: "auto" }}>绑 {r.binding_count}</span>
+                    <span className="tabular" style={{ marginLeft: "auto", fontSize: 10, flexShrink: 0 }}>
+                      绑{r.binding_count}
+                    </span>
                   )}
                 </div>
               </div>
@@ -348,7 +458,7 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
           })}
         {!loading && rules.length === 0 && (
           <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>
-            暂无匹配规则<br />可清空筛选条件或新建规则
+            暂无匹配规则<br />可点击「筛选」重置条件或新建规则
           </div>
         )}
       </div>

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { AlertTriangle, BookOpen, Code2, Sparkles, Trash2 } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, BookOpen, Code2, Eye, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import {
   AstNode,
@@ -87,11 +87,29 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
   onOpenIndicatorManager
 }) => {
   const [aiPrompt, setAiPrompt] = useState("");
+  const [aiBarOpen, setAiBarOpen] = useState(false);
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const aiInputRef = useRef<HTMLInputElement | null>(null);
   const [termPickerOpen, setTermPickerOpen] = useState(false);
   const [termKeyword, setTermKeyword] = useState("");
   const [termResults, setTermResults] = useState<RuleTermItem[]>([]);
   const [replacePath, setReplacePath] = useState<number[] | null>(null);
   const [termBusy, setTermBusy] = useState(false);
+
+  useEffect(() => {
+    if (aiBarOpen) {
+      window.setTimeout(() => aiInputRef.current?.focus(), 20);
+    }
+  }, [aiBarOpen]);
+
+  useEffect(() => {
+    if (!previewModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreviewModalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewModalOpen]);
 
   const fieldLabelMap = useMemo(() => {
     const m: Record<string, string> = {};
@@ -559,7 +577,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                 value={node.pattern || ""}
                 onChange={(e) => setRoot(updateAtPath(rootNode, path, (cur) => ({ ...cur, pattern: e.target.value })))}
                 placeholder="如 B18.2|丙型肝炎"
-                style={{ flex: 1, minWidth: 150, fontSize: 12, padding: "4px 8px" }}
+                style={{ flex: 1, minWidth: 130, maxWidth: "100%", fontSize: 12, padding: "4px 8px" }}
               />
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>排除词</span>
               <input
@@ -569,7 +587,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                   setRoot(updateAtPath(rootNode, path, (cur) => ({ ...cur, exclude_pattern: e.target.value })))
                 }
                 placeholder="可选，如 急性|疫苗"
-                style={{ width: 140, fontSize: 12, padding: "4px 8px" }}
+                style={{ flex: "0 1 140px", minWidth: 110, maxWidth: "100%", fontSize: 12, padding: "4px 8px" }}
               />
             </>
           )}
@@ -582,14 +600,14 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                 value={node.pattern || ""}
                 onChange={(e) => setRoot(updateAtPath(rootNode, path, (cur) => ({ ...cur, pattern: e.target.value })))}
                 placeholder="关键词或正则，用 | 分隔"
-                style={{ flex: 1, minWidth: 200, fontSize: 12, padding: "4px 8px" }}
+                style={{ flex: 1, minWidth: 140, maxWidth: "100%", fontSize: 12, padding: "4px 8px" }}
               />
               <input
                 className="input"
                 value={node.fact_code || ""}
                 onChange={(e) => setRoot(updateAtPath(rootNode, path, (cur) => ({ ...cur, fact_code: e.target.value })))}
                 placeholder="字段(默认 ProNoteA02)"
-                style={{ width: 135, fontSize: 11.5, padding: "4px 7px", fontFamily: "ui-monospace, Consolas, monospace" }}
+                style={{ flex: "0 1 135px", minWidth: 110, maxWidth: "100%", fontSize: 11.5, padding: "4px 7px", fontFamily: "ui-monospace, Consolas, monospace" }}
               />
             </>
           )}
@@ -608,7 +626,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                   }))
                 );
               }}
-              style={{ flex: 1, minWidth: 220, fontSize: 12, padding: "4px 7px" }}
+              style={{ flex: 1, minWidth: 150, maxWidth: "100%", fontSize: 12, padding: "4px 7px" }}
             >
               <option value="">-- 选择 28 个原生公式之一 --</option>
               {builtins.map((b) => (
@@ -625,7 +643,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                 className="select"
                 value={node.operator_name || "duplicate_drug"}
                 onChange={(e) => setRoot(updateAtPath(rootNode, path, (cur) => ({ ...cur, operator_name: e.target.value })))}
-                style={{ width: 240, fontSize: 12, padding: "4px 7px" }}
+                style={{ flex: "0 1 240px", minWidth: 150, maxWidth: "100%", fontSize: 12, padding: "4px 7px" }}
               >
                 <option value="duplicate_drug">重复开药分组 (duplicate_drug)</option>
                 <option value="item_exclusive">项目排斥 (item_exclusive)</option>
@@ -670,66 +688,57 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {/* White-label natural-language banner */}
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1, minHeight: 0 }}>
+      {/* White-label natural-language banner (slim, readable) */}
       <div className={`rs-nl-banner ${triggerOn === "false" ? "compat" : ""}`}>
-        <div style={{ fontSize: 12.5, lineHeight: 1.5, flex: 1, minWidth: 260 }}>
+        <div style={{ fontSize: 12.5, lineHeight: 1.45, flex: "1 1 200px", minWidth: 0 }}>
           <strong>白话翻译：</strong>
           {describeAstInChinese(astPayload, severity, fieldLabelMap)}
         </div>
-        <div className="rs-mode-switch">
-          <button
-            type="button"
-            className={`rs-mode-btn ${triggerOn === "false" ? "active-amber" : ""}`}
-            title="合规规则默认采用准入型"
-            onClick={() => onAstChange({ ...astPayload, trigger_on: "false" })}
-          >
-            准入型 · 满足放行（不满足拦截）
-          </button>
-          <button
-            type="button"
-            className={`rs-mode-btn ${triggerOn !== "false" ? "active-red" : ""}`}
-            onClick={() => onAstChange({ ...astPayload, trigger_on: "true" })}
-          >
-            禁止型 · 命中即拦截
-          </button>
-        </div>
       </div>
 
-      {/* AI Prompt Bar */}
-      <div className="rs-ai-bar">
-        <Sparkles size={15} style={{ color: "#7c3aed", flexShrink: 0 }} />
-        <input
-          className="input"
-          value={aiPrompt}
-          onChange={(e) => setAiPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && aiPrompt.trim()) onApplyNlDraft(aiPrompt.trim());
-          }}
-          placeholder="用一句中文描述政策，例如：单次开药天数大于30天且诊断限糖尿病..."
-          style={{ flex: 1, borderColor: "transparent", background: "#fff" }}
-        />
-        <button
-          type="button"
-          className="rs-btn-ai"
-          disabled={busyNl || !aiPrompt.trim()}
-          onClick={() => onApplyNlDraft(aiPrompt.trim())}
-        >
-          {busyNl ? "拆解中..." : "智能生成积木"}
-        </button>
-      </div>
-
-      {/* Canvas Heading */}
+      {/* Canvas Heading & Compact Trigger Toolbar */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <strong style={{ fontSize: 13.5 }}>条件积木编排画布</strong>
           {missingCount > 0 ? (
             <span className="pill pill-red">有 {missingCount} 处断链待替换</span>
           ) : (
             <span className="pill pill-green">逻辑结构完整</span>
           )}
+          <div className="rs-mode-switch">
+            <button
+              type="button"
+              className={`rs-mode-btn ${triggerOn === "false" ? "active-amber" : ""}`}
+              title="准入型：满足放行（不满足拦截）"
+              onClick={() => onAstChange({ ...astPayload, trigger_on: "false" })}
+            >
+              准入型
+            </button>
+            <button
+              type="button"
+              className={`rs-mode-btn ${triggerOn !== "false" ? "active-red" : ""}`}
+              title="禁止型：命中即拦截"
+              onClick={() => onAstChange({ ...astPayload, trigger_on: "true" })}
+            >
+              禁止型
+            </button>
+          </div>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setAiBarOpen((v) => !v)}
+            style={
+              aiBarOpen
+                ? { background: "#f5f3ff", borderColor: "#c4b5fd", color: "#6d28d9", fontWeight: 700 }
+                : undefined
+            }
+            title="展开/收起 AI 自然语言生成积木"
+          >
+            <Sparkles size={13} /> AI 生成
+          </button>
           <button type="button" className="btn btn-sm" onClick={() => openTermPicker(null)}>
             <BookOpen size={13} /> 插入复用词条
           </button>
@@ -738,87 +747,183 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
             className="btn btn-sm"
             onClick={() => onViewModeChange(viewMode === "visual" ? "json" : "visual")}
           >
-            <Code2 size={13} /> {viewMode === "visual" ? "{ } 专家 JSON" : "返回积木视图"}
+            <Code2 size={13} /> {viewMode === "visual" ? "{ } JSON" : "积木视图"}
           </button>
         </div>
       </div>
 
+      {/* On-demand AI Prompt Bar (hidden by default) */}
+      {aiBarOpen && (
+        <div className="rs-ai-bar">
+          <Sparkles size={15} style={{ color: "#7c3aed", flexShrink: 0 }} />
+          <input
+            ref={aiInputRef}
+            className="input"
+            value={aiPrompt}
+            onChange={(e) => setAiPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && aiPrompt.trim()) onApplyNlDraft(aiPrompt.trim());
+              if (e.key === "Escape") setAiBarOpen(false);
+            }}
+            placeholder="用一句中文描述政策，例如：单次开药天数大于30天且诊断限糖尿病..."
+            style={{ flex: 1, minWidth: 0, borderColor: "transparent", background: "#fff" }}
+          />
+          <button
+            type="button"
+            className="rs-btn-ai"
+            disabled={busyNl || !aiPrompt.trim()}
+            onClick={() => onApplyNlDraft(aiPrompt.trim())}
+          >
+            {busyNl ? "拆解中..." : "生成积木"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAiBarOpen(false)}
+            style={{ border: 0, background: "transparent", cursor: "pointer", color: "#64748b", padding: 3, display: "inline-flex" }}
+            title="收起 AI 输入条"
+            aria-label="收起 AI 输入条"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Visual Canvas or JSON */}
-      <div className="va-dot-grid" style={{ padding: 14, borderRadius: 11, border: "1px solid #E2E8F0" }}>
+      <div className="va-dot-grid rs-ast-canvas" style={{ flex: 1, minHeight: 220 }}>
         {viewMode === "json" ? (
           <textarea
             className="textarea"
             rows={14}
             value={jsonText}
             onChange={(e) => onJsonTextChange(e.target.value)}
-            style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12.5, background: "#fff" }}
+            style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12.5, background: "#fff", minHeight: 260 }}
           />
         ) : (
           renderNode(rootNode, [], 0)
         )}
       </div>
 
-      {/* Bottom Message + Live Doctor HIS Popup Preview */}
-      <div className="rs-preview-grid">
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-sub)" }}>
-            拦截提醒话术（实时推送到医生工作站）
-          </div>
-          <textarea
-            className="textarea"
-            rows={3}
-            value={String(actionConfig?.memo || "")}
-            onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), memo: e.target.value })}
-            placeholder="向医生清晰说明违规原因及处理建议（留空则默认显示规则名称）..."
-          />
-          <input
-            className="input"
-            value={String(actionConfig?.ok_msg || "")}
-            onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), ok_msg: e.target.value })}
-            placeholder="可选：合规通过时的说明提示语..."
-            style={{ fontSize: 12 }}
-          />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-sub)", marginBottom: 6 }}>
-            医生端 HIS 提醒弹窗实时预览
-          </div>
-          <div className="rs-his-popup">
-            <div className="rs-his-popup-head" style={{ background: sev.color }}>
-              <span>医保合规 · {sev.label}</span>
-              <span style={{ fontFamily: "ui-monospace, Consolas, monospace", fontWeight: 400, fontSize: 11 }}>
-                {ruleCode}
-              </span>
-            </div>
-            <div className="rs-his-popup-body">
-              <div style={{ fontWeight: 700, color: "var(--text-main)" }}>{ruleName}</div>
-              <div
-                style={{
-                  color: "var(--text-sub)",
-                  background: sev.bg,
-                  padding: "7px 10px",
-                  borderRadius: 6,
-                  border: `1px solid ${sev.color}28`
-                }}
-              >
-                {String(actionConfig?.memo || "").trim() || ruleName}
-              </div>
-            </div>
-            <div className="rs-his-popup-foot">
-              <button type="button" className="btn btn-sm" style={{ pointerEvents: "none", fontSize: 11 }}>
-                提交申诉
-              </button>
+      {/* Compact Single-Row Memo Bar + Trigger for Full HIS Popup Preview Modal */}
+      <div className="rs-memo-bar">
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-sub)", whiteSpace: "nowrap", flexShrink: 0 }}>
+          拦截话术
+        </span>
+        <input
+          className="input"
+          value={String(actionConfig?.memo || "")}
+          onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), memo: e.target.value })}
+          placeholder="向医生说明违规原因及处理建议（留空默认显示规则名称）..."
+          style={{ flex: "1 1 220px", minWidth: 160, height: 28, fontSize: 12, padding: "0 9px" }}
+        />
+        <button
+          type="button"
+          className="btn btn-sm"
+          style={{ height: 28, flexShrink: 0 }}
+          onClick={() => setPreviewModalOpen(true)}
+          title="编辑多行话术、通过提示语并预览医生端 HIS 弹窗效果"
+        >
+          <Eye size={12} /> 弹窗预览与话术
+        </button>
+      </div>
+
+      {/* Memo & Live HIS Doctor Popup Preview Modal */}
+      {previewModalOpen && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15,23,42,0.42)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: 16
+          }}
+          onClick={() => setPreviewModalOpen(false)}
+        >
+          <div
+            className="card"
+            style={{ width: "min(740px, 94vw)", maxHeight: "86vh", overflowY: "auto", padding: 18, display: "flex", flexDirection: "column", gap: 14 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 15 }}>医生端 HIS 弹窗预览与话术编辑</strong>
               <button
                 type="button"
                 className="btn btn-sm"
-                style={{ pointerEvents: "none", fontSize: 11, background: sev.color, color: "#fff", borderColor: sev.color }}
+                style={{ padding: "0 8px" }}
+                onClick={() => setPreviewModalOpen(false)}
+                aria-label="关闭弹窗预览"
               >
-                {sev.doctorBtn}
+                <X size={14} />
               </button>
+            </div>
+            <div className="rs-preview-grid" style={{ paddingTop: 0, borderTop: 0 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-sub)" }}>
+                  拦截提醒话术（实时推送到医生工作站）
+                </div>
+                <textarea
+                  className="textarea"
+                  rows={4}
+                  value={String(actionConfig?.memo || "")}
+                  onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), memo: e.target.value })}
+                  placeholder="向医生清晰说明违规原因及处理建议（留空则默认显示规则名称）..."
+                />
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-sub)", marginTop: 2 }}>
+                  合规通过提示语（可选）
+                </div>
+                <input
+                  className="input"
+                  value={String(actionConfig?.ok_msg || "")}
+                  onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), ok_msg: e.target.value })}
+                  placeholder="可选：合规通过时的说明提示语..."
+                  style={{ fontSize: 12 }}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-sub)", marginBottom: 6 }}>
+                  医生端 HIS 提醒弹窗实时预览
+                </div>
+                <div className="rs-his-popup">
+                  <div className="rs-his-popup-head" style={{ background: sev.color }}>
+                    <span>医保合规 · {sev.label}</span>
+                    <span style={{ fontFamily: "ui-monospace, Consolas, monospace", fontWeight: 400, fontSize: 11 }}>
+                      {ruleCode}
+                    </span>
+                  </div>
+                  <div className="rs-his-popup-body">
+                    <div style={{ fontWeight: 700, color: "var(--text-main)" }}>{ruleName}</div>
+                    <div
+                      style={{
+                        color: "var(--text-sub)",
+                        background: sev.bg,
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: `1px solid ${sev.color}28`
+                      }}
+                    >
+                      {String(actionConfig?.memo || "").trim() || ruleName}
+                    </div>
+                  </div>
+                  <div className="rs-his-popup-foot">
+                    <button type="button" className="btn btn-sm" style={{ pointerEvents: "none", fontSize: 11 }}>
+                      提交申诉
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ pointerEvents: "none", fontSize: 11, background: sev.color, color: "#fff", borderColor: sev.color }}
+                    >
+                      {sev.doctorBtn}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Term Picker Modal */}
       {termPickerOpen && (

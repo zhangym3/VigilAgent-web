@@ -28,6 +28,10 @@ import {
   RegionPackInstallModal
 } from "./RegionPackPortabilityModals";
 import {
+  RegionPackDeleteConfirmModal,
+  RegionPackFormModal
+} from "./RegionPackManageModals";
+import {
   ActiveRegionPackEntry,
   ActiveRegionPacksSummary,
   DEFAULT_PATIENT_SCOPES,
@@ -82,19 +86,14 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
   >([]);
   const [cityProvFilter, setCityProvFilter] = useState<string>("__selected__");
 
-  // Registry filter + tree expand state + Create/Edit modal
+  // Registry filter + tree expand state + Create/Edit/Delete modal
   const [packTierTab, setPackTierTab] = useState<"" | "hospital" | RegionPackTier>("");
   const [collapsedProvs, setCollapsedProvs] = useState<Record<string, boolean>>({});
   const [packModalOpen, setPackModalOpen] = useState(false);
   const [editingPack, setEditingPack] = useState<RegionPackItem | null>(null);
-  const [pfCode, setPfCode] = useState("");
-  const [pfName, setPfName] = useState("");
-  const [pfTier, setPfTier] = useState<RegionPackTier>("city");
-  const [pfAdmdvs, setPfAdmdvs] = useState("");
-  const [pfParent, setPfParent] = useState("");
-  const [pfDrg, setPfDrg] = useState("");
-  const [pfDesc, setPfDesc] = useState("");
-  const [pfStatus, setPfStatus] = useState<"active" | "archived">("active");
+  const [packPresetTier, setPackPresetTier] = useState<RegionPackTier>("province");
+  const [packPresetParent, setPackPresetParent] = useState("");
+  const [deletingPack, setDeletingPack] = useState<RegionPackItem | null>(null);
 
   // Portability modals (export / install)
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -372,90 +371,14 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
     const nextTier: RegionPackTier =
       preset?.tier || (packTierTab === "province" || packTierTab === "city" ? packTierTab : "province");
     setEditingPack(null);
-    setPfCode("");
-    setPfName("");
-    setPfTier(nextTier);
-    setPfAdmdvs("");
-    setPfParent(nextTier === "city" ? preset?.parent_pack_code || "" : "");
-    setPfDrg("");
-    setPfDesc("");
-    setPfStatus("active");
+    setPackPresetTier(nextTier);
+    setPackPresetParent(nextTier === "city" ? preset?.parent_pack_code || "" : "");
     setPackModalOpen(true);
   };
 
   const openEditPack = (p: RegionPackItem) => {
     setEditingPack(p);
-    setPfCode(p.pack_code);
-    setPfName(p.pack_name);
-    setPfTier(p.tier);
-    setPfAdmdvs(p.admdvs || "");
-    setPfParent(p.parent_pack_code || "");
-    setPfDrg(p.default_drg_version || "");
-    setPfDesc(p.description || "");
-    setPfStatus(p.status);
     setPackModalOpen(true);
-  };
-
-  const savePackModal = async () => {
-    if (!pfName.trim() || (!editingPack && !pfCode.trim())) {
-      notify("请填写地区包编码与名称", true);
-      return;
-    }
-    setBusy("save_pack");
-    try {
-      if (editingPack) {
-        await apiFetch(`/api/v1/rules/region-packs/${encodeURIComponent(editingPack.pack_code)}`, {
-          method: "PUT",
-          body: JSON.stringify({
-            pack_name: pfName.trim(),
-            admdvs: pfAdmdvs.trim(),
-            parent_pack_code: pfParent.trim().toUpperCase() || null,
-            default_drg_version: pfDrg.trim() || null,
-            description: pfDesc.trim(),
-            status: pfStatus
-          })
-        });
-        notify(`已更新地区包「${pfName.trim()}」`);
-      } else {
-        await apiFetch("/api/v1/rules/region-packs", {
-          method: "POST",
-          body: JSON.stringify({
-            pack_code: pfCode.trim().toUpperCase(),
-            pack_name: pfName.trim(),
-            tier: pfTier,
-            admdvs: pfAdmdvs.trim(),
-            parent_pack_code: pfParent.trim().toUpperCase() || null,
-            default_drg_version: pfDrg.trim() || null,
-            description: pfDesc.trim(),
-            status: pfStatus
-          })
-        });
-        notify(`已新增地区包「${pfName.trim()}」`);
-      }
-      setPackModalOpen(false);
-      await loadPacksAndStack();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "保存地区包失败", true);
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const deletePack = async (code: string) => {
-    setBusy(`del_${code}`);
-    try {
-      await apiFetch(`/api/v1/rules/region-packs/${encodeURIComponent(code)}`, { method: "DELETE" });
-      notify(`已删除地区包 ${code}`);
-      if (rulePackFilter === code) {
-        setRulePackFilter("");
-        setIncludeChildPacks(false);
-      }
-      await loadPacksAndStack();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "删除地区包失败", true);
-    } finally {
-      setBusy("");
-    }
   };
 
   const jumpToPackRules = (p: RegionPackItem) => {
@@ -1406,11 +1329,6 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
                   const childCount = opts?.childCount ?? 0;
                   const isCollapsed = Boolean(collapsedProvs[p.pack_code]);
                   const hasChildren = childCount > 0;
-                  const canDelete =
-                    !p.is_active &&
-                    (p.rule_count ?? 0) === 0 &&
-                    (p.group_count ?? 0) === 0 &&
-                    !hasChildren;
                   const parentLabel =
                     packTierTab === "city" && p.parent_pack_code
                       ? packTree.provNameMap.get(p.parent_pack_code) || p.parent_pack_code
@@ -1498,6 +1416,15 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
                       <td style={{ fontSize: 11.5 }}>{p.default_drg_version || "-"}</td>
                       <td className="tabular">
                         {p.rule_count ?? 0}({p.verified_rule_count ?? 0}) / {p.group_count ?? 0}
+                        {(p.pack_policy_count ?? 0) > 0 && (
+                          <span
+                            className="pill pill-blue"
+                            style={{ fontSize: 10, padding: "0 5px", marginLeft: 5 }}
+                            title={`含 ${p.pack_policy_count} 项包级驱动参数`}
+                          >
+                            参 {p.pack_policy_count}
+                          </span>
+                        )}
                       </td>
                       <td>
                         {p.status === "archived" ? (
@@ -1566,17 +1493,10 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
                           type="button"
                           className="btn btn-sm"
                           style={{ height: 24, padding: "0 7px", fontSize: 11, color: "#DC2626" }}
-                          disabled={busy === `del_${p.pack_code}` || !canDelete}
-                          onClick={() => void deletePack(p.pack_code)}
-                          title={
-                            hasChildren
-                              ? "请先移出或删除下属地市包"
-                              : canDelete
-                                ? "删除空闲地区包"
-                                : "仅未激活且无规则/分组引用的地区包可删除"
-                          }
+                          onClick={() => setDeletingPack(p)}
+                          title="删除规则包（需特殊确认）"
                         >
-                          删除
+                          <Trash2 size={11} /> 删除
                         </button>
                       </td>
                     </tr>
@@ -2542,99 +2462,37 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
       </div>
 
       {/* Create / Edit Region Pack Modal */}
-      {packModalOpen && (
-        <div className="modal-backdrop" onClick={() => setPackModalOpen(false)}>
-          <div className="modal-box" style={{ width: "min(520px, 95vw)" }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <strong style={{ fontSize: 15 }}>
-                {editingPack ? `编辑地区包：${editingPack.pack_code}` : "新增省/市地区规则包"}
-              </strong>
-              <button type="button" className="btn btn-sm" onClick={() => setPackModalOpen(false)}>
-                <X size={14} />
-              </button>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>包编码 *</span>
-                <input
-                  className="input"
-                  style={{ fontFamily: "ui-monospace, Consolas, monospace" }}
-                  disabled={Boolean(editingPack)}
-                  value={pfCode}
-                  onChange={(e) => setPfCode(e.target.value.toUpperCase())}
-                  placeholder="如 JL_JILIN_DRG"
-                />
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>层级 *</span>
-                <select
-                  className="select"
-                  disabled={Boolean(editingPack)}
-                  value={pfTier}
-                  onChange={(e) => {
-                    const nt = e.target.value as RegionPackTier;
-                    setPfTier(nt);
-                    if (nt === "province") setPfParent("");
-                  }}
-                >
-                  <option value="province">省份层</option>
-                  <option value="city">地市/统筹区层</option>
-                </select>
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, gridColumn: "1 / -1" }}>
-                <span style={{ fontWeight: 600 }}>包名称 *</span>
-                <input className="input" value={pfName} onChange={(e) => setPfName(e.target.value)} placeholder="如 吉林·吉林市" />
-              </label>
-              <label
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                  fontSize: 12,
-                  gridColumn: pfTier === "province" ? "1 / -1" : "auto"
-                }}
-              >
-                <span style={{ fontWeight: 600 }}>医保行政区划码 admdvs</span>
-                <input className="input" style={{ fontFamily: "ui-monospace, Consolas, monospace" }} value={pfAdmdvs} onChange={(e) => setPfAdmdvs(e.target.value)} placeholder="如 220200" />
-              </label>
-              {pfTier === "city" && (
-                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                  <span style={{ fontWeight: 600 }}>所属省包（可选）</span>
-                  <select className="select" value={pfParent} onChange={(e) => setPfParent(e.target.value)}>
-                    <option value="">不挂靠省包</option>
-                    {packTree.provinces.map((pr) => (
-                      <option key={pr.pack_code} value={pr.pack_code}>
-                        {pr.pack_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>推荐配套 DRG/DIP 版本</span>
-                <input className="input" value={pfDrg} onChange={(e) => setPfDrg(e.target.value)} placeholder="如 JL_CC_DRG_20" />
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>包状态</span>
-                <select className="select" value={pfStatus} onChange={(e) => setPfStatus(e.target.value as "active" | "archived")}>
-                  <option value="active">启用</option>
-                  <option value="archived">归档（不可新激活）</option>
-                </select>
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, gridColumn: "1 / -1" }}>
-                <span style={{ fontWeight: 600 }}>说明</span>
-                <textarea className="input" rows={2} value={pfDesc} onChange={(e) => setPfDesc(e.target.value)} placeholder="适用政策文号、口径说明..." />
-              </label>
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
-              <button type="button" className="btn btn-sm" onClick={() => setPackModalOpen(false)}>取消</button>
-              <button type="button" className="btn btn-primary btn-sm" disabled={busy === "save_pack"} onClick={() => void savePackModal()}>
-                {busy === "save_pack" ? "保存中..." : "保存"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <RegionPackFormModal
+        open={packModalOpen}
+        editingPack={editingPack}
+        packs={packs}
+        presetTier={packPresetTier}
+        presetParentPackCode={packPresetParent}
+        onClose={() => setPackModalOpen(false)}
+        onSaved={() => {
+          void loadPacksAndStack();
+        }}
+        onNotify={notify}
+      />
+
+      {/* Special-Confirmation Delete Region Pack Modal */}
+      <RegionPackDeleteConfirmModal
+        pack={deletingPack}
+        onClose={() => setDeletingPack(null)}
+        onDeleted={(res) => {
+          setSnapshotVersion(res.snapshot_version);
+          const c = res.deleted_counts;
+          notify(
+            `已永久删除地区包 ${res.deleted}（清理规则 ${c.rules} 条、绑定 ${c.bindings} 条、分组 ${c.groups} 组/${c.group_members} 条、驱动参数 ${c.pack_policies} 项；快照 v${res.snapshot_version}）`
+          );
+          if (rulePackFilter === res.deleted) {
+            setRulePackFilter("");
+            setIncludeChildPacks(false);
+          }
+          void Promise.all([loadPacksAndStack(), loadRules()]);
+        }}
+        onNotify={notify}
+      />
 
       {/* Single-rule Tier Config Modal */}
       {singleRule && (
