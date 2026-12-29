@@ -22,7 +22,9 @@ import {
   RuleSeverity,
   RuleTier,
   SEVERITY_META,
-  ScopeOption
+  ScopeOption,
+  UNKNOWN_POLICY_OPTIONS,
+  UnknownPolicy
 } from "./ruleTypes";
 
 interface RuleMetaHeaderProps {
@@ -98,6 +100,15 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
 
   const sev = (SEVERITY_META[ruleForm.severity] || SEVERITY_META.warn);
   const isShadow = ruleForm.action_config?.rollout_mode === "shadow";
+  const unknownPolicy: UnknownPolicy | "" =
+    ruleForm.action_config?.unknown_policy === "manual_review" ||
+    ruleForm.action_config?.unknown_policy === "warn" ||
+    ruleForm.action_config?.unknown_policy === "block" ||
+    ruleForm.action_config?.unknown_policy === "skip"
+      ? ruleForm.action_config.unknown_policy
+      : "";
+  const unknownPolicyMeta =
+    UNKNOWN_POLICY_OPTIONS.find((opt) => opt.code === unknownPolicy) || UNKNOWN_POLICY_OPTIONS[0];
   const rawTier = ruleForm.rule_tier || ruleForm.action_config?.region_config?.rule_tier;
   const ruleTier: RuleTier =
     rawTier === "province" || rawTier === "city" || rawTier === "hospital" ? rawTier : "national";
@@ -177,6 +188,39 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
           {(Object.keys(SEVERITY_META) as RuleSeverity[]).map((k) => (
             <option key={k} value={k}>
               {SEVERITY_META[k].label}
+            </option>
+          ))}
+        </select>
+        <select
+          value={unknownPolicy}
+          disabled={Boolean(ruleForm.is_inherited)}
+          aria-label="证据缺失处理策略"
+          title={unknownPolicyMeta.desc}
+          onChange={(e) => {
+            const val = e.target.value;
+            const nextCfg = { ...(ruleForm.action_config || {}) };
+            if (!val) {
+              delete nextCfg.unknown_policy;
+            } else {
+              nextCfg.unknown_policy = val as UnknownPolicy;
+            }
+            onChange({ ...ruleForm, action_config: nextCfg });
+          }}
+          style={{
+            border: unknownPolicy === "block" ? "1px solid #FCA5A5" : unknownPolicy === "warn" ? "1px solid #FCD34D" : "1px solid #CBD5E1",
+            background: unknownPolicy === "block" ? "#FEF2F2" : unknownPolicy === "warn" ? "#FFFBEB" : "#F8FAFC",
+            color: unknownPolicy === "block" ? "#B91C1C" : unknownPolicy === "warn" ? "#B45309" : "#475569",
+            borderRadius: 999,
+            padding: "2px 7px",
+            fontSize: 10.5,
+            fontWeight: 600,
+            cursor: ruleForm.is_inherited ? "not-allowed" : "pointer",
+            flexShrink: 0
+          }}
+        >
+          {UNKNOWN_POLICY_OPTIONS.map((opt) => (
+            <option key={opt.code || "default"} value={opt.code}>
+              {opt.shortLabel}
             </option>
           ))}
         </select>

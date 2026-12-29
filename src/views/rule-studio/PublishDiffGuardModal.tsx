@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ShieldCheck, X, XCircle } from "lucide-react";
 import { apiFetch } from "../../lib/api";
-import { RegionPackItem, RuleDetail, RuleTier } from "./ruleTypes";
+import { PublishCheckIssue, RegionPackItem, RuleDetail, RuleTier } from "./ruleTypes";
 import { RegionPackTreeSelect } from "./RegionPackTreeSelect";
 
 interface PublishCheckResult {
@@ -11,6 +11,7 @@ interface PublishCheckResult {
   active_binding_count: number;
   missing_terms: string[];
   unconfigured_indicators: string[];
+  issues?: PublishCheckIssue[];
 }
 
 interface ReplaySampleCase {
@@ -114,7 +115,8 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
               warnings: ["当前为未保存新规则，确认发布时将先创建草稿并切换为生效状态"],
               active_binding_count: (ruleForm.bindings || []).filter((b) => b.is_active !== false).length,
               missing_terms: [],
-              unconfigured_indicators: []
+              unconfigured_indicators: [],
+              issues: []
             });
 
         const replayPromise = apiFetch<DiffReplayResult>("/api/v1/audit/sandbox/replay", {
@@ -350,6 +352,43 @@ export const PublishDiffGuardModal: React.FC<PublishDiffGuardModalProps> = ({
                     {checkRes.warnings.map((w, idx) => (
                       <div key={idx}>提醒：{w}</div>
                     ))}
+                  </div>
+                )}
+
+                {checkRes && checkRes.issues && checkRes.issues.length > 0 && (
+                  <div style={{ padding: "8px 12px", borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: 5 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: "#334155" }}>
+                      AST 结构校验明细（{checkRes.issues.length} 项）
+                    </div>
+                    {checkRes.issues.map((iss, idx) => {
+                      const isErr = iss.severity === "error";
+                      return (
+                        <div
+                          key={`${iss.code}-${iss.path}-${idx}`}
+                          style={{
+                            display: "flex",
+                            alignItems: "flex-start",
+                            gap: 6,
+                            fontSize: 11.5,
+                            color: isErr ? "#991b1b" : "#92400e"
+                          }}
+                        >
+                          <span
+                            className={`pill ${isErr ? "pill-red" : "pill-amber"}`}
+                            style={{ fontSize: 10, padding: "1px 6px", flexShrink: 0 }}
+                          >
+                            {isErr ? "错误" : "警告"}
+                          </span>
+                          <span style={{ fontFamily: "ui-monospace, Consolas, monospace", fontWeight: 600, flexShrink: 0 }}>
+                            [{iss.code}]
+                          </span>
+                          <span style={{ fontFamily: "ui-monospace, Consolas, monospace", color: "#64748b", flexShrink: 0 }}>
+                            {iss.path}
+                          </span>
+                          <span style={{ minWidth: 0 }}>{iss.message}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 

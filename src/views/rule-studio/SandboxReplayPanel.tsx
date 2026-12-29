@@ -9,6 +9,7 @@ import {
   DEFAULT_PATIENT_SCOPES,
   DEFAULT_VISIT_SCOPES,
   IndicatorItem,
+  RejectedScopeCandidate,
   ReplayResult,
   RuleActionConfig,
   RuleBindingRow,
@@ -317,6 +318,37 @@ const SandboxFormBody: React.FC<{
   );
 };
 
+const RejectedCandidatesBlock: React.FC<{ candidates?: RejectedScopeCandidate[] }> = ({ candidates }) => {
+  if (!candidates || candidates.length === 0) return null;
+  return (
+    <div
+      style={{
+        marginTop: 7,
+        padding: "7px 9px",
+        borderRadius: 7,
+        background: "#f8fafc",
+        border: "1px solid #e2e8f0",
+        fontSize: 11,
+        color: "#475569",
+        display: "flex",
+        flexDirection: "column",
+        gap: 3
+      }}
+    >
+      <div style={{ fontWeight: 700, color: "#334155" }}>
+        绑定范围筛选诊断链（淘汰候选 {candidates.length} 条）
+      </div>
+      {candidates.map((c, i) => (
+        <div key={`${c.binding_id}-${c.reason}-${i}`} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ fontFamily: "ui-monospace, Consolas, monospace" }}>绑定 #{c.binding_id}</span>
+          <span className="tabular">特异分 {c.score}</span>
+          <span>{SKIP_REASON_LABELS[c.reason] || c.reason}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
 const EvalResultCard: React.FC<{
   sandboxOut: SandboxOut | null;
   severity: string;
@@ -331,6 +363,7 @@ const EvalResultCard: React.FC<{
     );
   }
   const sev = severityMeta(severity);
+  const rejectedCandidates = sandboxOut.trace?.rejected_candidates;
   if (sandboxOut.trace?.node_type === "ScopeFiltered") {
     return (
       <div style={{ padding: "10px 12px", borderRadius: 9, background: "#f8fafc", border: "1px solid #cbd5e1", color: "#334155", fontSize: 12.5 }}>
@@ -338,6 +371,7 @@ const EvalResultCard: React.FC<{
         <div style={{ fontSize: 11.5, marginTop: 2, color: "#64748b" }}>
           {sandboxOut.trace.detail || "当前用例不满足该规则的适用范围配置（取消勾选「校验适用范围」可强测 AST）"}
         </div>
+        <RejectedCandidatesBlock candidates={rejectedCandidates} />
       </div>
     );
   }
@@ -346,6 +380,7 @@ const EvalResultCard: React.FC<{
       <div style={{ padding: "10px 12px", borderRadius: 9, background: "#eff6ff", border: "1px solid #93c5fd", color: "#1e40af", fontSize: 12.5 }}>
         <strong>✓ 自费项目免检放行</strong>（耗时 {sandboxOut.elapsed_us}µs）
         <div style={{ fontSize: 11.5, marginTop: 2 }}>{sandboxOut.trace.detail || "规则未开启 apply_to_self_pay"}</div>
+        <RejectedCandidatesBlock candidates={rejectedCandidates} />
       </div>
     );
   }
@@ -353,6 +388,7 @@ const EvalResultCard: React.FC<{
     return (
       <div style={{ padding: "10px 12px", borderRadius: 9, background: "#f5f3ff", border: "1px solid #c4b5fd", color: "#5b21b6", fontSize: 12.5 }}>
         <strong>✓ 特批额度短路放行</strong>（耗时 {sandboxOut.elapsed_us}µs）
+        <RejectedCandidatesBlock candidates={rejectedCandidates} />
       </div>
     );
   }
@@ -372,6 +408,7 @@ const EvalResultCard: React.FC<{
         ) : (
           <div style={{ fontSize: 11.5, marginTop: 2 }}>关键判定依据缺失，三值安全保护不直接误拦。</div>
         )}
+        <RejectedCandidatesBlock candidates={rejectedCandidates} />
       </div>
     );
   }
@@ -380,12 +417,14 @@ const EvalResultCard: React.FC<{
       <div style={{ padding: "10px 12px", borderRadius: 9, background: "#fef2f2", border: "1px solid #fca5a5", color: "#991b1b", fontSize: 12.5 }}>
         <strong>✕ 命中违规 · 触发「{sev.label}」</strong>（求值={sandboxOut.value}，耗时 {sandboxOut.elapsed_us}µs）
         {memo && <div style={{ fontSize: 11.5, marginTop: 2 }}>{memo}</div>}
+        <RejectedCandidatesBlock candidates={rejectedCandidates} />
       </div>
     );
   }
   return (
     <div style={{ padding: "10px 12px", borderRadius: 9, background: "#ecfdf5", border: "1px solid #86efac", color: "#065f46", fontSize: 12.5 }}>
       <strong>✓ 合规通过 · 未触发拦截</strong>（求值={sandboxOut.value}，耗时 {sandboxOut.elapsed_us}µs）
+      <RejectedCandidatesBlock candidates={rejectedCandidates} />
     </div>
   );
 };

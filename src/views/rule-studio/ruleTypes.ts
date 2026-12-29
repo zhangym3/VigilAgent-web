@@ -6,6 +6,7 @@ export type BindingTargetType = "item" | "category" | "interface";
 export type BindingEffect = "include" | "exclude";
 export type AuditSceneKey = "pre_order" | "in_stay" | "pre_discharge" | "pre_upload";
 export type RolloutMode = "enforce" | "shadow";
+export type UnknownPolicy = "manual_review" | "warn" | "block" | "skip";
 export type EffectiveDateBasis = "eval_time" | "charged_at" | "admit_at";
 export type DeptScopeMode = "all" | "include" | "exclude";
 export type DeptMatchBasis = "encounter_dept" | "order_dept" | "either";
@@ -309,6 +310,7 @@ export interface RuleActionConfig {
   self_pay_policy?: SelfPayPolicy;
   audit_scenes?: AuditSceneKey[];
   rollout_mode?: RolloutMode;
+  unknown_policy?: UnknownPolicy | null;
   effective_date_basis?: EffectiveDateBasis;
   dept_scope_mode?: DeptScopeMode;
   dept_scope_codes?: string[];
@@ -509,6 +511,19 @@ export interface RuleTermItem {
   ref_rule_count: number;
 }
 
+export interface PublishCheckIssue {
+  code: string;
+  path: string;
+  message: string;
+  severity: "error" | "warning" | string;
+}
+
+export interface RejectedScopeCandidate {
+  binding_id: number;
+  score: number;
+  reason: string;
+}
+
 export interface TraceNode {
   node_type: string;
   result: string;
@@ -516,8 +531,10 @@ export interface TraceNode {
   term_name?: string;
   field?: string;
   detail?: string;
+  skip_reason?: string | null;
   elapsed_us?: number;
   children?: TraceNode[];
+  rejected_candidates?: RejectedScopeCandidate[];
 }
 
 export interface SandboxOut {
@@ -655,6 +672,19 @@ export const DATE_BASIS_OPTIONS: Array<{ code: EffectiveDateBasis; label: string
   { code: "admit_at", label: "按入院日期" }
 ];
 
+export const UNKNOWN_POLICY_OPTIONS: Array<{
+  code: UnknownPolicy | "";
+  label: string;
+  shortLabel: string;
+  desc: string;
+}> = [
+  { code: "", label: "缺依据：默认联动", shortLabel: "缺依据:默认", desc: "按监管分类与审核阶段自动推导（事前绝不默认阻断）" },
+  { code: "manual_review", label: "缺依据：转人工复核", shortLabel: "缺依据:复核", desc: "保留三值安全保护，计入待复核" },
+  { code: "warn", label: "缺依据：降级警示", shortLabel: "缺依据:警示", desc: "证据缺失时输出 warn 提醒，不扣款阻断" },
+  { code: "block", label: "缺依据：从严阻断", shortLabel: "缺依据:阻断", desc: "高危底线规则，证据缺失时按 block 处理（灰度期进 shadow）" },
+  { code: "skip", label: "缺依据：静默跳过", shortLabel: "缺依据:跳过", desc: "低风险告知类规则，证据缺失时跳过不计复核" }
+];
+
 export const SKIP_REASON_LABELS: Record<string, string> = {
   scene_excluded: "审核阶段未启用",
   effective_date_out_of_range: "不在生效日期内",
@@ -664,7 +694,13 @@ export const SKIP_REASON_LABELS: Record<string, string> = {
   self_pay_exempt: "自费免检豁免",
   binding_dept_mismatch: "绑定科室不匹配",
   binding_excluded: "命中例外排除",
-  binding_unmatched: "未命中绑定"
+  binding_unmatched: "未命中绑定",
+  region_pack_inactive: "所属省/市地区规则包未激活",
+  overridden_by_higher_tier: "已被更高层级规则覆盖",
+  non_local_patient_skipped: "异地参保患者跳过本地待遇规则",
+  tier_override_locked: "上级底线锁定，不可被覆写",
+  lower_specificity: "匹配特异性低于胜出绑定",
+  tiebreak_lost: "同分优先级低于胜出绑定"
 };
 
 export function resolveSelfPayPolicy(ac?: RuleActionConfig | null): SelfPayPolicy {
