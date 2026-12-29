@@ -167,6 +167,114 @@ export interface ApiOverviewResp {
   hourly_trend: Array<{ bucket: string; total: number; errors: number; slow: number }>;
 }
 
+export type ApiLogSource = "http" | "audit_run" | "insur_txn" | "llm" | "patrol";
+
+export interface ApiLogSummary {
+  total: number;
+  success_count: number;
+  failed_count: number;
+  status_2xx: number;
+  status_4xx: number;
+  status_5xx: number;
+  slow_count: number;
+  success_rate: string;
+  avg_ms: number;
+  p95_ms: number;
+  max_ms: number;
+}
+
+export interface ApiLogTimelineBucket {
+  bucket: string;
+  total: number;
+  errors: number;
+  slow: number;
+}
+
+export interface ApiLogsResp {
+  total: number;
+  page: number;
+  page_size: number;
+  items: ApiLogRow[];
+  summary?: ApiLogSummary;
+  timeline?: ApiLogTimelineBucket[];
+}
+
+export interface AuditRunLogItem {
+  id: number;
+  source: "audit_run";
+  encounter_id: number | null;
+  scene: string;
+  decision: string;
+  rule_hit_count: number;
+  latency_ms: number;
+  legacy_run_id?: string | null;
+  created_at: string | null;
+}
+
+export interface InsurTxnLogItem {
+  id: number;
+  source: "insur_txn";
+  txn_code: string;
+  idempotency_key: string;
+  encounter_id: number | null;
+  status: string;
+  total_amount: string;
+  request_preview: string;
+  response_preview: string;
+  error_message: string;
+  created_at: string | null;
+}
+
+export interface LlmLogItem {
+  id: number;
+  source: "llm";
+  scene_code: string;
+  provider_code: string;
+  model_name: string;
+  deid_applied: boolean;
+  prompt_tokens: number;
+  completion_tokens: number;
+  latency_ms: number;
+  status: string;
+  request_masked_preview: string;
+  error_message: string;
+  created_at: string | null;
+}
+
+export interface PatrolLogItem {
+  id: number;
+  source: "patrol";
+  event_type: string;
+  job_type: string;
+  encounter_id: number | null;
+  visit_no: string;
+  dry_run: boolean;
+  scanned: number;
+  checked_encounters: number;
+  total_findings: number;
+  written_off_count: number;
+  failed: number;
+  sql_error_count: number;
+  duration_ms: number;
+  skipped_reason: string;
+  error_message: string;
+  actor_id: string;
+  actor_name: string;
+  summary: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export type MultiSourceLogItem = AuditRunLogItem | InsurTxnLogItem | LlmLogItem | PatrolLogItem;
+
+export interface MultiSourceLogsResp {
+  source: Exclude<ApiLogSource, "http">;
+  total: number;
+  page: number;
+  page_size: number;
+  items: Array<Record<string, unknown>>;
+  summary?: Record<string, unknown>;
+}
+
 export interface ApiLogRow {
   id: number;
   created_at: string | null;

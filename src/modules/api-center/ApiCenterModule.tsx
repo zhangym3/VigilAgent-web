@@ -79,9 +79,12 @@ export const ApiCenterModule: React.FC<{
 
   const handleReplayFromLog = (log: ApiLogDetail) => {
     const body = log.request_summary || "";
+    const basePath = log.raw_path || "/";
+    const query = (log.query || "").trim();
+    const fullPath = query && !basePath.includes("?") ? `${basePath}?${query}` : basePath;
     setDebugTarget({
       method: log.method || "POST",
-      path: log.raw_path || "/",
+      path: fullPath,
       contentType: body.trim().startsWith("<") ? "application/xml" : "application/json",
       body
     });

@@ -19,6 +19,13 @@ const TRACE_KEY_LABEL: Record<string, string> = {
   expected_amount: "理论金额",
   actual_amount: "实传金额",
   diff_amount: "差额",
+  diff: "差额",
+  detail_sum: "明细总额",
+  his_total_amount: "HIS申报总额",
+  tolerance: "允许容差",
+  already_uploaded_txn_id: "已上传2301流水号",
+  line_amount: "明细金额",
+  item_idx: "明细行号",
 };
 
 const SEV_FALLBACK_LABEL: Record<string, string> = {
@@ -316,34 +323,27 @@ export const PreUploadCenterTab: React.FC<{
     setHisPullBusy(true);
     try {
       const res = await apiFetch<{
-        EncounterId?: number | null;
-        CanUpload?: boolean;
-        UploadableCount?: number;
-        ExcludedCount?: number;
-        BlockingCount?: number;
-        Msg?: string;
-      }>("/api/compat/his/HISPostInsurCheck", {
+        encounter_id?: number | null;
+        can_upload?: boolean;
+        uploadable_count?: number;
+        excluded_count?: number;
+        blocking_count?: number;
+      }>("/api/v1/audit/pre-upload/pull-his", {
         method: "POST",
         body: JSON.stringify({
-          User: "web_workbench",
-          Input: {
-            FNCode: "2301",
-            RuleJudgeType: 4,
-            InterfaceType: hisPullIfaceType,
-            PatID: vno,
-            Items: []
-          }
+          visit_no: vno,
+          interface_type: hisPullIfaceType,
         })
       });
       setHisPullOpen(false);
       setHisPullVisitNo("");
       notify(
-        `已完成「${vno}」拉取预检：${res.CanUpload ? "允许上传" : "阻断上传"} · 可传 ${res.UploadableCount ?? 0} / 剔除 ${res.ExcludedCount ?? 0} / 阻断 ${res.BlockingCount ?? 0}`
+        `已完成「${vno}」拉取预检：${res.can_upload ? "允许上传" : "阻断上传"} · 可传 ${res.uploadable_count ?? 0} / 剔除 ${res.excluded_count ?? 0} / 阻断 ${res.blocking_count ?? 0}`
       );
       await loadQueue();
-      if (res.EncounterId) {
-        setSelectedId(res.EncounterId);
-        await loadReport(res.EncounterId, false);
+      if (res.encounter_id) {
+        setSelectedId(res.encounter_id);
+        await loadReport(res.encounter_id, false);
       }
     } catch (e) {
       notify(e instanceof Error ? e.message : "拉取 HIS 病例预检失败", true);
