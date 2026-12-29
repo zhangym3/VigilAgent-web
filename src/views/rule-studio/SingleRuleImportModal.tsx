@@ -24,6 +24,7 @@ const ATTACH_LABELS: Array<{ key: keyof SingleRuleAttachOptions; countKey: strin
   { key: "include_item_groups", countKey: "rule_item_groups", label: "12 类专项分组" },
   { key: "include_catalog_refs", countKey: "std_items", label: "三目与除外耗材" },
   { key: "include_policies", countKey: "policy_settings", label: "通用业务策略" },
+  { key: "include_local_dicts", countKey: "local_dicts", label: "本地迁移业务字典" },
   { key: "include_his_datasets", countKey: "his_datasets", label: "HIS 数据集模板" },
   { key: "include_wiki", countKey: "wiki_pages", label: "溯源政策 Wiki" }
 ];
@@ -236,6 +237,8 @@ export const SingleRuleImportModal: React.FC<SingleRuleImportModalProps> = ({
                 <div style={{ fontSize: 11.5, color: "#64748B", marginBottom: 4 }}>发布门禁</div>
                 <select className="select" value={publishPolicy} onChange={(e) => setPublishPolicy(e.target.value as PublishPolicy)} style={{ width: "100%", fontSize: 12 }}>
                   <option value="force_draft">强制草稿（安全推荐）</option>
+                  <option value="ready_only_keep_status">就绪保持原态，未就绪降草稿</option>
+                  <option value="ready_shadow_rollout">就绪规则先 shadow 试跑</option>
                   <option value="keep_status">保留原发布状态（需授权）</option>
                 </select>
               </div>
@@ -299,7 +302,7 @@ export const SingleRuleImportModal: React.FC<SingleRuleImportModalProps> = ({
                         <input
                           type="checkbox"
                           disabled={cnt === 0}
-                          checked={adopt[it.key] && cnt > 0}
+                          checked={Boolean(adopt[it.key]) && cnt > 0}
                           onChange={(e) => setAdopt((prev) => (prev ? { ...prev, [it.key]: e.target.checked } : prev))}
                         />
                         {it.label}（包内 {cnt}）

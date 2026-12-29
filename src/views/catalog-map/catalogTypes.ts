@@ -61,6 +61,15 @@ export interface SmartCandidate {
   category_name?: string | null;
   effective_rule_count?: number;
   category_rules?: CategoryRuleItem[];
+  matched_rule_count?: number;
+  matched_rules_preview?: Array<{
+    rule_id: number;
+    rule_code: string;
+    rule_name: string;
+    severity: string;
+  }>;
+  bridged_std_codes?: string[];
+  item_group_count?: number;
   match_reasons?: string[];
   score: string;
   source: string;
@@ -102,11 +111,15 @@ export interface CatalogMappingItem {
     [key: string]: unknown;
   };
   effective_rule_count?: number;
+  matched_rule_count?: number;
+  bridged_std_codes?: string[];
+  item_group_count?: number;
   match_source: string;
   confidence: string;
   status: string;
   actor_id?: string | null;
   actor_name_snapshot?: string | null;
+  updated_at?: string | null;
 }
 
 export interface MappingFacets {
@@ -644,4 +657,188 @@ export function exportMappingsCsv(rows: CatalogMappingItem[]): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+export interface StdCodeBridgeItem {
+  scope_code: string;
+  source_code: string;
+  source_name: string;
+  target_code: string;
+  target_name: string;
+  catalog_type: string;
+  direction: "bidirectional" | "forward";
+  source_label: string;
+  policy_ref: string;
+  is_active: boolean;
+  is_inherited: boolean;
+  local_overridden: boolean;
+  updated_at: string;
+  updated_by: string;
+  source_rule_count: number;
+  target_rule_count: number;
+  mapped_his_count: number;
+}
+
+export interface StdCodeBridgeListRes {
+  items: StdCodeBridgeItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  summary: {
+    total_bridge_count: number;
+    active_bridge_count: number;
+    bridged_rule_count: number;
+    total_01_bindings: number;
+  };
+}
+
+export interface StdCodeBridgeLookupHit extends StdCodeBridgeItem {
+  matched_side: "source" | "target";
+  peer_code: string;
+  peer_name: string;
+  peer_rule_count: number;
+}
+
+export interface StdCodeBridgeLookupRes {
+  code: string;
+  items: StdCodeBridgeLookupHit[];
+}
+
+export interface StdCodeBridgeImportPreviewRes {
+  dry_run: boolean;
+  total_rows: number;
+  valid_count: number;
+  error_count: number;
+  written_count: number;
+  errors: Array<{ row_no: number; reason: string; source_code: string; target_code: string }>;
+  preview: Array<{
+    row_no: number;
+    source_code: string;
+    source_name: string;
+    target_code: string;
+    target_name: string;
+    catalog_type: string;
+    direction: string;
+    policy_ref: string;
+    source_in_std: boolean;
+    target_in_std: boolean;
+    source_rule_count: number;
+    target_rule_count: number;
+    mapped_his_count: number;
+  }>;
+}
+
+export interface RuleUnmappedBoundRule {
+  rule_id: number;
+  rule_code: string;
+  rule_name: string;
+  severity: string;
+  rule_track?: string;
+}
+
+export interface RuleUnmappedItem {
+  item_code: string;
+  std_code: string | null;
+  insur_code: string | null;
+  rule_std_code: string | null;
+  national_insur_code: string | null;
+  item_name: string;
+  spec: string | null;
+  unit: string | null;
+  ref_price: string | null;
+  catalog_type: string;
+  category_code: string | null;
+  category_name: string | null;
+  in_std_catalog: boolean;
+  pending_mapping_count: number;
+  rule_count: number;
+  highest_severity: string;
+  rules: RuleUnmappedBoundRule[];
+}
+
+export interface RuleUnmappedResponse {
+  total: number;
+  total_rule_bound_items: number;
+  total_unmapped: number;
+  by_catalog: Record<string, number>;
+  by_severity: Record<string, number>;
+  items: RuleUnmappedItem[];
+}
+
+export interface TodoBucketCounts {
+  all: number;
+  high: number;
+  candidate: number;
+  unmatched: number;
+}
+
+export interface PresetStdTarget {
+  std_code?: string | null;
+  insur_code?: string | null;
+  std_name?: string | null;
+  std_category_code?: string | null;
+  catalog_type?: string | null;
+}
+
+export interface RuleUnmappedHisCandidate {
+  origin: "item_mapping" | "unmapped_charge";
+  mapping_id: number | null;
+  source_ds_code: string;
+  catalog_type: string;
+  canonical_catalog_type: string;
+  his_item_code: string;
+  his_item_name: string;
+  his_spec: string | null;
+  status: string;
+  current_std_code: string | null;
+  current_insur_code: string | null;
+  current_std_name: string | null;
+  current_alt_std_codes: string[];
+  score: string;
+  source: string;
+  match_reasons: string[];
+  recommended_action: "bind" | "bridge";
+}
+
+export interface RuleUnmappedSmartMapRes {
+  item_code: string;
+  item_name: string;
+  ai_rerank_used: boolean;
+  fallback_reason: string | null;
+  candidates: RuleUnmappedHisCandidate[];
+}
+
+export interface ConfirmedMappingRuleItem {
+  rule_id: number;
+  rule_code: string;
+  rule_name: string;
+  severity: string;
+  rule_track: string;
+  match_origin: "direct_item" | "bridged" | "category";
+  matched_code: string;
+}
+
+export interface ConfirmedMappingDetailRes {
+  mapping: CatalogMappingItem;
+  std_item: {
+    id: number;
+    catalog_type: string;
+    std_code: string;
+    insur_code: string | null;
+    item_name: string;
+    generic_name: string | null;
+    dosage_form: string | null;
+    spec: string | null;
+    unit: string | null;
+    manufacturer?: string | null;
+    ref_price: string | null;
+    limit_scope_text: string | null;
+    category_code: string | null;
+    category_name: string | null;
+  } | null;
+  bridges: StdCodeBridgeLookupHit[];
+  alt_std_codes: string[];
+  effective_rules: ConfirmedMappingRuleItem[];
+  item_groups: ItemGroupBadge[];
+  excluded_materials: ExcludeMaterialRow[];
 }

@@ -23,6 +23,8 @@ import {
 import { apiFetch } from "../../lib/api";
 import { RuleCreateWizardModal } from "./RuleCreateWizardModal";
 import { RegionPackTreeSelect } from "./RegionPackTreeSelect";
+import { RuleUnknownAlertCard } from "../../components/dashboard/RuleUnknownAlertCard";
+import { NavTarget } from "../../shell/moduleRegistry";
 import {
   RegionPackExportModal,
   RegionPackInstallModal
@@ -54,13 +56,15 @@ interface RegionPacksManagerViewProps {
   onOpenGroups: () => void;
   onOpenExchange: () => void;
   onOpenAiAuthoring?: () => void;
+  onNavigate?: (target: NavTarget) => void;
 }
 
 export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
   onOpenRule,
   onOpenGroups,
   onOpenExchange,
-  onOpenAiAuthoring
+  onOpenAiAuthoring,
+  onNavigate
 }) => {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -948,6 +952,7 @@ export const RegionPacksManagerView: React.FC<RegionPacksManagerViewProps> = ({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingBottom: 24 }}>
+      {onNavigate && <RuleUnknownAlertCard compact onNavigate={onNavigate} />}
       {/* Header */}
       <div
         className="card"

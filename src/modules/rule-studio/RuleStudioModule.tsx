@@ -19,6 +19,7 @@ export const RuleStudioModule: React.FC<{
         onOpenGroups={() => onNavigate({ tab: "rules", subTab: "groups" })}
         onOpenExchange={() => onNavigate({ tab: "catalog", subTab: "exchange" })}
         onOpenAiAuthoring={() => onNavigate({ tab: "rules", subTab: "ai_authoring" })}
+        onNavigate={onNavigate}
       />
     );
   }

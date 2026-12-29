@@ -17,6 +17,7 @@ interface RuleSidebarProps {
   pageSize: number;
   loading: boolean;
   selectedRuleId?: number;
+  selectedRule?: RuleSummary | null;
   categories: RuleCategoryNode[];
   totalAllRules: number;
   uncategorizedCount: number;
@@ -54,6 +55,7 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
   pageSize,
   loading,
   selectedRuleId,
+  selectedRule = null,
   categories,
   totalAllRules,
   uncategorizedCount,
@@ -134,6 +136,101 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const isSelectedInList = Boolean(selectedRule && rules.some((r) => r.id === selectedRule.id));
+
+  const renderRuleCard = (r: RuleSummary) => {
+    const meta = severityMeta(r.severity);
+    const active = selectedRuleId === r.id;
+    const missCnt = r.missing_terms_count ?? 0;
+    const tKey: RuleTier =
+      r.rule_tier === "province" || r.rule_tier === "city" || r.rule_tier === "hospital"
+        ? r.rule_tier
+        : "national";
+    const tMeta = RULE_TIER_META[tKey];
+    const packBadgeText = r.region_pack_name || r.region_pack || tMeta.shortLabel;
+    const kindMeta = RULE_KIND_META[r.rule_kind] || {
+      label: r.rule_kind,
+      shortLabel: r.rule_kind,
+      color: "#475569",
+      bg: "#F1F5F9",
+      border: "#CBD5E1"
+    };
+    const triggerMeta = resolveBindingTriggerMeta(r.binding_counts_by_type, r.interface_codes);
+    const catLabel =
+      r.category_name ||
+      (r.category_code ? categories.find((c) => c.code === r.category_code)?.name || r.category_code : "");
+    const cardTitle = `${r.rule_name} | ${r.rule_code} | ${kindMeta.label} | ${triggerMeta.label}${catLabel ? ` | ${catLabel}` : ""}`;
+    return (
+      <div
+        key={r.id}
+        onClick={() => onSelectRule(r.id)}
+        className={`rs-rule-card ${active ? "active" : ""}`}
+        style={{ ["--rs-sev-color" as string]: meta.color }}
+        title={cardTitle}
+      >
+        {/* Line 1: Title + Status dot */}
+        <div className="rs-rule-card-head">
+          <span className="rs-rule-card-title-1line">{r.rule_name}</span>
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              flexShrink: 0,
+              color: r.status === "verified" ? "#059669" : r.status === "draft" ? "#d97706" : "#64748b"
+            }}
+          >
+            ● {r.status === "verified" ? "生效" : r.status === "draft" ? "草稿" : "停用"}
+          </span>
+        </div>
+        {/* Line 2: Code + Severity + Region Pack + Optional Missing / Binding Count */}
+        <div className="rs-rule-card-meta" style={{ flexWrap: "nowrap", overflow: "hidden" }}>
+          <span
+            style={{
+              fontFamily: "ui-monospace, Consolas, monospace",
+              fontSize: 10.5,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              minWidth: 0
+            }}
+          >
+            {r.rule_code}
+          </span>
+          <span className={`pill ${meta.pill}`} style={{ fontSize: 9.5, padding: "0 5px", flexShrink: 0 }}>
+            {meta.label}
+          </span>
+          <span
+            style={{
+              fontSize: 9.5,
+              padding: "0 5px",
+              borderRadius: 4,
+              fontWeight: 700,
+              color: tMeta.color,
+              background: tMeta.bg,
+              border: `1px solid ${tMeta.border}`,
+              maxWidth: 68,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              flexShrink: 0
+            }}
+          >
+            {packBadgeText}
+          </span>
+          {missCnt > 0 && (
+            <span className="pill pill-red" style={{ fontSize: 9.5, padding: "0 4px", flexShrink: 0 }}>
+              断链{missCnt}
+            </span>
+          )}
+          {(r.binding_count ?? 0) > 0 && (
+            <span className="tabular" style={{ marginLeft: "auto", fontSize: 10, flexShrink: 0 }}>
+              绑{r.binding_count}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="card rs-sidebar">
@@ -146,8 +243,32 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
               value={keyword}
               onChange={(e) => onKeywordChange(e.target.value)}
               placeholder="搜索编码或名称..."
-              style={{ fontSize: 12, paddingLeft: 26, width: "100%", height: 29 }}
+              style={{ fontSize: 12, paddingLeft: 26, paddingRight: keyword ? 24 : 8, width: "100%", height: 29 }}
             />
+            {keyword.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={() => onKeywordChange("")}
+                title="清空搜索"
+                aria-label="清空搜索"
+                style={{
+                  position: "absolute",
+                  right: 5,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  border: 0,
+                  background: "transparent",
+                  color: "#94a3b8",
+                  cursor: "pointer",
+                  padding: 2,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center"
+                }}
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -357,114 +478,67 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
       </div>
 
       <div className="rs-sidebar-list">
+        {selectedRule && !isSelectedInList && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, flexShrink: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 2px", fontSize: 10.5, fontWeight: 700, color: "#4338ca" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <span style={{ width: 6, height: 6, borderRadius: 999, background: "#4f46e5" }} />
+                当前定位规则
+              </span>
+              {keyword.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onKeywordChange("")}
+                  style={{ border: 0, background: "transparent", color: "#2563eb", fontSize: 10.5, fontWeight: 600, cursor: "pointer", padding: 0 }}
+                >
+                  查看全部
+                </button>
+              )}
+            </div>
+            {renderRuleCard(selectedRule)}
+            {!loading && rules.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, margin: "3px 2px 1px", fontSize: 10.5, color: "#94a3b8" }}>
+                <span>列表规则</span>
+                <span style={{ flex: 1, height: 1, background: "#e2e8f0" }} />
+              </div>
+            )}
+          </div>
+        )}
         {loading && (
           <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 20, textAlign: "center" }}>
             加载规则中...
           </div>
         )}
-        {!loading &&
-          rules.map((r) => {
-            const meta = severityMeta(r.severity);
-            const active = selectedRuleId === r.id;
-            const missCnt = r.missing_terms_count ?? 0;
-            const tKey: RuleTier =
-              r.rule_tier === "province" || r.rule_tier === "city" || r.rule_tier === "hospital"
-                ? r.rule_tier
-                : "national";
-            const tMeta = RULE_TIER_META[tKey];
-            const packBadgeText = r.region_pack_name || r.region_pack || tMeta.shortLabel;
-            const kindMeta = RULE_KIND_META[r.rule_kind] || {
-              label: r.rule_kind,
-              shortLabel: r.rule_kind,
-              color: "#475569",
-              bg: "#F1F5F9",
-              border: "#CBD5E1"
-            };
-            const triggerMeta = resolveBindingTriggerMeta(r.binding_counts_by_type, r.interface_codes);
-            const catLabel =
-              r.category_name ||
-              (r.category_code ? categories.find((c) => c.code === r.category_code)?.name || r.category_code : "");
-            const cardTitle = `${r.rule_name} | ${r.rule_code} | ${kindMeta.label} | ${triggerMeta.label}${catLabel ? ` | ${catLabel}` : ""}`;
-            return (
-              <div
-                key={r.id}
-                onClick={() => onSelectRule(r.id)}
-                className={`rs-rule-card ${active ? "active" : ""}`}
-                style={{ ["--rs-sev-color" as string]: meta.color }}
-                title={cardTitle}
-              >
-                {/* Line 1: Title + Status dot */}
-                <div className="rs-rule-card-head">
-                  <span className="rs-rule-card-title-1line">{r.rule_name}</span>
-                  <span
-                    style={{
-                      fontSize: 10,
-                      fontWeight: 700,
-                      flexShrink: 0,
-                      color: r.status === "verified" ? "#059669" : r.status === "draft" ? "#d97706" : "#64748b"
-                    }}
-                  >
-                    ● {r.status === "verified" ? "生效" : r.status === "draft" ? "草稿" : "停用"}
-                  </span>
-                </div>
-                {/* Line 2: Code + Severity + Region Pack + Optional Missing / Binding Count */}
-                <div className="rs-rule-card-meta" style={{ flexWrap: "nowrap", overflow: "hidden" }}>
-                  <span
-                    style={{
-                      fontFamily: "ui-monospace, Consolas, monospace",
-                      fontSize: 10.5,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      minWidth: 0
-                    }}
-                  >
-                    {r.rule_code}
-                  </span>
-                  <span className={`pill ${meta.pill}`} style={{ fontSize: 9.5, padding: "0 5px", flexShrink: 0 }}>
-                    {meta.label}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 9.5,
-                      padding: "0 5px",
-                      borderRadius: 4,
-                      fontWeight: 700,
-                      color: tMeta.color,
-                      background: tMeta.bg,
-                      border: `1px solid ${tMeta.border}`,
-                      maxWidth: 68,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      flexShrink: 0
-                    }}
-                  >
-                    {packBadgeText}
-                  </span>
-                  {missCnt > 0 && (
-                    <span className="pill pill-red" style={{ fontSize: 9.5, padding: "0 4px", flexShrink: 0 }}>
-                      断链{missCnt}
-                    </span>
-                  )}
-                  {(r.binding_count ?? 0) > 0 && (
-                    <span className="tabular" style={{ marginLeft: "auto", fontSize: 10, flexShrink: 0 }}>
-                      绑{r.binding_count}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        {!loading && rules.map((r) => renderRuleCard(r))}
         {!loading && rules.length === 0 && (
-          <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>
-            暂无匹配规则<br />可点击「筛选」重置条件或新建规则
-          </div>
+          selectedRule && !isSelectedInList ? (
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)", padding: "14px 10px", textAlign: "center", lineHeight: 1.5 }}>
+              列表中无其他匹配规则，可清空搜索查看全部
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>
+              暂无匹配规则<br />可点击「筛选」重置条件或新建规则
+            </div>
+          )
         )}
       </div>
 
       <div className="rs-sidebar-foot">
-        <span>匹配 <strong className="tabular">{total}</strong> 条</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span>匹配 <strong className="tabular">{total}</strong> 条</span>
+          {(keyword.trim().length > 0 || activeFilterCount > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                onKeywordChange("");
+                resetAllFilters();
+              }}
+              style={{ border: 0, background: "transparent", color: "#2563eb", fontSize: 11, fontWeight: 600, cursor: "pointer", padding: 0 }}
+            >
+              显示全部
+            </button>
+          )}
+        </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <button
             type="button"

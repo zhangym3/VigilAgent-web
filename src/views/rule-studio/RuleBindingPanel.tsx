@@ -1013,8 +1013,8 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                 setFilterKw(e.target.value);
                 setPage(1);
               }}
-              placeholder="过滤编码/名称..."
-              style={{ width: 155, fontSize: 11.5, paddingLeft: 24, height: 28 }}
+              placeholder={targetType === "item" ? "过滤标准码/本院码/名称..." : "过滤编码/名称..."}
+              style={{ width: 170, fontSize: 11.5, paddingLeft: 24, height: 28 }}
             />
           </div>
           {targetType === "item" && !isReadOnly && (
@@ -1209,6 +1209,9 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
             <tr>
               <th style={{ width: 66, whiteSpace: "nowrap" }}>作用</th>
               <th style={{ minWidth: 105, whiteSpace: "nowrap" }}>目标编码</th>
+              {targetType === "item" && (
+                <th style={{ minWidth: 112, whiteSpace: "nowrap" }}>本院编码</th>
+              )}
               <th style={{ minWidth: 85, whiteSpace: "nowrap" }}>名称</th>
               <th style={{ width: 125, whiteSpace: "nowrap" }}>限定科室</th>
               <th style={{ width: 98, whiteSpace: "nowrap" }}>覆写级别</th>
@@ -1218,7 +1221,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           </thead>
           <tbody>
             {loading && (
-              <tr><td colSpan={7} style={{ textAlign: "center", padding: 14, color: "var(--text-muted)" }}>加载中...</td></tr>
+              <tr><td colSpan={targetType === "item" ? 8 : 7} style={{ textAlign: "center", padding: 14, color: "var(--text-muted)" }}>加载中...</td></tr>
             )}
             {!loading &&
               rows.map((row, idx) => {
@@ -1256,6 +1259,65 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                     >
                       {row.item_code}
                     </td>
+                    {targetType === "item" && (() => {
+                      const hisItems =
+                        row.his_items && row.his_items.length > 0
+                          ? row.his_items
+                          : (row.his_item_codes || []).map((c) => ({ code: c, name: null as string | null }));
+                      const hisCount = row.his_item_count ?? hisItems.length;
+                      if (hisCount === 0) {
+                        return (
+                          <td style={{ whiteSpace: "nowrap" }}>
+                            <span style={{ fontSize: 11, color: "#94A3B8" }}>未对码</span>
+                          </td>
+                        );
+                      }
+                      const shown = hisItems.slice(0, 2);
+                      const tooltipLines = hisItems
+                        .slice(0, 10)
+                        .map((it) => (it.name ? `${it.code} · ${it.name}` : it.code));
+                      if (hisCount > 10) tooltipLines.push(`等共 ${hisCount} 项`);
+                      return (
+                        <td title={tooltipLines.join("\n")} style={{ minWidth: 112, maxWidth: 200 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                            {shown.map((it) => (
+                              <span
+                                key={it.code}
+                                style={{
+                                  background: "#F0FDF4",
+                                  color: "#166534",
+                                  border: "1px solid #BBF7D0",
+                                  borderRadius: 4,
+                                  padding: "1px 5px",
+                                  fontSize: 11,
+                                  fontFamily: "ui-monospace, Consolas, monospace",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                {it.code}
+                              </span>
+                            ))}
+                            {hisCount > 2 && (
+                              <span
+                                className="tabular"
+                                style={{
+                                  background: "#F1F5F9",
+                                  color: "#475569",
+                                  border: "1px solid #CBD5E1",
+                                  borderRadius: 4,
+                                  padding: "1px 4px",
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                +{hisCount - 2}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })()}
                     <td style={{ minWidth: 85 }}>
                       <strong>{row.item_name || interfaces.find((i) => i.code === row.item_code)?.name || "-"}</strong>
                     </td>
@@ -1326,7 +1388,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
               })}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={7} style={{ textAlign: "center", padding: 18, color: "var(--text-muted)" }}>
+                <td colSpan={targetType === "item" ? 8 : 7} style={{ textAlign: "center", padding: 18, color: "var(--text-muted)" }}>
                   当前维度暂无绑定记录，可在上方快速添加或批量筛选加入
                 </td>
               </tr>

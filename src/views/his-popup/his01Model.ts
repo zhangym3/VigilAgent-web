@@ -211,6 +211,15 @@ export interface ParsedFixedStayResult {
   summary: string;
 }
 
+function parseQty(raw: string): number {
+  const n = Number(String(raw ?? "").trim());
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function roundQty(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 export function parseFixedStayRanges(
   detail: string,
   termName: string,
@@ -227,44 +236,99 @@ export function parseFixedStayRanges(
 
   const buckets = new Map<
     string,
-    { label: string; unit: string; tone: "red" | "amber"; dateSet: Set<string> }
+    {
+      label: string;
+      unit: string;
+      tone: "red" | "amber";
+      dateQty: Map<string, number>;
+      extraCount: number;
+      minDate: string;
+      maxDate: string;
+    }
   >();
   const extraNotes: string[] = [];
 
-  const addEntry = (label: string, date: string, unit: string, tone: "red" | "amber") => {
+  const getBucket = (label: string, unit: string, tone: "red" | "amber") => {
     const key = `${label}|${unit}|${tone}`;
     let b = buckets.get(key);
     if (!b) {
-      b = { label, unit, tone, dateSet: new Set<string>() };
+      b = {
+        label,
+        unit,
+        tone,
+        dateQty: new Map<string, number>(),
+        extraCount: 0,
+        minDate: "",
+        maxDate: ""
+      };
       buckets.set(key, b);
     }
-    b.dateSet.add(date);
+    return b;
+  };
+
+  const touchBounds = (b: { minDate: string; maxDate: string }, d: string) => {
+    if (!b.minDate || d < b.minDate) b.minDate = d;
+    if (!b.maxDate || d > b.maxDate) b.maxDate = d;
+  };
+
+  const addEntry = (label: string, date: string, unit: string, tone: "red" | "amber", qty: number) => {
+    const b = getBucket(label, unit, tone);
+    b.dateQty.set(date, roundQty((b.dateQty.get(date) ?? 0) + qty));
+    touchBounds(b, date);
+  };
+
+  const addCompressedRange = (
+    label: string,
+    start: string,
+    end: string,
+    qty: number,
+    unit: string,
+    tone: "red" | "amber"
+  ) => {
+    const b = getBucket(label, unit, tone);
+    touchBounds(b, start);
+    touchBounds(b, end);
+    const diff = dayDiffBetweenDates(start, end);
+    if (diff !== null && diff >= 0 && diff <= 500 && diff + 1 === qty) {
+      const baseMs = Date.parse(`${start}T00:00:00Z`);
+      for (let i = 0; i <= diff; i += 1) {
+        const iso = new Date(baseMs + i * 86400000).toISOString().slice(0, 10);
+        b.dateQty.set(iso, roundQty((b.dateQty.get(iso) ?? 0) + 1));
+      }
+    } else {
+      b.extraCount = roundQty(b.extraCount + qty);
+    }
   };
 
   for (const part of parts) {
     let m = part.match(/^出院后\[(\d{4}-\d{2}-\d{2})\]多收费\[([^\]]+)\](日|小时)$/);
     if (m) {
-      addEntry("出院后多收费", m[1], m[3], "red");
+      addEntry("出院后多收费", m[1], m[3], "red", parseQty(m[2]));
       continue;
     }
     m = part.match(/^入科前\[(\d{4}-\d{2}-\d{2})\]多收费\[([^\]]+)\](日|小时)$/);
     if (m) {
-      addEntry("入科前多收费", m[1], m[3], "red");
+      addEntry("入科前多收费", m[1], m[3], "red", parseQty(m[2]));
       continue;
     }
     m = part.match(/^\[(\d{4}-\d{2}-\d{2})\]出院日多收费\[([^\]]+)\](日|小时)$/);
     if (m) {
-      addEntry("出院日多收费", m[1], m[3], "red");
+      addEntry("出院日多收费", m[1], m[3], "red", parseQty(m[2]));
       continue;
     }
     m = part.match(/^\[(\d{4}-\d{2}-\d{2})\]多收费\[([^\]]+)\](日|小时)$/);
     if (m) {
-      addEntry("住院期间多收费", m[1], m[3], "red");
+      addEntry("住院期间多收费", m[1], m[3], "red", parseQty(m[2]));
       continue;
     }
     m = part.match(/^\[(\d{4}-\d{2}-\d{2})\]少收费\[([^\]]+)\](日|小时)$/);
     if (m) {
-      addEntry("少收费", m[1], m[3], "amber");
+      addEntry("少收费", m[1], m[3], "amber", parseQty(m[2]));
+      continue;
+    }
+    m = part.match(/^\[(\d{4}-\d{2}-\d{2})~(\d{4}-\d{2}-\d{2})\]连续(\d+(?:\.\d+)?)(日|小时)少收费$/);
+    if (m) {
+      addCompressedRange("少收费", m[1], m[2], parseQty(m[3]), m[4], "amber");
       continue;
     }
     extraNotes.push(part);
@@ -272,12 +336,15 @@ export function parseFixedStayRanges(
 
   const ranges: His01DateRange[] = [];
   for (const b of buckets.values()) {
-    const dates = Array.from(b.dateSet).sort();
+    const dates = Array.from(b.dateQty.keys()).sort();
+    const totalCount = roundQty(
+      Array.from(b.dateQty.values()).reduce((acc, v) => acc + v, 0) + b.extraCount
+    );
     ranges.push({
       label: b.label,
-      start: dates[0],
-      end: dates[dates.length - 1],
-      count: dates.length,
+      start: b.minDate || dates[0] || "",
+      end: b.maxDate || dates[dates.length - 1] || "",
+      count: totalCount,
       unit: b.unit,
       tone: b.tone,
       dates
@@ -302,7 +369,9 @@ export function parseFixedStayRanges(
   let summary = cleaned || `${feeLabel}计费异常`;
   if (ranges.length > 0) {
     const descParts = ranges.map((r) =>
-      r.count === 1 ? `${r.start} ${r.label} 1 ${r.unit}` : `${r.label}累计 ${r.count} ${r.unit}`
+      r.start === r.end
+        ? `${r.start} ${r.label} ${r.count} ${r.unit}`
+        : `${r.label}累计 ${r.count} ${r.unit}`
     );
     if (extraNotes.length > 0) descParts.push(extraNotes.join("；"));
     summary = `${feeLabel}异常：${descParts.join("；")}`;

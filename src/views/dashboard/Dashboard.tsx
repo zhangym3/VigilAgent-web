@@ -6,6 +6,7 @@ import { useAuth } from "../../shell/AuthContext";
 import { APPROVAL_CATEGORIES } from "../audit-workbench/auditTypes";
 import { ConsortiumOverviewPanel } from "./ConsortiumOverviewPanel";
 import { KpiStrip } from "./KpiStrip";
+import { RuleUnknownAlertCard } from "../../components/dashboard/RuleUnknownAlertCard";
 import { DashboardData, DeptOption, RangeOption, fmtMoney } from "./dashboardTypes";
 
 const RANGE_OPTIONS: Array<{ value: RangeOption; label: string }> = [
@@ -435,7 +436,7 @@ export const Dashboard: React.FC<{
 
       {/* Prominent 7-Category Approval Quick Bar */}
       <div className="va-card" style={{ padding: "8px 12px", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginRight: 2 }}>7类审核待审速览</span>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginRight: 2 }}>8类审核待审速览</span>
         {(approvalCats.length > 0 ? approvalCats : APPROVAL_CATEGORIES.map((c) => ({ key: c.key, label: c.label, color: c.color, pending_count: 0, overdue_count: 0 }))).map((c) => {
           const def = APPROVAL_CATEGORIES.find((x) => x.key === c.key);
           const hasTodo = c.pending_count > 0;
@@ -446,6 +447,8 @@ export const Dashboard: React.FC<{
               onClick={() => {
                 if (c.key === "fixed_appr" || c.key === "repeat_hospitalization" || c.key === "special_item_quota") {
                   onNavigate({ tab: "audit", subTab: "ledgers" });
+                } else if (c.key === "pre_order_force") {
+                  onNavigate({ tab: "audit", subTab: "workbench", queueFilter: "pre_order", scene: "pre_order" });
                 } else if (c.key === "mid_appeal" || c.key === "self_to_insur") {
                   onNavigate({ tab: "audit", subTab: "workbench", queueFilter: "appealing" });
                 } else {
@@ -880,6 +883,9 @@ export const Dashboard: React.FC<{
           </div>
         </div>
       </div>
+
+      {/* Row 4: Verified Rule 7/30-Day UNKNOWN Idle-Rate Monitoring (Phase 4 additive) */}
+      <RuleUnknownAlertCard onNavigate={onNavigate} />
     </div>
   );
 };

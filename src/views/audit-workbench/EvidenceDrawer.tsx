@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, ChevronDown, ChevronRight, Download, Paperclip, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
-import { ExtensionSlot } from "../../shell/ExtensionSlot";
+import { BookOpen, ChevronDown, ChevronRight, Download, Paperclip, RotateCcw, Search, Sparkles, Trash2, X } from "lucide-react";
+import { WikiCitationDrawer } from "../../components/WikiCitationDrawer";
+import { useModules } from "../../shell/ModuleContext";
 import { formatLocalDateTime } from "../../lib/datetime";
 import {
   APPEAL_STATUS_LABEL,
@@ -18,6 +19,8 @@ import {
   summarizeViolationAmountBasis,
 } from "./auditTypes";
 import { EvalTraceChecklist } from "./EvalTraceChecklist";
+import { FindingActionButtons } from "./FindingActionButtons";
+import { RuleDefinitionCard } from "./RuleDefinitionCard";
 import {
   buildWorkbenchIfaceModel,
   getIfaceGateTitle,
@@ -44,8 +47,11 @@ interface EvidenceDrawerProps {
   onDownloadAttachment?: (att: AppealAttachmentRow) => void;
   onDeleteAttachment?: (attachmentId: string, findingId: number) => void;
   onOpenWiki?: (pageId: number) => void;
+  onOpenRule?: (ruleId: number) => void;
+  onOpenSpecialModal?: () => void;
   onOpenModuleHub?: () => void;
   onTriggerAiAppeal?: (finding: WorkbenchFinding) => void;
+  onVerifyFinding?: (f: WorkbenchFinding) => void;
   onPreOrderReverify?: (f: WorkbenchFinding) => void;
   onPreOrderManualPass?: (f: WorkbenchFinding) => void;
   onPreOrderRevokePass?: (f: WorkbenchFinding) => void;
@@ -72,8 +78,10 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   onDownloadAttachment,
   onDeleteAttachment,
   onOpenWiki,
-  onOpenModuleHub,
+  onOpenRule,
+  onOpenSpecialModal,
   onTriggerAiAppeal,
+  onVerifyFinding,
   onPreOrderReverify,
   onPreOrderManualPass,
   onPreOrderRevokePass,
@@ -82,7 +90,13 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   onAction,
   onRevokeSpecial,
 }) => {
+  const { isEnabled } = useModules();
+  const wikiEnabled = isEnabled("wiki");
+  const aiEnabled = isEnabled("ai_hub");
   const [expandedDocIds, setExpandedDocIds] = useState<Record<number, boolean>>({});
+  const [emrQuery, setEmrQuery] = useState("");
+  const [policyExpanded, setPolicyExpanded] = useState(false);
+  const [wikiReaderOpen, setWikiReaderOpen] = useState(false);
   const [gateFilter, setGateFilter] = useState<"all" | "block" | "warn" | "passed">("all");
   const [gateExpandedGroups, setGateExpandedGroups] = useState<Record<string, boolean>>({});
   const [gateExpandedDates, setGateExpandedDates] = useState<Record<string, boolean>>({});
@@ -94,6 +108,8 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   const activeFindingId = finding?.id ?? wb?.findings[0]?.id ?? null;
   useEffect(() => {
     setExpandedDocIds({});
+    setEmrQuery("");
+    setWikiReaderOpen(false);
   }, [currentEncId]);
   useEffect(() => {
     setGateFilter("all");
@@ -102,10 +118,22 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
     setGateShowAllDates({});
     setGateExpandedTraces({});
     setGatePassedOpen(false);
+    setPolicyExpanded(false);
+    setWikiReaderOpen(false);
   }, [currentEncId, activeFindingId]);
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [focusPulseKey, activeFindingId]);
+  useEffect(() => {
+    if (!open || docked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !wikiReaderOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, docked, wikiReaderOpen, onClose]);
   if (!docked && (!open || !wb)) return null;
   if (docked && !wb) {
     return (
@@ -116,31 +144,17 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
           height: "100%",
           minHeight: 0,
           maxHeight: "100%",
-          padding: "16px 16px 14px",
+          padding: "16px",
           display: "flex",
           flexDirection: "column",
-          gap: 12,
-          overflowY: "auto"
+          gap: 10,
+          overflowY: "auto",
         }}
       >
-        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F172A" }}>证据溯源与扩展插槽</div>
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F172A" }}>证据核查与规则明细</div>
         <div style={{ fontSize: 12.5, color: "#64748B", lineHeight: 1.6, background: "#F8FAFC", borderRadius: 10, padding: "18px 14px", textAlign: "center", border: "1px dashed #CBD5E1" }}>
-          点击左侧患者与违规项即可查看规则命中链路（EvalTrace）、关联政策条款与 AI 辅助工具
+          点击任意疑点项即可查看命中依据、规则定义明细、病历计费与政策原文。
         </div>
-        <ExtensionSlot provider="wiki" hostLabel="临床合规智审" title="政策Wiki" onGoModuleHub={onOpenModuleHub}>
-          <div style={{ fontSize: 12, color: "#065F46" }}>选中违规项后自动展示关联的 L1–L4 政策条款与引用原文。</div>
-        </ExtensionSlot>
-        <ExtensionSlot provider="ai_hub" hostLabel="临床合规智审" title="AI智算" onGoModuleHub={onOpenModuleHub}>
-          <div style={{ fontSize: 12, color: "#92400E" }}>选中违规项后可一键生成经脱敏保护的医保申诉草稿。</div>
-        </ExtensionSlot>
-        {onOpenModuleHub && (
-          <div style={{ marginTop: "auto", paddingTop: 10, borderTop: "1px solid #EEF2F6", display: "flex", justifyContent: "space-between", fontSize: 11, color: "#64748B" }}>
-            <span>虚线框 = 可插拔插槽</span>
-            <button type="button" onClick={onOpenModuleHub} style={{ border: 0, background: "transparent", color: "#2563EB", fontWeight: 600, cursor: "pointer", padding: 0 }}>
-              去模块中心演练启停 →
-            </button>
-          </div>
-        )}
       </aside>
     );
   }
@@ -198,15 +212,22 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
     ? String(f.interception_reason || rawTrace?.legacy_message || "").trim() ||
       (traceSummary ? traceSummary.summaryText.replace(/^[✕⚠✓ℹ]\s*/, "") : "")
     : "";
-  const legacyWordId = f
-    ? String(f.legacy_word_id || rawTrace?.legacy_word_id || "").trim()
-    : "";
   const apStatus = f?.appeal?.status;
-  const isApplyInsur =
-    apStatus === "appealing" && (f?.appeal?.doctor_reason || "").includes("[自费转医保申请]");
 
   const firstWikiPolicy = f?.wiki_brief || null;
   const linkedWikiPageId = f?.source_wiki_page_id || firstWikiPolicy?.page_id || null;
+  const failedTraceKeys = new Set<string>();
+  for (const ck of traceSummary?.checks || []) {
+    if (!ck.ok && ck.label) failedTraceKeys.add(ck.label);
+  }
+  const emrFeeCount = (amtBasis?.matchedCharges.length || 0) + emrDocs.length;
+  const appealCount = attachments.length + wb!.special_approvals.length;
+  const subtitleParts: string[] = [];
+  if (f?.rule_code) subtitleParts.push(f.rule_code);
+  if (f) subtitleParts.push(`违规 ¥${fmtMoney(f.violation_amount)}`);
+  if (amtBasis && amtBasis.lineCount > 0) {
+    subtitleParts.push(`${amtBasis.lineCount}笔 (${fmtQty(amtBasis.totalQty)} × ¥${fmtUnitPrice(amtBasis.unitPrice)})`);
+  }
 
   const asideNode = (
       <aside
@@ -225,21 +246,21 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                 minWidth: 0
               }
             : {
-                width: 440,
-                maxWidth: "94vw",
+                width: 460,
+                maxWidth: "95vw",
                 height: "100%",
                 background: "#fff",
                 borderLeft: "1px solid var(--border)",
-                boxShadow: "-12px 0 32px rgba(15, 23, 42, 0.14)",
+                boxShadow: "-12px 0 32px rgba(15, 23, 42, 0.16)",
                 display: "flex",
                 flexDirection: "column",
               }
         }
       >
-        {/* Header */}
+        {/* Compact 2-Line Header */}
         <div
           style={{
-            padding: "13px 15px",
+            padding: "12px 15px",
             borderBottom: "1px solid var(--border)",
             display: "flex",
             justifyContent: "space-between",
@@ -249,59 +270,48 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
         >
           <div style={{ minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <span className={`pill ${meta.cls}`} style={{ fontSize: 11 }}>
+              <span className={`pill ${meta.cls}`} style={{ fontSize: 11, flexShrink: 0 }}>
                 {meta.label}
               </span>
-              {isIface && f?.item_code && (
-                <span
-                  style={{
-                    fontSize: 10.5,
-                    fontFamily: "ui-monospace, Consolas, monospace",
-                    background: "#F1F5F9",
-                    color: "#475569",
-                    padding: "1px 6px",
-                    borderRadius: 4,
-                    border: "1px solid #E2E8F0",
-                    fontWeight: 600,
-                  }}
-                >
-                  {f.item_code}
-                </span>
-              )}
-              {isIface && ifaceModel && !f?.is_written_off && ifaceModel.blockCount > 0 && (
-                <span className="pill pill-red tabular" style={{ fontSize: 10.5, padding: "1px 6px" }}>
-                  阻断 {ifaceModel.blockCount} 项
-                </span>
-              )}
-              {isIface && ifaceModel && !f?.is_written_off && ifaceModel.warnCount > 0 && (
-                <span className="pill pill-amber tabular" style={{ fontSize: 10.5, padding: "1px 6px" }}>
-                  警示 {ifaceModel.warnCount} 项
-                </span>
-              )}
-              {!isIface && f?.rule_code && (
-                <span style={{ fontSize: 11.5, color: "#2563EB", fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>
-                  {f.rule_code}
-                </span>
-              )}
+              <span
+                style={{
+                  fontSize: 14,
+                  fontWeight: 800,
+                  color: "var(--text-main)",
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {f
+                  ? isIface
+                    ? `门禁明细 · ${getIfaceGateTitle(f)}`
+                    : f.item_name || f.item_code || "医嘱项目"
+                  : `${wb!.encounter.patient_name_masked || "患者"} · 证据与特批`}
+              </span>
               {apStatus && (
-                <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                <span className="pill pill-blue" style={{ fontSize: 10.5 }}>
                   {APPEAL_STATUS_LABEL[apStatus] || apStatus}
                 </span>
               )}
             </div>
-            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 5, color: "var(--text-main)" }}>
-              {f
-                ? isIface
-                  ? `门禁明细 · ${getIfaceGateTitle(f)}`
-                  : `证据溯源 · ${f.item_name || f.item_code || "医嘱项目"}`
-                : `${wb!.encounter.patient_name_masked || "患者"} · 证据与特批`}
+            <div
+              className="tabular"
+              style={{
+                fontSize: 11.5,
+                color: "var(--text-muted)",
+                marginTop: 4,
+                fontFamily: "ui-monospace, Consolas, system-ui, sans-serif",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {isIface && ifaceModel
+                ? `${f?.item_code || ""}${f?.rule_code ? ` · ${f.rule_code}` : ""} · 阻断 ${ifaceModel.blockCount} / 警示 ${ifaceModel.warnCount}`
+                : subtitleParts.join(" · ") || "点击下方 Tab 查看病历、费用与申诉附件"}
             </div>
-            {f?.rule_name && (
-              <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
-                {isIface && f.rule_code ? `[${f.rule_code}] ` : ""}
-                {f.rule_name}
-              </div>
-            )}
           </div>
           <button
             type="button"
@@ -314,32 +324,32 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
           </button>
         </div>
 
-        {/* Drawer Tabs */}
-        <div style={{ padding: "8px 14px", borderBottom: "1px solid var(--border)" }}>
+        {/* 3 Orthogonal Tabs with Real Count Badges */}
+        <div style={{ padding: "8px 14px", borderBottom: "1px solid var(--border)", background: "#FAFBFD" }}>
           <div className="va-seg" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr 1fr" }}>
             <button
               type="button"
               className={`va-seg-btn ${tab === "rule" ? "active-white" : ""}`}
-              style={{ height: 26, fontSize: 11.5 }}
+              style={{ height: 28, fontSize: 12, fontWeight: 600 }}
               onClick={() => onTabChange("rule")}
             >
-              证据链路
+              核查依据
             </button>
             <button
               type="button"
               className={`va-seg-btn ${tab === "emr" ? "active-white" : ""}`}
-              style={{ height: 26, fontSize: 11.5 }}
+              style={{ height: 28, fontSize: 12, fontWeight: 600 }}
               onClick={() => onTabChange("emr")}
             >
-              病历诊断
+              病历与费用{emrFeeCount > 0 ? ` (${emrFeeCount})` : ""}
             </button>
             <button
               type="button"
               className={`va-seg-btn ${tab === "insur" ? "active-white" : ""}`}
-              style={{ height: 26, fontSize: 11.5 }}
+              style={{ height: 28, fontSize: 12, fontWeight: 600 }}
               onClick={() => onTabChange("insur")}
             >
-              医保/特批
+              申诉与特批{appealCount > 0 ? ` (${appealCount})` : ""}
             </button>
           </div>
         </div>
@@ -858,46 +868,74 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                 </div>
               )}
 
-              {/* ④ 政策依据与技术溯源（底部折叠区） */}
-              {(firstWikiPolicy || linkedWikiPageId) && (
-                <ExtensionSlot provider="wiki" hostLabel="临床合规智审" title="政策Wiki" onGoModuleHub={onOpenModuleHub}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                    <span style={{ fontWeight: 700, fontSize: 12.5, color: "#065F46" }}>
-                      {firstWikiPolicy?.title || "关联政策条款溯源"}
-                    </span>
-                    {firstWikiPolicy?.authority_level ? (
-                      <span className="va-pill va-pill-emerald" style={{ fontSize: 10, padding: "1px 6px" }}>
-                        L{firstWikiPolicy.authority_level}
+              {/* ④ 规则定义明细（门禁视图默认收起，突出逐日异常明细） */}
+              <RuleDefinitionCard
+                finding={f}
+                fullInterceptionReason={fullInterceptionReason}
+                failedTraceKeys={failedTraceKeys}
+                defaultExpanded={false}
+                onOpenRule={onOpenRule}
+              />
+
+              {/* ⑤ 政策依据与技术溯源（紧凑单行，点击就地打开真实 Wiki 原文浮层） */}
+              {wikiEnabled && (firstWikiPolicy || linkedWikiPageId || f.rule_code) && (
+                <div
+                  style={{
+                    border: "1px solid var(--border)",
+                    borderRadius: 10,
+                    overflow: "hidden",
+                    background: "#FFFFFF",
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: "9px 11px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                      {firstWikiPolicy?.authority_level ? (
+                        <span className="pill pill-green" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                          L{firstWikiPolicy.authority_level}
+                        </span>
+                      ) : (
+                        <BookOpen size={13} color="#059669" style={{ flexShrink: 0 }} />
+                      )}
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 12,
+                          color: "#0F172A",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {firstWikiPolicy?.title || "关联政策条款溯源"}
                       </span>
-                    ) : null}
-                  </div>
-                  {(firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint) && (
-                    <div style={{ fontSize: 11.5, color: "#047857", lineHeight: 1.5 }}>
-                      {firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint}
                     </div>
-                  )}
-                  {linkedWikiPageId && onOpenWiki && (
                     <button
                       type="button"
-                      onClick={() => onOpenWiki(linkedWikiPageId)}
+                      onClick={() => setWikiReaderOpen(true)}
                       style={{
-                        alignSelf: "flex-start",
                         border: 0,
                         background: "transparent",
-                        color: "#047857",
+                        color: "#059669",
                         fontSize: 12,
                         fontWeight: 700,
                         cursor: "pointer",
                         padding: 0,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 4,
+                        whiteSpace: "nowrap",
+                        flexShrink: 0,
                       }}
                     >
-                      <BookOpen size={12} /> 查看政策原文 →
+                      原文 →
                     </button>
-                  )}
-                </ExtensionSlot>
+                  </div>
+                </div>
               )}
 
               {f.insur_memo && (
@@ -973,77 +1011,6 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
             </>
           ) : tab === "rule" && (
             <>
-              {/* v5 Cross-Module Extension Slot: Policy Wiki */}
-              <ExtensionSlot provider="wiki" hostLabel="临床合规智审" title="政策Wiki" onGoModuleHub={onOpenModuleHub}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 12.5, color: "#065F46" }}>
-                    {firstWikiPolicy?.title || "关联政策条款溯源"}
-                  </span>
-                  {firstWikiPolicy?.authority_level ? (
-                    <span className="va-pill va-pill-emerald" style={{ fontSize: 10, padding: "1px 6px" }}>
-                      L{firstWikiPolicy.authority_level}
-                    </span>
-                  ) : null}
-                </div>
-                <div style={{ fontSize: 11.5, color: "#047857", lineHeight: 1.5 }}>
-                  {firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint || (f?.rule_memo ? f.rule_memo : "点击查看对应政策百科条款与举证要点。")}
-                </div>
-                {linkedWikiPageId && onOpenWiki && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenWiki(linkedWikiPageId)}
-                    style={{
-                      alignSelf: "flex-start",
-                      border: 0,
-                      background: "transparent",
-                      color: "#047857",
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      padding: 0,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 4
-                    }}
-                  >
-                    <BookOpen size={12} /> 查看政策原文 →
-                  </button>
-                )}
-              </ExtensionSlot>
-
-              {/* v5 Cross-Module Extension Slot: AI Hub Appeal Draft */}
-              {f && !f.is_written_off && (
-                <ExtensionSlot provider="ai_hub" hostLabel="临床合规智审" title="AI智算" onGoModuleHub={onOpenModuleHub}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 11.5, color: "#92400E" }}>基于病程与检验报告自动起草规范申诉要点</span>
-                    <span className="va-pill va-pill-amber" style={{ fontSize: 10, padding: "1px 6px" }}>已脱敏保护</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onTriggerAiAppeal) onTriggerAiAppeal(f);
-                      else onAction(f, "appeal");
-                    }}
-                    style={{
-                      width: "100%",
-                      height: 32,
-                      borderRadius: 8,
-                      border: 0,
-                      background: "#D97706",
-                      color: "#FFFFFF",
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 5
-                    }}
-                  >
-                    <Sparkles size={13} /> AI 一键生成申诉草稿
-                  </button>
-                </ExtensionSlot>
-              )}
               {f && f.scene === "pre_order" && (() => {
                 const poi =
                   rawTrace?.pre_order_item && typeof rawTrace.pre_order_item === "object"
@@ -1084,18 +1051,14 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                             cursor: "pointer",
                           }}
                         >
-                          查看本次开单批次完整明细 →
+                          查看批次明细 →
                         </button>
                       )}
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "3px 10px", color: "#334155" }}>
-                      <div>项目：{f.item_name || f.item_code || "—"}</div>
-                      <div style={{ fontFamily: "ui-monospace, monospace" }}>编码：{f.item_code || "—"}</div>
-                      <div className="tabular">
-                        单价/数量：{unitPriceVal ? `¥${fmtMoney(unitPriceVal)}` : "—"}{qtyVal ? ` × ${qtyVal}` : ""}
-                      </div>
-                      <div style={{ fontFamily: "ui-monospace, monospace" }}>医保码：{insurCodeVal || "—"}</div>
+                      <div>单价/数量：{unitPriceVal ? `¥${fmtMoney(unitPriceVal)}` : "—"}{qtyVal ? ` × ${qtyVal}` : ""}</div>
                       <div style={{ fontFamily: "ui-monospace, monospace" }}>医嘱号：{orderNoVal || "—"}</div>
+                      <div style={{ fontFamily: "ui-monospace, monospace" }}>医保码：{insurCodeVal || "—"}</div>
                       <div>开单医生：{operNameVal || "—"}</div>
                       <div className="tabular">拦截时间：{formatLocalDateTime(f.created_at, { empty: "-" })}</div>
                       <div style={{ fontFamily: "ui-monospace, monospace" }}>流水号：{f.busi_no || "—"}</div>
@@ -1112,7 +1075,9 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                   </div>
                 );
               })()}
-              {fullInterceptionReason && (
+
+              {/* ① Unified Hit Conclusion Card (Eliminates 4x Repetition) */}
+              {(fullInterceptionReason || amtBasis?.detailText) && (
                 <div
                   style={{
                     padding: "11px 12px",
@@ -1122,168 +1087,288 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                       : traceSummary?.tone === "warn"
                         ? "#fffbeb"
                         : "#fef2f2",
-                    border: `1.5px solid ${
+                    border: `1px solid ${
                       f?.is_written_off
                         ? "#a7f3d0"
                         : traceSummary?.tone === "warn"
                           ? "#fde68a"
                           : "#fecaca"
                     }`,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
                   }}
                 >
-                  <div
-                    style={{
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                      color: f?.is_written_off
-                        ? "#047857"
-                        : traceSummary?.tone === "warn"
-                          ? "#b45309"
-                          : "#b91c1c",
-                      marginBottom: 4,
-                    }}
-                  >
-                    {f?.is_written_off
-                      ? f.writeoff_reason === "his_refund"
-                        ? "HIS退费自动销帐（原拦截原因）"
-                        : f.writeoff_reason === "reaudit_cleared"
-                          ? "重审已消除（原拦截原因）"
-                          : f.writeoff_reason === "superseded_by_pre_discharge"
-                            ? "预出院覆审核销（原拦截原因）"
-                            : "已核销说明（原拦截原因）"
-                      : "具体拦截原因"}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: f?.is_written_off
+                          ? "#047857"
+                          : traceSummary?.tone === "warn"
+                            ? "#b45309"
+                            : "#b91c1c",
+                      }}
+                    >
+                      {f?.is_written_off
+                        ? f.writeoff_reason === "his_refund"
+                          ? "HIS退费自动销帐（原命中原因）"
+                          : f.writeoff_reason === "reaudit_cleared"
+                            ? "重审已消除（原命中原因）"
+                            : f.writeoff_reason === "superseded_by_pre_discharge"
+                              ? "预出院覆审核销（原命中原因）"
+                              : "已核销说明（原命中原因）"
+                        : "命中结论"}
+                    </span>
+                    {f?.hit_count && f.hit_count > 1 && (
+                      <span className="pill pill-blue tabular" style={{ fontSize: 10.5 }}>
+                        聚合 ×{f.hit_count} 笔
+                      </span>
+                    )}
                   </div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 600,
-                      lineHeight: 1.55,
-                      color: f?.is_written_off
-                        ? "#065f46"
-                        : traceSummary?.tone === "warn"
-                          ? "#92400e"
-                          : "#7f1d1d",
-                      wordBreak: "break-word",
-                      whiteSpace: "pre-wrap",
-                    }}
-                  >
-                    {fullInterceptionReason}
-                  </div>
-                </div>
-              )}
-
-              <div
-                style={{
-                  padding: 11,
-                  borderRadius: 10,
-                  background: "#f8fafc",
-                  border: "1px solid var(--border)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div>
-                  <span style={{ color: "var(--text-muted)" }}>
-                    {f?.rule_code ? "违反规则：" : legacyWordId ? "涉及条件词条：" : "违反规则："}
-                  </span>
-                  {f?.rule_code ? (
-                    <>
-                      <strong>{f.rule_code}</strong> {f.rule_name || ""}
-                    </>
-                  ) : legacyWordId ? (
-                    <span>{legacyWordId}</span>
-                  ) : (
-                    <span>{f?.rule_memo || "规则预警"}</span>
+                  {fullInterceptionReason && (
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        lineHeight: 1.55,
+                        color: f?.is_written_off
+                          ? "#065f46"
+                          : traceSummary?.tone === "warn"
+                            ? "#78350f"
+                            : "#7f1d1d",
+                        wordBreak: "break-word",
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {fullInterceptionReason}
+                    </div>
+                  )}
+                  {amtBasis?.detailText && (
+                    <div
+                      style={{
+                        paddingTop: fullInterceptionReason ? 7 : 0,
+                        borderTop: fullInterceptionReason ? "1px solid rgba(148, 163, 184, 0.28)" : "none",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 12,
+                      }}
+                    >
+                      <span style={{ color: "#475569", flexShrink: 0 }}>金额依据</span>
+                      <span className="tabular" style={{ fontWeight: 700, color: "#0F172A", textAlign: "right" }}>
+                        {amtBasis.detailText}
+                      </span>
+                    </div>
                   )}
                 </div>
-                {f?.rule_memo &&
-                  f.rule_memo.trim() !== fullInterceptionReason.trim() &&
-                  f.rule_memo.trim() !== (f.rule_name || "").trim() && (
-                  <div>
-                    <span style={{ color: "var(--text-muted)" }}>规则说明：</span>
-                    <span>{f.rule_memo}</span>
-                  </div>
-                )}
-                {amtBasis?.detailText && (
-                  <div>
-                    <span style={{ color: "var(--text-muted)" }}>金额计算依据：</span>
-                    <span className="tabular" style={{ fontWeight: 600, color: "#0f172a" }}>
-                      {amtBasis.detailText}
-                    </span>
-                  </div>
-                )}
-                {f?.hit_count && f.hit_count > 1 && (
-                  <div>
-                    <span style={{ color: "var(--text-muted)" }}>聚合笔数：</span>
-                    <strong className="tabular">×{f.hit_count} 笔</strong>
-                  </div>
-                )}
-              </div>
+              )}
 
-              {f?.rule_formula && (
-                <div
-                  style={{
-                    padding: "9px 11px",
-                    borderRadius: 8,
-                    background: "#f5f3ff",
-                    border: "1px solid #ddd6fe",
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ fontWeight: 700, color: "#6d28d9", marginBottom: 4 }}>中文规则公式</div>
-                  <code style={{ fontFamily: "monospace", color: "#4c1d95", lineHeight: 1.5, wordBreak: "break-word" }}>
-                    {f.rule_formula}
-                  </code>
+              {/* ② Structured Rule Definition Detail Card (self-hydrating + visual Chinese logic tree) */}
+              {f && (
+                <RuleDefinitionCard
+                  finding={f}
+                  fullInterceptionReason={fullInterceptionReason}
+                  failedTraceKeys={failedTraceKeys}
+                  defaultExpanded
+                  onOpenRule={onOpenRule}
+                />
+              )}
+
+              {/* ③ EvalTrace Checklist — hidden automatically when empty */}
+              {(traceSummary?.checks || []).length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontWeight: 700, color: "var(--text-main)", fontSize: 12.5 }}>
+                    逐项条件核验清单
+                  </div>
+                  <EvalTraceChecklist checks={traceSummary!.checks} />
                 </div>
               )}
 
-              {f?.insur_memo && (
+              {/* ④ Compact Single-Line Policy Reference Bar (Opens real WikiCitationDrawer) */}
+              {wikiEnabled && (linkedWikiPageId || f?.rule_code || f?.insur_memo) && (
                 <div
                   style={{
-                    padding: "9px 11px",
-                    borderRadius: 8,
-                    background: "#eff6ff",
-                    border: "1px solid #bfdbfe",
-                    fontSize: 12,
+                    border: "1px solid var(--border)",
+                    borderRadius: 10,
+                    overflow: "hidden",
+                    background: "#FFFFFF",
                   }}
                 >
-                  <div style={{ fontWeight: 700, color: "#1d4ed8", marginBottom: 4 }}>物价项目内涵 / 医保说明</div>
-                  <div style={{ color: "#1e3a8a", lineHeight: 1.55, whiteSpace: "pre-wrap" }}>
-                    {f.insur_memo}
+                  <div
+                    style={{
+                      padding: "9px 11px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                      {firstWikiPolicy?.authority_level ? (
+                        <span className="pill pill-green" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                          L{firstWikiPolicy.authority_level}
+                        </span>
+                      ) : (
+                        <BookOpen size={13} color="#059669" style={{ flexShrink: 0 }} />
+                      )}
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 12,
+                          color: "#0F172A",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                        title={firstWikiPolicy?.title || "关联政策条款与物价内涵"}
+                      >
+                        {firstWikiPolicy?.title || "关联政策条款与物价内涵"}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                      {(firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint || f?.insur_memo) && (
+                        <button
+                          type="button"
+                          onClick={() => setPolicyExpanded((v) => !v)}
+                          style={{
+                            border: 0,
+                            background: "transparent",
+                            color: "#64748B",
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            padding: 0,
+                          }}
+                        >
+                          {policyExpanded ? "收起▴" : "详情▾"}
+                        </button>
+                      )}
+                      {(linkedWikiPageId || f?.rule_code) && (
+                        <button
+                          type="button"
+                          onClick={() => setWikiReaderOpen(true)}
+                          style={{
+                            border: 0,
+                            background: "transparent",
+                            color: "#059669",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            padding: 0,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          原文 →
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {policyExpanded && (
+                    <div
+                      style={{
+                        padding: "9px 11px",
+                        borderTop: "1px solid #F1F5F9",
+                        background: "#F8FAFC",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        fontSize: 12,
+                        color: "#334155",
+                        lineHeight: 1.55,
+                      }}
+                    >
+                      {(firstWikiPolicy?.summary || firstWikiPolicy?.evidence_hint) && (
+                        <div>{firstWikiPolicy.summary || firstWikiPolicy.evidence_hint}</div>
+                      )}
+                      {f?.insur_memo && (
+                        <div style={{ whiteSpace: "pre-wrap" }}>
+                          <strong style={{ color: "#1D4ED8" }}>物价内涵：</strong>
+                          {f.insur_memo}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
-              <div style={{ fontWeight: 700, color: "var(--text-main)" }}>中文条件核验清单</div>
-              <EvalTraceChecklist checks={traceSummary?.checks || []} />
+              {/* ⑤ Doctor-only inline shortcut to Tab 3 AI Appeal Draft */}
+              {role === "doctor" && f && !f.is_written_off && aiEnabled && (
+                <div
+                  style={{
+                    padding: "9px 11px",
+                    borderRadius: 9,
+                    background: "#FFFBEB",
+                    border: "1px solid #FDE68A",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 12,
+                  }}
+                >
+                  <span style={{ color: "#92400E" }}>可在「申诉与特批」内基于病历 AI 起草申诉要点</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ background: "#D97706", borderColor: "#D97706", color: "#FFFFFF", flexShrink: 0 }}
+                    onClick={() => onTabChange("insur")}
+                  >
+                    去申诉 →
+                  </button>
+                </div>
+              )}
 
-              {f?.eval_trace && Object.keys(f.eval_trace).length > 0 && (
+              {/* ⑥ Collapsed Technical Diagnostics */}
+              {((f?.rule_formula) || (f?.eval_trace && Object.keys(f.eval_trace).length > 0)) && (
                 <details
                   style={{
-                    marginTop: 4,
-                    padding: 10,
+                    padding: "8px 10px",
                     borderRadius: 8,
                     background: "#f8fafc",
                     border: "1px solid var(--border)",
                   }}
                 >
-                  <summary style={{ cursor: "pointer", fontWeight: 600, color: "var(--text-sub)" }}>
-                    查看原始 eval_trace AST 结构
+                  <summary style={{ cursor: "pointer", fontWeight: 600, color: "var(--text-sub)", fontSize: 12 }}>
+                    技术诊断（中文规则公式 / 原始 eval_trace AST）
                   </summary>
-                  <pre
-                    style={{
-                      marginTop: 8,
-                      fontSize: 11.5,
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                      color: "#334155",
-                      maxHeight: 260,
-                      overflowY: "auto",
-                    }}
-                  >
-                    {JSON.stringify(f.eval_trace, null, 2)}
-                  </pre>
+                  {f?.rule_formula && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: "7px 9px",
+                        borderRadius: 6,
+                        background: "#FFFFFF",
+                        border: "1px solid #E2E8F0",
+                        fontFamily: "ui-monospace, monospace",
+                        fontSize: 11.5,
+                        color: "#4C1D95",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {f.rule_formula}
+                    </div>
+                  )}
+                  {f?.eval_trace && Object.keys(f.eval_trace).length > 0 && (
+                    <pre
+                      style={{
+                        marginTop: 8,
+                        fontSize: 11.5,
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        color: "#334155",
+                        maxHeight: 240,
+                        overflowY: "auto",
+                      }}
+                    >
+                      {JSON.stringify(f.eval_trace, null, 2)}
+                    </pre>
+                  )}
                 </details>
               )}
             </>
@@ -1437,15 +1522,49 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                 ))
               )}
 
-              <div style={{ fontWeight: 700, marginTop: 8 }}>
-                电子病历文书原文（{emrDocs.length} 份 · EMR）
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+                <div style={{ fontWeight: 700 }}>电子病历文书（{emrDocs.length} 份）</div>
+                {emrDocs.length > 0 && (
+                  <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                    <Search size={12} color="#94A3B8" style={{ position: "absolute", left: 7, pointerEvents: "none" }} />
+                    <input
+                      type="text"
+                      value={emrQuery}
+                      onChange={(e) => setEmrQuery(e.target.value)}
+                      placeholder="筛选关键词..."
+                      style={{
+                        width: 150,
+                        height: 26,
+                        padding: "0 8px 0 24px",
+                        borderRadius: 6,
+                        border: "1px solid var(--border)",
+                        fontSize: 11.5,
+                        background: "#FFFFFF",
+                        color: "#0F172A",
+                      }}
+                    />
+                  </div>
+                )}
               </div>
               {emrDocs.length === 0 ? (
                 <div style={{ padding: 10, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)" }}>
                   暂无已同步的电子病历文书
                 </div>
-              ) : (
-                emrDocs.map((doc) => {
+              ) : (() => {
+                const q = emrQuery.trim().toLowerCase();
+                const filteredDocs = q
+                  ? emrDocs.filter((d) =>
+                      `${d.doc_title || ""} ${d.doc_type || ""} ${d.content_text || ""}`.toLowerCase().includes(q)
+                    )
+                  : emrDocs;
+                if (filteredDocs.length === 0) {
+                  return (
+                    <div style={{ padding: 10, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)" }}>
+                      未找到包含“{emrQuery.trim()}”的病历文书
+                    </div>
+                  );
+                }
+                return filteredDocs.map((doc) => {
                   const text = doc.content_text || "";
                   const isLong = text.length > 260;
                   const expanded = Boolean(expandedDocIds[doc.id]);
@@ -1517,116 +1636,17 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                       )}
                     </div>
                   );
-                })
-              )}
-            </>
-          )}
+                });
+              })()}
 
-          {tab === "insur" && (
-            <>
-              {f && isIface ? (
+              {/* Migrated billing & pre-order history tables (merged into Tab 2 病历与费用) */}
+              {f && !isIface && (
                 <>
-                  <div style={{ fontWeight: 700 }}>整案费用与门禁概览</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    {[
-                      { label: "整案总费用", val: `¥${fmtMoney(wb!.budget?.total_amount ?? wb!.encounter.total_amount)}` },
-                      { label: "医保范围金额", val: `¥${fmtMoney(wb!.budget?.insur_scope_amount ?? "0")}` },
-                      { label: "自费金额", val: `¥${fmtMoney(wb!.budget?.self_pay_amount ?? "0")}` },
-                      {
-                        label: "未核销硬拦截",
-                        val: `${wb!.summary?.blocking_count ?? 0} 项`,
-                        color: (wb!.summary?.blocking_count ?? 0) > 0 ? "#DC2626" : "#059669",
-                      },
-                      {
-                        label: "事前拦截待处理",
-                        val: `${wb!.summary?.pre_order_open_count ?? 0} 条`,
-                        color: (wb!.summary?.pre_order_open_count ?? 0) > 0 ? "#6D28D9" : "#059669",
-                      },
-                      {
-                        label: "自费告知未签",
-                        val: `${wb!.self_pay_comparison?.unsigned_count ?? 0} 项`,
-                        color: (wb!.self_pay_comparison?.unsigned_count ?? 0) > 0 ? "#B45309" : "#059669",
-                      },
-                    ].map((cell) => (
-                      <div
-                        key={cell.label}
-                        style={{
-                          padding: 9,
-                          borderRadius: 8,
-                          background: "#f8fafc",
-                          border: "1px solid var(--border)",
-                        }}
-                      >
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{cell.label}</div>
-                        <div className="tabular" style={{ fontWeight: 700, marginTop: 2, color: cell.color || "#0F172A" }}>
-                          {cell.val}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : f && (
-                <>
-                  <div style={{ fontWeight: 700 }}>医保费用拆解</div>
-                  {amtBasis?.detailText && (
-                    <div
-                      style={{
-                        padding: "9px 11px",
-                        borderRadius: 8,
-                        background: "#eef2ff",
-                        border: "1px solid #c7d2fe",
-                        color: "#312e81",
-                        fontSize: 12,
-                        lineHeight: 1.5,
-                      }}
-                    >
-                      <strong>金额计算依据：</strong>
-                      <span className="tabular">{amtBasis.detailText}</span>
-                    </div>
-                  )}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    {[
-                      { label: "医保编码", val: f.insur_code || "-" },
-                      { label: "支付标记", val: f.is_refunded ? "HIS已销帐" : f.is_self_pay ? "自费支付" : "医保支付" },
-                      {
-                        label: f.scene === "pre_order" ? "拦截时单价 / 数量" : "单价 / 数量",
-                        val: `¥${fmtUnitPrice(amtBasis?.unitPrice ?? f.unit_price)} × ${
-                          amtBasis?.totalQty ? fmtQty(amtBasis.totalQty) : fmtQty(f.qty)
-                        }${
-                          f.scene === "pre_order"
-                            ? f.hit_count && f.hit_count > 1
-                              ? `（共${f.hit_count}次）`
-                              : ""
-                            : amtBasis && amtBasis.lineCount > 1
-                              ? `（${amtBasis.lineCount}笔）`
-                              : ""
-                        }`,
-                      },
-                      { label: "最高限价", val: f.limit_price ? `¥${fmtMoney(f.limit_price)}` : "-" },
-                      { label: "违规金额", val: `¥${fmtMoney(f.violation_amount)}` },
-                      { label: "建议扣减", val: `¥${fmtMoney(f.deduct_amount)}` },
-                    ].map((cell) => (
-                      <div
-                        key={cell.label}
-                        style={{
-                          padding: 9,
-                          borderRadius: 8,
-                          background: "#f8fafc",
-                          border: "1px solid var(--border)",
-                        }}
-                      >
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{cell.label}</div>
-                        <div className="tabular" style={{ fontWeight: 700, marginTop: 2 }}>
-                          {cell.val}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
                   {f.scene === "pre_order" && f.his_latest && (
                     <div
                       style={{
-                        marginTop: 2,
-                        padding: "6px 10px",
+                        marginTop: 4,
+                        padding: "7px 10px",
                         borderRadius: 7,
                         border: "1px solid #e2e8f0",
                         background:
@@ -1674,7 +1694,6 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                             key: String(sf.id),
                             createdAt: sf.created_at,
                             busiNo: sf.busi_no,
-                            orderNo: sf.order_no ?? null,
                             qty: sf.qty,
                             unitPrice: sf.unit_price,
                             amount: sf.violation_amount,
@@ -1687,7 +1706,6 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                               key: String(f.id),
                               createdAt: f.created_at ?? null,
                               busiNo: f.busi_no ?? null,
-                              orderNo: f.order_no ?? null,
                               qty: amtBasis?.totalQty ?? f.qty ?? null,
                               unitPrice: amtBasis?.unitPrice ?? f.unit_price ?? null,
                               amount: f.violation_amount,
@@ -1696,12 +1714,11 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                               statusLabel: f.is_written_off ? f.handle_method_label || "已核销" : "待处理",
                             },
                           ];
-                    const poTotalAmt = poRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
                     const poOpenAmt = poRows
                       .filter((r) => !r.isWrittenOff)
                       .reduce((s, r) => s + (Number(r.amount) || 0), 0);
                     return (
-                      <div style={{ border: "1px solid #ddd6fe", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
+                      <div style={{ border: "1px solid #ddd6fe", borderRadius: 8, overflow: "hidden", background: "#fff", marginTop: 4 }}>
                         <div
                           style={{
                             padding: "7px 10px",
@@ -1714,108 +1731,39 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                         >
                           事前开单拦截明细（共 {poRows.length} 次）
                         </div>
-                        <div style={{ maxHeight: 240, overflowY: "auto" }}>
+                        <div style={{ maxHeight: 220, overflowY: "auto" }}>
                           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
                             <thead>
-                              <tr style={{ background: "#faf5ff", color: "#64748b", borderBottom: "1px solid #e9d5ff", position: "sticky", top: 0 }}>
-                                <th style={{ padding: "5px 8px", textAlign: "left", fontWeight: 600 }}>拦截时间 / 流水</th>
-                                <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>拦截时（数量×单价）</th>
+                              <tr style={{ background: "#faf5ff", color: "#64748b", borderBottom: "1px solid #e9d5ff" }}>
+                                <th style={{ padding: "5px 8px", textAlign: "left", fontWeight: 600 }}>拦截时间</th>
+                                <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>拦截时</th>
                                 <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>HIS最新</th>
                                 <th style={{ padding: "5px 8px", textAlign: "center", fontWeight: 600 }}>状态</th>
                               </tr>
                             </thead>
                             <tbody>
-                              {poRows.map((pr) => {
-                                const hl = pr.hisLatest;
-                                return (
-                                  <tr key={pr.key} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                                    <td style={{ padding: "5px 8px", color: "#334155" }}>
-                                      <div className="tabular">{formatLocalDateTime(pr.createdAt, { empty: "-" })}</div>
-                                      {pr.busiNo && (
-                                        <div style={{ fontSize: 10.5, color: "#64748b", fontFamily: "ui-monospace, monospace" }}>
-                                          {pr.busiNo}
-                                        </div>
-                                      )}
-                                    </td>
-                                    <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap", color: "#64748b" }}>
-                                      <div>
-                                        {pr.qty && pr.unitPrice
-                                          ? `${fmtQty(pr.qty)} × ¥${fmtUnitPrice(pr.unitPrice)}`
-                                          : pr.qty
-                                            ? `${fmtQty(pr.qty)}`
-                                            : "-"}
-                                      </div>
-                                      <div style={{ fontSize: 10.5, color: "#94a3b8" }}>¥{fmtMoney(pr.amount)}</div>
-                                    </td>
-                                    <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
-                                      {!hl ? (
-                                        <span style={{ color: "#94a3b8" }}>-</span>
-                                      ) : hl.status === "removed" ? (
-                                        <span className="pill pill-green" style={{ fontSize: 10 }}>
-                                          已移除/退费
-                                        </span>
-                                      ) : hl.status === "self_pay" ? (
-                                        <div style={{ color: "#6d28d9", fontWeight: 600 }}>
-                                          {hl.unit_price
-                                            ? `${fmtQty(hl.qty)} × ¥${fmtUnitPrice(hl.unit_price)}`
-                                            : fmtQty(hl.qty)}
-                                          <span
-                                            style={{
-                                              marginLeft: 4,
-                                              fontSize: 9.5,
-                                              padding: "0 4px",
-                                              borderRadius: 4,
-                                              background: "#ede9fe",
-                                              color: "#5b21b6",
-                                            }}
-                                          >
-                                            自费
-                                          </span>
-                                        </div>
-                                      ) : hl.status === "updated" ? (
-                                        <div style={{ color: "#1d4ed8", fontWeight: 700 }}>
-                                          <div>
-                                            {hl.unit_price
-                                              ? `${fmtQty(hl.qty)} × ¥${fmtUnitPrice(hl.unit_price)}`
-                                              : fmtQty(hl.qty)}
-                                          </div>
-                                          {hl.amount != null && (
-                                            <div style={{ fontSize: 10.5 }}>¥{fmtMoney(hl.amount)}</div>
-                                          )}
-                                        </div>
-                                      ) : (
-                                        <div style={{ color: "#64748b" }}>
-                                          {hl.unit_price
-                                            ? `${fmtQty(hl.qty)} × ¥${fmtUnitPrice(hl.unit_price)}`
-                                            : fmtQty(hl.qty)}
-                                        </div>
-                                      )}
-                                    </td>
-                                    <td style={{ padding: "5px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
-                                      <span className={`pill ${pr.isWrittenOff ? "pill-green" : "pill-amber"}`} style={{ fontSize: 10 }}>
-                                        {pr.statusLabel}
-                                      </span>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
+                              {poRows.map((pr) => (
+                                <tr key={pr.key} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                  <td style={{ padding: "5px 8px", color: "#334155" }} className="tabular">
+                                    {formatLocalDateTime(pr.createdAt, { empty: "-" })}
+                                  </td>
+                                  <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap", color: "#64748b" }}>
+                                    {pr.qty && pr.unitPrice ? `${fmtQty(pr.qty)} × ¥${fmtUnitPrice(pr.unitPrice)}` : pr.qty ? fmtQty(pr.qty) : "-"}
+                                  </td>
+                                  <td className="tabular" style={{ padding: "5px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
+                                    {!pr.hisLatest ? "-" : pr.hisLatest.status === "removed" ? "已移除" : fmtQty(pr.hisLatest.qty)}
+                                  </td>
+                                  <td style={{ padding: "5px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
+                                    <span className={`pill ${pr.isWrittenOff ? "pill-green" : "pill-amber"}`} style={{ fontSize: 10 }}>
+                                      {pr.statusLabel}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
                             </tbody>
                             <tfoot>
                               <tr style={{ background: "#faf5ff", borderTop: "1px solid #ddd6fe", fontSize: 11.5 }}>
-                                <td colSpan={2} style={{ padding: "6px 8px", color: "#475569", fontWeight: 600 }}>
-                                  历史拦截快照累计：<span className="tabular">¥{fmtMoney(poTotalAmt)}</span>
-                                </td>
-                                <td
-                                  colSpan={2}
-                                  className="tabular"
-                                  style={{
-                                    padding: "6px 8px",
-                                    textAlign: "right",
-                                    fontWeight: 700,
-                                    color: poOpenAmt > 0 ? "#b91c1c" : "#15803d",
-                                    whiteSpace: "nowrap",
-                                  }}
-                                >
+                                <td colSpan={4} style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: poOpenAmt > 0 ? "#b91c1c" : "#15803d" }}>
                                   {poOpenAmt > 0 ? `当前待处理：¥${fmtMoney(poOpenAmt)}` : "当前待处理：¥0.00（已清零）"}
                                 </td>
                               </tr>
@@ -1826,7 +1774,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     );
                   })()}
                   {amtBasis && amtBasis.matchedCharges.length > 0 && (
-                    <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
+                    <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "#fff", marginTop: 4 }}>
                       <div
                         style={{
                           padding: "7px 10px",
@@ -1835,16 +1783,21 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                           fontSize: 12,
                           fontWeight: 700,
                           color: "#334155",
+                          display: "flex",
+                          justifyContent: "space-between",
                         }}
                       >
-                        {f.scene === "pre_order"
-                          ? `HIS 已入账同类收费明细（共 ${amtBasis.matchedCharges.length} 笔）`
-                          : `本项目计费明细（共 ${amtBasis.matchedCharges.length} 笔）`}
+                        <span>
+                          {f.scene === "pre_order" ? "HIS 已入账同类收费明细" : "本项目计费明细"}
+                        </span>
+                        <span className="tabular" style={{ color: "#64748B", fontWeight: 500 }}>
+                          共 {amtBasis.matchedCharges.length} 笔
+                        </span>
                       </div>
                       <div style={{ maxHeight: 220, overflowY: "auto" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
                           <thead>
-                            <tr style={{ background: "#f8fafc", color: "#64748b", borderBottom: "1px solid #e2e8f0", position: "sticky", top: 0 }}>
+                            <tr style={{ background: "#f8fafc", color: "#64748b", borderBottom: "1px solid #e2e8f0" }}>
                               <th style={{ padding: "5px 8px", textAlign: "left", fontWeight: 600 }}>记账时间</th>
                               <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>数量</th>
                               <th style={{ padding: "5px 8px", textAlign: "right", fontWeight: 600 }}>单价</th>
@@ -1892,65 +1845,71 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                   )}
                 </>
               )}
+            </>
+          )}
 
-              <div style={{ fontWeight: 700, marginTop: 4 }}>
-                特批备案记录（{wb!.special_approvals.length}）
-              </div>
-              {wb!.special_approvals.length === 0 ? (
-                <div style={{ padding: 10, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)" }}>
-                  暂无特批备案记录
-                </div>
-              ) : (
-                wb!.special_approvals.map((sp) => {
-                  const isRevoked = sp.status === "revoked";
-                  return (
-                    <div
-                      key={sp.id}
-                      style={{
-                        padding: 10,
-                        borderRadius: 8,
-                        background: isRevoked ? "#f1f5f9" : "#ecfdf5",
-                        border: `1px solid ${isRevoked ? "var(--border)" : "#a7f3d0"}`,
-                        opacity: isRevoked ? 0.72 : 1,
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                        <strong>{SPECIAL_TYPE_LABEL[sp.approval_type] || sp.approval_type}</strong>
-                        {isRevoked ? (
-                          <span className="pill" style={{ fontSize: 11 }}>
-                            已撤消
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            style={{ padding: "2px 7px", fontSize: 11.5 }}
-                            onClick={() => onRevokeSpecial(sp.id)}
-                          >
-                            <RotateCcw size={11} /> 撤消
-                          </button>
-                        )}
-                      </div>
-                      <div style={{ marginTop: 4, color: "#334155" }}>{sp.reason_text}</div>
-                      {sp.item_or_diag_code && (
-                        <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
-                          关联码：{sp.item_or_diag_code}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-
+          {tab === "insur" && (
+            <>
+              {/* ① Communication Trail (AI Draft button ONLY for Doctor inside Tab 3) */}
               {f && (
-                <>
-                  <div style={{ fontWeight: 700, marginTop: 4 }}>当前疑点沟通留痕</div>
+                <div
+                  style={{
+                    padding: 11,
+                    borderRadius: 10,
+                    background: "#F8FAFC",
+                    border: "1px solid var(--border)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <strong style={{ fontSize: 12.5, color: "#0F172A" }}>沟通与裁决留痕</strong>
+                    {role === "doctor" && !f.is_written_off && aiEnabled ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onTriggerAiAppeal) onTriggerAiAppeal(f);
+                          else onAction(f, "appeal");
+                        }}
+                        style={{
+                          border: 0,
+                          borderRadius: 6,
+                          background: "#D97706",
+                          color: "#FFFFFF",
+                          padding: "4px 9px",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                        }}
+                      >
+                        <Sparkles size={12} /> AI 起草申诉要点
+                      </button>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          padding: "1px 7px",
+                          borderRadius: 999,
+                          border: "1px solid #CBD5E1",
+                          background: "#FFFFFF",
+                          color: "#64748B",
+                          fontWeight: 600,
+                        }}
+                      >
+                        {role === "auditor" ? "医保复核端" : "医生端"}
+                      </span>
+                    )}
+                  </div>
                   <div
                     style={{
-                      padding: 10,
+                      padding: 9,
                       borderRadius: 8,
-                      background: "#f8fafc",
-                      border: "1px solid var(--border)",
+                      background: "#FFFFFF",
+                      border: "1px solid #E2E8F0",
                       display: "flex",
                       flexDirection: "column",
                       gap: 5,
@@ -1965,8 +1924,23 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                       {f.appeal?.auditor_comment || "暂无"}
                     </div>
                   </div>
+                </div>
+              )}
 
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 6 }}>
+              {/* ② Appeal Attachments (Promoted above the fold!) */}
+              {f && (
+                <div
+                  style={{
+                    padding: 11,
+                    borderRadius: 10,
+                    background: "#FFFFFF",
+                    border: "1px solid var(--border)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                     <div style={{ fontWeight: 700 }}>申诉佐证附件（{attachments.length}）</div>
                     {onUploadAttachment && (
                       <label
@@ -1990,11 +1964,11 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     )}
                   </div>
                   {attachmentsLoading ? (
-                    <div style={{ padding: 10, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)", fontSize: 12 }}>
+                    <div style={{ padding: 9, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)", fontSize: 12 }}>
                       正在加载附件列表...
                     </div>
                   ) : attachments.length === 0 ? (
-                    <div style={{ padding: 10, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)", fontSize: 12 }}>
+                    <div style={{ padding: 9, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)", fontSize: 12 }}>
                       暂无佐证附件，可上传检验单、会诊记录或患者签字告知书（JPG/PNG/WEBP/PDF，≤10MB）。
                     </div>
                   ) : (
@@ -2049,13 +2023,94 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                       ))}
                     </div>
                   )}
-                </>
+                </div>
               )}
+
+              {/* ③ Special Approvals */}
+              <div
+                style={{
+                  padding: 11,
+                  borderRadius: 10,
+                  background: "#FFFFFF",
+                  border: "1px solid var(--border)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <div style={{ fontWeight: 700 }}>
+                    特批备案记录（{wb!.special_approvals.length}）
+                  </div>
+                  {onOpenSpecialModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenSpecialModal}
+                      style={{
+                        border: 0,
+                        background: "transparent",
+                        color: "#2563EB",
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      + 登记特批
+                    </button>
+                  )}
+                </div>
+                {wb!.special_approvals.length === 0 ? (
+                  <div style={{ padding: 9, borderRadius: 8, background: "#f8fafc", color: "var(--text-muted)", fontSize: 12 }}>
+                    该患者当前暂无特批备案记录
+                  </div>
+                ) : (
+                  wb!.special_approvals.map((sp) => {
+                    const isRevoked = sp.status === "revoked";
+                    return (
+                      <div
+                        key={sp.id}
+                        style={{
+                          padding: 10,
+                          borderRadius: 8,
+                          background: isRevoked ? "#f1f5f9" : "#ecfdf5",
+                          border: `1px solid ${isRevoked ? "var(--border)" : "#a7f3d0"}`,
+                          opacity: isRevoked ? 0.72 : 1,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                          <strong>{SPECIAL_TYPE_LABEL[sp.approval_type] || sp.approval_type}</strong>
+                          {isRevoked ? (
+                            <span className="pill" style={{ fontSize: 11 }}>
+                              已撤消
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: "2px 7px", fontSize: 11.5 }}
+                              onClick={() => onRevokeSpecial(sp.id)}
+                            >
+                              <RotateCcw size={11} /> 撤消
+                            </button>
+                          )}
+                        </div>
+                        <div style={{ marginTop: 4, color: "#334155" }}>{sp.reason_text}</div>
+                        {sp.item_or_diag_code && (
+                          <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+                            关联码：{sp.item_or_diag_code}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </>
           )}
         </div>
 
-        {/* Footer Actions */}
+        {/* Clean Single-Row Unified Footer Actions (Shared FindingActionButtons) */}
         {f && (
           <div
             style={{
@@ -2072,175 +2127,62 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
             <strong className="tabular" style={{ fontSize: 14 }}>
               违规 ¥{fmtMoney(f.violation_amount)}
             </strong>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {f.scene === "pre_order" ? (
-                <>
-                  {!f.is_written_off && onPreOrderReverify && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={Boolean(busy)}
-                      onClick={() => onPreOrderReverify(f)}
-                    >
-                      {busy.startsWith("po_reverify:") ? "重验中..." : "从HIS重验"}
-                    </button>
-                  )}
-                  {!f.is_written_off && role === "auditor" && onPreOrderManualPass && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      style={{ background: "#059669", borderColor: "#059669" }}
-                      disabled={Boolean(busy)}
-                      onClick={() => onPreOrderManualPass(f)}
-                    >
-                      登记通过
-                    </button>
-                  )}
-                  {f.is_written_off &&
-                    (f.writeoff_reason === "pre_order_manual_pass" || f.writeoff_reason === "pre_order_manual_self_pay") &&
-                    role === "auditor" &&
-                    onPreOrderRevokePass && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={Boolean(busy)}
-                      onClick={() => onPreOrderRevokePass(f)}
-                    >
-                      <RotateCcw size={12} /> 撤消通过
-                    </button>
-                  )}
-                </>
-              ) : (
-                <>
-              {!f.is_written_off && role === "auditor" && (
-                <>
-                  {!isIface && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ color: "#d97706", borderColor: "#fde68a" }}
-                      disabled={Boolean(busy)}
-                      onClick={() => onAction(f, "self_pay")}
-                    >
-                      转自费
-                    </button>
-                  )}
-                  {(apStatus === "appealing" || apStatus === "dept_approved") && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ color: "#dc2626", borderColor: "#fecaca" }}
-                      disabled={Boolean(busy)}
-                      onClick={() => onAction(f, "reject")}
-                    >
-                      驳回
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={Boolean(busy)}
-                    onClick={() => onAction(f, isApplyInsur ? "to_insur" : "approve")}
-                  >
-                    {isApplyInsur ? "同意转医保" : "通过"}
-                  </button>
-                </>
-              )}
-              {!f.is_written_off && role === "doctor" && !isIface && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ color: "#d97706", borderColor: "#fde68a" }}
-                    disabled={Boolean(busy)}
-                    onClick={() => onAction(f, "self_pay")}
-                  >
-                    转自费
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={Boolean(busy)}
-                    onClick={() => onAction(f, f.is_self_pay ? "apply_insur" : "appeal")}
-                  >
-                    {f.is_self_pay ? "自费转医保" : "报指征申诉"}
-                  </button>
-                </>
-              )}
-              {!f.is_written_off && canDeptReview && apStatus === "appealing" && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ color: "#0f766e", borderColor: "#99f6e4", background: "#f0fdfa" }}
-                  disabled={Boolean(busy)}
-                  onClick={() => onAction(f, "dept_approve")}
-                >
-                  科审初核
-                </button>
-              )}
-              {f.is_written_off && apStatus === "doctor_self_pay" && role === "auditor" && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
-                  disabled={Boolean(busy)}
-                  onClick={() => onAction(f, "to_insur")}
-                >
-                  重新转医保
-                </button>
-              )}
-              {f.is_written_off && apStatus === "doctor_self_pay" && role === "doctor" && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
-                  disabled={Boolean(busy)}
-                  onClick={() => onAction(f, "apply_insur")}
-                >
-                  申请转医保
-                </button>
-              )}
-              {(f.is_written_off || apStatus === "rejected" || apStatus === "appealing" || apStatus === "dept_approved") && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={Boolean(busy)}
-                  onClick={() => onAction(f, "revoke")}
-                >
-                  <RotateCcw size={12} /> 撤消
-                </button>
-              )}
-                </>
-              )}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <FindingActionButtons
+                finding={f}
+                role={role}
+                canDeptReview={canDeptReview}
+                busy={busy}
+                variant="drawer"
+                onAction={onAction}
+                onVerifyFinding={onVerifyFinding}
+                onPreOrderReverify={onPreOrderReverify}
+                onPreOrderManualPass={onPreOrderManualPass}
+                onPreOrderRevokePass={onPreOrderRevokePass}
+              />
             </div>
-          </div>
-        )}
-        {docked && onOpenModuleHub && (
-          <div style={{ padding: "8px 14px", borderTop: "1px solid #EEF2F6", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: "#64748B", background: "#FAFBFD" }}>
-            <span>虚线框 = 跨模块可插拔插槽</span>
-            <button type="button" onClick={onOpenModuleHub} style={{ border: 0, background: "transparent", color: "#2563EB", fontWeight: 700, cursor: "pointer", padding: 0 }}>
-              去模块中心 →
-            </button>
           </div>
         )}
       </aside>
   );
 
-  if (docked) return asideNode;
+  const wikiDrawerNode = (
+    <WikiCitationDrawer
+      open={wikiReaderOpen}
+      pageId={linkedWikiPageId}
+      targetType="rule"
+      targetRef={f?.rule_code || undefined}
+      title={firstWikiPolicy?.title || (f?.rule_code ? `规则 ${f.rule_code} 政策依据` : "关联政策条款")}
+      onClose={() => setWikiReaderOpen(false)}
+      onOpenWikiPage={onOpenWiki}
+    />
+  );
+
+  if (docked) {
+    return (
+      <>
+        {asideNode}
+        {wikiDrawerNode}
+      </>
+    );
+  }
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 90,
-        display: "flex",
-        justifyContent: "flex-end",
-        background: "rgba(15, 23, 42, 0.28)",
-      }}
-      onClick={onClose}
-    >
-      {asideNode}
-    </div>
+    <>
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 90,
+          display: "flex",
+          justifyContent: "flex-end",
+          background: "rgba(15, 23, 42, 0.28)",
+        }}
+        onClick={onClose}
+      >
+        {asideNode}
+      </div>
+      {wikiDrawerNode}
+    </>
   );
 };

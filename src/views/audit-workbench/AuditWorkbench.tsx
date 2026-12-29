@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 import { ApiError, apiDownload, apiFetch, getHostContext } from "../../lib/api";
 import { useAuth } from "../../shell/AuthContext";
 import {
@@ -103,9 +105,10 @@ export const AuditWorkbench: React.FC<{
   initialQueueFilter?: QueueFilter;
   initialSceneMode?: WorkbenchSceneMode;
   onOpenWiki?: (pageId: number) => void;
+  onOpenRule?: (ruleId: number) => void;
   onOpenModuleHub?: () => void;
   onOpenApprovalCategory?: (category: string) => void;
-}> = ({ focusEncounterId, initialDeptCode, initialQueueFilter, initialSceneMode, onOpenWiki, onOpenModuleHub, onOpenApprovalCategory }) => {
+}> = ({ focusEncounterId, initialDeptCode, initialQueueFilter, initialSceneMode, onOpenWiki, onOpenRule, onOpenModuleHub, onOpenApprovalCategory }) => {
   const auth = useAuth();
   const effectiveRoles = useMemo(() => {
     const raw = auth.user
@@ -233,7 +236,20 @@ export const AuditWorkbench: React.FC<{
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
   const [err, setErr] = useState("");
+  const [workflowNotice, setWorkflowNotice] = useState<{ title: string; detail: string } | null>(null);
   const [verifyFeedback, setVerifyFeedback] = useState<VerifyFeedbackBanner | null>(null);
+
+  useEffect(() => {
+    if (!workflowNotice) return;
+    const timer = window.setTimeout(() => setWorkflowNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [workflowNotice]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const [preOrderDetailTarget, setPreOrderDetailTarget] = useState<{ runId: number; findingId?: number } | null>(null);
   const [preOrderDetailRefreshKey, setPreOrderDetailRefreshKey] = useState(0);
 
@@ -644,7 +660,11 @@ export const AuditWorkbench: React.FC<{
         };
         const wbHint = res.his_writeback_status ? wbHintMap[res.his_writeback_status] || "" : "";
         const attHint = uploadedCnt > 0 ? ` · 已上传附件 ${uploadedCnt} 个` : "";
-        let msg = `已执行「${labelMap[action]}」：处理 ${res.processed} 条（跳过 ${res.skipped} 条，核销 ${res.written_off_count} 条）${wbHint}${attHint}`;
+        const autoCloseHint =
+          action === "appeal" && res.written_off_count > 0
+            ? "（命中模式1直通策略，已自助确认闭环）"
+            : "";
+        let msg = `已执行「${labelMap[action]}」：处理 ${res.processed} 条（跳过 ${res.skipped} 条，核销 ${res.written_off_count} 条）${autoCloseHint}${wbHint}${attHint}`;
         if (wb.charges && wb.charges.length > 0) {
           if (action === "approve" || action === "to_insur" || action === "self_pay" || action === "revoke") {
             const reScene = wb.encounter.status === "in_stay" ? "in_stay" : "pre_discharge";
@@ -737,7 +757,17 @@ export const AuditWorkbench: React.FC<{
 
   const runSingle = useCallback(
     (f: WorkbenchFinding, action: BatchAction) => {
-      const fids = f.finding_ids && f.finding_ids.length > 0 ? f.finding_ids : [f.id];
+      const fids =
+        f.scene === "pre_order" &&
+        action !== "revoke" &&
+        action !== "to_insur" &&
+        action !== "apply_insur" &&
+        f.open_finding_ids &&
+        f.open_finding_ids.length > 0
+          ? f.open_finding_ids
+          : f.finding_ids && f.finding_ids.length > 0
+            ? f.finding_ids
+            : [f.id];
       openActionModalOrRun(fids, action, f.item_name || f.item_code || "当前疑点");
     },
     [openActionModalOrRun]
@@ -806,16 +836,32 @@ export const AuditWorkbench: React.FC<{
           return false;
         }
         setWfGateBlocked(null);
+        setVerifyFeedback(null);
+        const patientLabel = `${wb.encounter.patient_name_masked || "患者"}（${wb.encounter.visit_no}）`;
         const map: Record<PatientWorkflowAction, string> = {
           insur_approve: "整案审核通过，已归入已审归档队列",
           undo_insur_approve: "已撤消整案审核，患者回到预出院待审",
-          pre_discharge: "已办理预出院，患者进入医保预审核队列",
-          undo_pre_discharge: "已撤消预出院状态，患者回到在院",
+          pre_discharge: "已办理预出院，患者进入预出院待审队列",
+          undo_pre_discharge: "已撤销预出院，患者状态已恢复为「在院」，原计划出院时间已清空",
           transfer_dept: "已登记转出科室留痕",
           undo_transfer_dept: "已撤消转科状态，患者回到在院",
           inp_repeat: "已登记二次住院指征说明（特批备案 + 日志）",
         };
-        setToast(`${map[action]}（状态=${res.status}）`);
+        if (action === "undo_pre_discharge") {
+          setToast("");
+          setWorkflowNotice({
+            title: "撤销预出院已完成",
+            detail: `${patientLabel} 已恢复为「在院」状态，原计划出院时间已清空`,
+          });
+        } else if (action === "pre_discharge") {
+          setToast("");
+          setWorkflowNotice({
+            title: "预出院办理已完成",
+            detail: `${patientLabel} 已进入「预出院待审」队列`,
+          });
+        } else {
+          setToast(`${map[action]}（状态=${res.status}）`);
+        }
         await loadWorkbench(wb.encounter.id);
         await loadQueue(wb.encounter.id, { refreshWorkbench: false });
         if (centerTab === "logs" || centerTab === "sync") void loadEvents(wb.encounter.id);
@@ -839,6 +885,16 @@ export const AuditWorkbench: React.FC<{
         setWfDischargeAt(defaultDischargeLocal());
         setWfModal({
           mode: "pre_discharge",
+          findingIds: [],
+          label: `${wb.encounter.patient_name_masked || "患者"}（${wb.encounter.visit_no}）`,
+        });
+        return;
+      }
+      if (action === "undo_pre_discharge") {
+        setWfReason("");
+        setWfGateBlocked(null);
+        setWfModal({
+          mode: "undo_pre_discharge",
           findingIds: [],
           label: `${wb.encounter.patient_name_masked || "患者"}（${wb.encounter.visit_no}）`,
         });
@@ -1312,6 +1368,17 @@ export const AuditWorkbench: React.FC<{
       });
       return;
     }
+    if (mode === "undo_pre_discharge") {
+      void executePatientWorkflow("undo_pre_discharge", {
+        reason: trimmed,
+      }).then((ok) => {
+        if (ok) {
+          setWfModal(null);
+          setWfGateBlocked(null);
+        }
+      });
+      return;
+    }
     setWfModal(null);
     setWfAiDraftMeta(null);
     if (mode === "inp_repeat") {
@@ -1570,7 +1637,7 @@ export const AuditWorkbench: React.FC<{
   };
 
   return (
-    <div className={`va-audit-grid ${queueCollapsed ? "queue-collapsed" : ""} ${!drawerOpen || isNarrowViewport ? "drawer-closed" : ""}`}>
+    <div className={`va-audit-grid ${queueCollapsed ? "queue-collapsed" : ""} drawer-closed`}>
       <PatientQueuePanel
         role={role}
         collapsed={queueCollapsed}
@@ -1755,6 +1822,12 @@ export const AuditWorkbench: React.FC<{
             setCenterTab("drg_applies");
           } else if (category === "self_pay_notice") {
             setCenterTab("selfbill");
+          } else if (category === "pre_order_force") {
+            setCenterTab("summary");
+            setSceneMode("pre_order");
+            setWoFilter("open");
+            setFindingPage(1);
+            if (selectedEncId) void loadWorkbench(selectedEncId, { page: 1, sceneMode: "pre_order", wo: "open" });
           } else {
             onOpenApprovalCategory?.(category);
           }
@@ -1781,8 +1854,6 @@ export const AuditWorkbench: React.FC<{
         eventsLoading={eventsLoading}
         activeDrawerFindingId={drawerOpen && drawerFinding ? drawerFinding.latest_finding_id || drawerFinding.id : null}
         busy={busy}
-        toast={toast}
-        err={err}
         verifyFeedback={verifyFeedback}
         onInspectFailedDetail={(detail: VerifyFailureDetail) => {
           const list = wb?.findings || [];
@@ -1818,7 +1889,7 @@ export const AuditWorkbench: React.FC<{
       {drawerOpen && (
       <EvidenceDrawer
         open
-        docked={!isNarrowViewport}
+        docked={false}
         focusPulseKey={drawerFocusPulse}
         tab={drawerTab}
         onTabChange={setDrawerTab}
@@ -1833,11 +1904,14 @@ export const AuditWorkbench: React.FC<{
         onDownloadAttachment={(att) => void downloadFindingAttachment(att)}
         onDeleteAttachment={(attId, fid) => void deleteFindingAttachment(attId, fid)}
         onOpenWiki={onOpenWiki}
+        onOpenRule={onOpenRule}
+        onOpenSpecialModal={() => setShowSpecialModal(true)}
         onOpenModuleHub={onOpenModuleHub}
         onTriggerAiAppeal={(finding) => {
           setDrawerFinding(finding);
           runSingle(finding, "appeal");
         }}
+        onVerifyFinding={verifySingleFinding}
         onPreOrderReverify={preOrderReverifySingle}
         onPreOrderManualPass={preOrderManualPassSingle}
         onPreOrderRevokePass={preOrderRevokeSingle}
@@ -1883,6 +1957,7 @@ export const AuditWorkbench: React.FC<{
         open={Boolean(wfModal)}
         mode={wfModal?.mode || "reject"}
         targetLabel={wfModal?.label || ""}
+        encounterInfo={wb?.encounter ?? null}
         itemCount={wfModal?.findingIds.length || 0}
         reason={wfReason}
         onReasonChange={setWfReason}
@@ -1907,8 +1982,8 @@ export const AuditWorkbench: React.FC<{
         aiDraftLoading={wfAiDraftLoading}
         aiDraftMeta={wfAiDraftMeta}
         gateBlocked={wfGateBlocked}
-        onForceOverride={() => {
-          const trimmed = wfReason.trim();
+        onForceOverride={(overrideReason) => {
+          const trimmed = (overrideReason ?? wfReason).trim();
           if (!trimmed) return;
           void executePatientWorkflow("pre_discharge", {
             reason: trimmed,
@@ -1975,6 +2050,72 @@ export const AuditWorkbench: React.FC<{
         }}
         onOpenWiki={onOpenWiki}
       />
+
+      {(err || workflowNotice || toast) &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role={err ? "alert" : "status"}
+            aria-live={err ? "assertive" : "polite"}
+            style={{
+              position: "fixed",
+              top: "calc(var(--va-bar-h, 56px) + 12px)",
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 2000,
+              background: err ? "#FEF2F2" : "#ECFDF5",
+              border: `1px solid ${err ? "#FCA5A5" : "#6EE7B7"}`,
+              color: err ? "#991B1B" : "#065F46",
+              borderRadius: 10,
+              padding: "10px 14px",
+              boxShadow: "0 12px 30px rgba(15, 23, 42, 0.16)",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              maxWidth: "min(560px, 92vw)",
+            }}
+          >
+            {err ? (
+              <AlertTriangle size={18} color="#DC2626" style={{ flexShrink: 0 }} />
+            ) : (
+              <CheckCircle2 size={18} color="#059669" style={{ flexShrink: 0 }} />
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+              {err ? (
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "#991B1B", lineHeight: 1.4 }}>{err}</span>
+              ) : workflowNotice ? (
+                <>
+                  <strong style={{ fontSize: 13.5, color: "#065F46" }}>{workflowNotice.title}</strong>
+                  <span style={{ fontSize: 12, color: "#047857", lineHeight: 1.4 }}>{workflowNotice.detail}</span>
+                </>
+              ) : (
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "#065F46", lineHeight: 1.4 }}>{toast}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (err) setErr("");
+                else if (workflowNotice) setWorkflowNotice(null);
+                else setToast("");
+              }}
+              aria-label="关闭提示"
+              style={{
+                border: 0,
+                background: "transparent",
+                color: err ? "#B91C1C" : "#047857",
+                cursor: "pointer",
+                padding: 2,
+                display: "flex",
+                alignItems: "center",
+                flexShrink: 0,
+              }}
+            >
+              <X size={15} />
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

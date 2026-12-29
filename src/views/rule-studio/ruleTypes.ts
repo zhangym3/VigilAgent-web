@@ -335,6 +335,9 @@ export interface RuleBindingRow {
   dept_code?: string | null;
   override_severity?: RuleSeverity | null;
   is_active: boolean;
+  his_item_codes?: string[];
+  his_item_count?: number;
+  his_items?: Array<{ code: string; name?: string | null }>;
 }
 
 export interface RuleSummary {

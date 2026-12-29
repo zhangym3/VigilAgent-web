@@ -34,7 +34,9 @@ const PRESET_DEFS: Array<{
       include_catalog_refs: false,
       include_policies: false,
       include_his_datasets: false,
-      include_wiki: false
+      include_wiki: false,
+      include_contract_datasets: false,
+      include_local_dicts: false
     }
   },
   {
@@ -49,7 +51,9 @@ const PRESET_DEFS: Array<{
       include_catalog_refs: false,
       include_policies: false,
       include_his_datasets: false,
-      include_wiki: false
+      include_wiki: false,
+      include_contract_datasets: false,
+      include_local_dicts: false
     }
   },
   {
@@ -64,7 +68,9 @@ const PRESET_DEFS: Array<{
       include_catalog_refs: true,
       include_policies: true,
       include_his_datasets: false,
-      include_wiki: true
+      include_wiki: true,
+      include_contract_datasets: false,
+      include_local_dicts: false
     }
   }
 ];
@@ -74,8 +80,10 @@ const OPTION_LABELS: Array<{ key: keyof SingleRuleAttachOptions; label: string; 
   { key: "include_terms", label: "原子词条 (rule_term)", hint: "AST 引用的词条定义" },
   { key: "include_indicators", label: "临床指标定义", hint: "按三重索引提取的指标解析器" },
   { key: "include_item_groups", label: "12 类专项分组", hint: "自动消解编码映射并保持引用一致" },
-  { key: "include_catalog_refs", label: "关联三目与除外耗材", hint: "std_item / 祖先分类 / exclude_material" },
+  { key: "include_catalog_refs", label: "关联三目与除外耗材", hint: "std_item / 祖先分类 / exclude_material（不含对码）" },
   { key: "include_policies", label: "通用业务策略", hint: "自动过滤环境敏感项与黑名单" },
+  { key: "include_contract_datasets", label: "契约逻辑数据集模板", hint: "剥离源院连接与 SQL，跨院安全可移植" },
+  { key: "include_local_dicts", label: "本地迁移业务字典", hint: "跨院自动剥离 his_id 键，源库零改动" },
   { key: "include_his_datasets", label: "HIS 数据集 SQL 模板", hint: "仅 SQL 与字段映射，永不含 DSN 凭据" },
   { key: "include_wiki", label: "溯源政策 Wiki 页", hint: "关联知识页、引文与关系边" }
 ];
@@ -122,7 +130,9 @@ export const SingleRuleExportModal: React.FC<SingleRuleExportModalProps> = ({
         distribution_mode: distMode,
         format
       });
-      onExported(`已导出 ${res.filename}（任务 ${res.jobCode || "已完成"}）`);
+      onExported(
+        `已导出 ${res.filename}（任务 ${res.jobCode || "已完成"}）${res.warningMessages.length > 0 ? `；预警：${res.warningMessages.join("；")}` : ""}`
+      );
       onClose();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "导出失败");
@@ -185,7 +195,7 @@ export const SingleRuleExportModal: React.FC<SingleRuleExportModalProps> = ({
               <label key={item.key} style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 12, cursor: "pointer" }}>
                 <input
                   type="checkbox"
-                  checked={opts[item.key]}
+                  checked={Boolean(opts[item.key])}
                   onChange={(e) => setOpts((prev) => ({ ...prev, [item.key]: e.target.checked }))}
                   style={{ marginTop: 2 }}
                 />

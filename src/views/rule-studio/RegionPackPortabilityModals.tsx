@@ -12,13 +12,21 @@ import {
 } from "lucide-react";
 import {
   BundleConflictPolicy,
+  DEFAULT_STANDARD_DELIVERY_OPTIONS,
+  ExchangeAttachOptions,
+  ExchangeEstimateRes,
+  ExchangePreset,
+  PackPolicyMergeMode,
   PublishPolicy,
   RegionPackInstallCommitRes,
   RegionPackInstallPreviewRes,
   commitRegionPackInstall,
+  estimateExchangeExport,
   exportRegionPacks,
   previewRegionPackInstall
 } from "../../api/exchangeApi";
+import { AttachOptionsSelector } from "../../components/exchange/AttachOptionsSelector";
+import { ImportReadinessCard } from "../../components/exchange/ImportReadinessCard";
 import { RULE_TIER_META, RegionPackItem } from "./ruleTypes";
 
 // ---------------------------------------------------------------------------
@@ -44,6 +52,10 @@ export const RegionPackExportModal: React.FC<RegionPackExportModalProps> = ({
   const [includeGroups, setIncludeGroups] = useState(true);
   const [includeFeatures, setIncludeFeatures] = useState(true);
   const [onlyVerified, setOnlyVerified] = useState(false);
+  const [preset, setPreset] = useState<ExchangePreset>("standard_delivery");
+  const [attachOptions, setAttachOptions] = useState<ExchangeAttachOptions>({ ...DEFAULT_STANDARD_DELIVERY_OPTIONS });
+  const [estimateRes, setEstimateRes] = useState<ExchangeEstimateRes | null>(null);
+  const [estLoading, setEstLoading] = useState(false);
   const [format, setFormat] = useState<"vpkg" | "vpkg_enc">("vpkg");
   const [passphrase, setPassphrase] = useState("");
   const [releaseTag, setReleaseTag] = useState("");
@@ -57,6 +69,9 @@ export const RegionPackExportModal: React.FC<RegionPackExportModalProps> = ({
     setIncludeGroups(true);
     setIncludeFeatures(true);
     setOnlyVerified(false);
+    setPreset("standard_delivery");
+    setAttachOptions({ ...DEFAULT_STANDARD_DELIVERY_OPTIONS });
+    setEstimateRes(null);
     setFormat("vpkg");
     setPassphrase("");
     setReleaseTag("");
@@ -98,6 +113,31 @@ export const RegionPackExportModal: React.FC<RegionPackExportModalProps> = ({
 
   if (!open) return null;
 
+  const handleEstimate = async () => {
+    if (selectedCodes.length === 0) {
+      setErr("请先选择至少一个地区包再预估体量");
+      return;
+    }
+    setEstLoading(true);
+    setErr("");
+    try {
+      const res = await estimateExchangeExport({
+        channel: "region_pack",
+        distribution_mode: "cross_org",
+        pack_codes: selectedCodes,
+        include_child_packs: includeChildren,
+        only_verified: onlyVerified,
+        preset,
+        attach_options: attachOptions
+      });
+      setEstimateRes(res);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "预估失败");
+    } finally {
+      setEstLoading(false);
+    }
+  };
+
   const handleExport = async () => {
     if (selectedCodes.length === 0) {
       setErr("请至少选择一个要导出的地区包");
@@ -113,17 +153,22 @@ export const RegionPackExportModal: React.FC<RegionPackExportModalProps> = ({
       const res = await exportRegionPacks({
         pack_codes: selectedCodes,
         include_child_packs: includeChildren,
-        include_item_groups: includeGroups,
-        include_data_features: includeFeatures,
+        include_item_groups: attachOptions.include_item_groups,
+        include_data_features: attachOptions.include_terms || attachOptions.include_indicators,
         only_verified: onlyVerified,
         distribution_mode: "cross_org",
         format,
         encrypt_passphrase: format === "vpkg_enc" ? passphrase.trim() : null,
-        release_tag: releaseTag.trim() || null
+        release_tag: releaseTag.trim() || null,
+        preset,
+        attach_options: attachOptions
       });
       onNotify(
         `已导出地区包「${res.filename}」（共 ${finalPackSet.size} 个地区包，SHA256: ${res.sha256.slice(0, 12)}…）`
       );
+      if (res.warningMessages.length > 0) {
+        onNotify(res.warningMessages.join("；"), true);
+      }
       onClose();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "导出地区包失败");
@@ -263,18 +308,26 @@ export const RegionPackExportModal: React.FC<RegionPackExportModalProps> = ({
               <span>选中省包时同时打包下属地市包{autoIncludedCities.length > 0 ? `（+${autoIncludedCities.length}）` : ""}</span>
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-              <input type="checkbox" checked={includeGroups} onChange={(e) => setIncludeGroups(e.target.checked)} />
-              <span>包含关联专项分组</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-              <input type="checkbox" checked={includeFeatures} onChange={(e) => setIncludeFeatures(e.target.checked)} />
-              <span>包含规则引用的词条与指标</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
               <input type="checkbox" checked={onlyVerified} onChange={(e) => setOnlyVerified(e.target.checked)} />
               <span>仅导出已发布（verified）规则</span>
             </label>
           </div>
+
+          <AttachOptionsSelector
+            preset={preset}
+            onPresetChange={setPreset}
+            options={attachOptions}
+            onChange={(next) => {
+              setAttachOptions(next);
+              setIncludeGroups(next.include_item_groups);
+              setIncludeFeatures(next.include_terms || next.include_indicators);
+            }}
+            distributionMode="cross_org"
+            onEstimate={() => void handleEstimate()}
+            estimateLoading={estLoading}
+            estimateResult={estimateRes}
+          />
+          <span style={{ display: "none" }}>{String(includeGroups)}{String(includeFeatures)}</span>
 
           {/* Release tag & Format */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -367,6 +420,17 @@ export const RegionPackInstallModal: React.FC<RegionPackInstallModalProps> = ({
   const [activateAfter, setActivateAfter] = useState(false);
   const [preview, setPreview] = useState<RegionPackInstallPreviewRes | null>(null);
   const [selectedPackCodes, setSelectedPackCodes] = useState<string[]>([]);
+  const [adoptAttachments, setAdoptAttachments] = useState<ExchangeAttachOptions>({
+    ...DEFAULT_STANDARD_DELIVERY_OPTIONS,
+    include_local_dicts: true,
+    include_esb_custom_field_specs: true,
+    include_catalog_refs: true,
+    include_drg_dip_pack: true,
+    include_approval_policies: true,
+    include_wiki: true
+  });
+  const [packPolicyMergeMode, setPackPolicyMergeMode] = useState<PackPolicyMergeMode>("merge_into_pack_layer");
+  const [applyDeprecations, setApplyDeprecations] = useState(false);
   const [result, setResult] = useState<RegionPackInstallCommitRes | null>(null);
   const [busy, setBusy] = useState<"" | "preview" | "commit">("");
   const [err, setErr] = useState("");
@@ -380,6 +444,8 @@ export const RegionPackInstallModal: React.FC<RegionPackInstallModalProps> = ({
     setActivateAfter(false);
     setPreview(null);
     setSelectedPackCodes([]);
+    setPackPolicyMergeMode("merge_into_pack_layer");
+    setApplyDeprecations(false);
     setResult(null);
     setBusy("");
     setErr("");
@@ -433,7 +499,10 @@ export const RegionPackInstallModal: React.FC<RegionPackInstallModalProps> = ({
         publish_policy: preview.can_keep_status ? publishPolicy : "force_draft",
         decryption_key: preview.was_encrypted ? decryptionKey.trim() : null,
         activate_after_install: preview.can_activate ? activateAfter : false,
-        selected_pack_codes: selectedPackCodes
+        selected_pack_codes: selectedPackCodes,
+        adopt_attachments: adoptAttachments,
+        pack_policy_merge_mode: packPolicyMergeMode,
+        apply_deprecations: applyDeprecations
       });
       setResult(res);
       onInstalled(res);
@@ -781,11 +850,30 @@ export const RegionPackInstallModal: React.FC<RegionPackInstallModalProps> = ({
                       >
                         <option value="force_draft">全部设为草稿（安全审查后发布）</option>
                         {preview.can_keep_status && (
-                          <option value="keep_status">保留包内原状态（含已发布规则）</option>
+                          <>
+                            <option value="ready_only_keep_status">就绪规则保持原态，未就绪自动降草稿（推荐）</option>
+                            <option value="ready_shadow_rollout">升级推荐：就绪新增/变更规则先 shadow 试跑</option>
+                            <option value="keep_status">保留包内原状态（含已发布规则）</option>
+                          </>
                         )}
                       </select>
                     </label>
                   </div>
+
+                  <ImportReadinessCard
+                    availableAttachments={preview.available_attachments}
+                    adoptAttachments={adoptAttachments}
+                    onAdoptChange={setAdoptAttachments}
+                    packPolicyMergeMode={packPolicyMergeMode}
+                    onPackPolicyMergeModeChange={setPackPolicyMergeMode}
+                    readinessReport={preview.readiness_report}
+                    overrideConflicts={preview.override_conflicts}
+                    deprecatedRulesPreview={preview.deprecated_rules_preview}
+                    applyDeprecations={applyDeprecations}
+                    onApplyDeprecationsChange={setApplyDeprecations}
+                    ignoredAttachments={preview.ignored_attachments}
+                    sharedAssetsInPackage={preview.shared_assets_in_package}
+                  />
 
                   <label
                     style={{

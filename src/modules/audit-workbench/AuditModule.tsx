@@ -428,10 +428,13 @@ export const AuditModule: React.FC<{
       initialQueueFilter={nav.queueFilter}
       initialSceneMode={nav.scene === "pre_order" ? "pre_order" : "workbench"}
       onOpenWiki={(pageId) => onNavigate({ tab: "wiki", subTab: "pages", entityId: pageId })}
+      onOpenRule={(ruleId) => onNavigate({ tab: "rules", subTab: "editor", entityId: ruleId })}
       onOpenModuleHub={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
       onOpenApprovalCategory={(category) => {
         if (category === "fixed_appr" || category === "repeat_hospitalization" || category === "special_item_quota") {
           onNavigate({ tab: "audit", subTab: "ledgers" });
+        } else if (category === "pre_order_force") {
+          onNavigate({ tab: "audit", subTab: "workbench", queueFilter: "pre_order", scene: "pre_order" });
         } else {
           onNavigate({ tab: "audit", subTab: "workbench", queueFilter: category === "mid_appeal" || category === "self_to_insur" ? "appealing" : undefined });
         }

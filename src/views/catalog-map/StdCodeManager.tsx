@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Edit3, FolderTree, Layers, Plus, Upload, X } from "lucide-react";
+import { ArrowLeftRight, Edit3, FolderTree, Layers, Plus, Upload, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { PaginationBar } from "../../components/PaginationBar";
 import { CategoryCreateDrawer, CategoryKindType } from "./CategoryCreateDrawer";
 import { CategoryGovernanceHub } from "./CategoryGovernanceHub";
 import { ItemGroupManager } from "./ItemGroupManager";
+import { StdCodeBridgeManager } from "./StdCodeBridgeManager";
 import {
   CAT_BADGE_META,
   CatalogTargetTypeItem,
@@ -71,7 +72,7 @@ export const StdCodeManager: React.FC<StdCodeManagerProps> = ({
         ]
       : [])
   ];
-  const [viewMode, setViewMode] = useState<"list" | "cat" | "group">("list");
+  const [viewMode, setViewMode] = useState<"list" | "cat" | "group" | "bridge">("list");
   const [catFilter, setCatFilter] = useState("");
   const [drugScope, setDrugScope] = useState("all");
   const [kw, setKw] = useState("");
@@ -283,6 +284,13 @@ export const StdCodeManager: React.FC<StdCodeManagerProps> = ({
               >
                 <Layers size={13} /> 控费业务分组
               </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${viewMode === "bridge" ? "btn-primary" : ""}`}
+                onClick={() => setViewMode("bridge")}
+              >
+                <ArrowLeftRight size={13} /> 双轨标准码桥
+              </button>
             </div>
           )}
           <button
@@ -299,7 +307,14 @@ export const StdCodeManager: React.FC<StdCodeManagerProps> = ({
       </div>
 
       {/* Category & Rule / Cost-Control Group Sub-views (only under Tab 2 ① 系统编码) */}
-      {mode === "sys" && viewMode === "group" ? (
+      {mode === "sys" && viewMode === "bridge" ? (
+        <StdCodeBridgeManager
+          refreshTick={refreshTick}
+          onMessage={onMessage}
+          onError={onError}
+          onChanged={onChanged}
+        />
+      ) : mode === "sys" && viewMode === "group" ? (
         <ItemGroupManager
           refreshTick={refreshTick}
           onOpenImport={() => onOpenImport("rule_group")}

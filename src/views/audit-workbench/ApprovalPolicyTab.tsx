@@ -20,7 +20,7 @@ interface PolicyRow {
 }
 
 const FLOW_LABEL: Record<string, string> = {
-  auto_pass: "低风险直通留痕",
+  auto_pass: "模式1：医生自助确认直通留痕",
   single_insur: "单级医保终审",
   two_step_dept_insur: "二级审（科主任→医保办）",
   branch_to_primary_insur: "跨院二级审（分院初审→总院终审）",
@@ -31,6 +31,7 @@ const DOMAIN_LABEL: Record<string, string> = {
   "*": "全部类型",
   mid_appeal: "事中明细申诉",
   self_to_insur: "自费转医保",
+  pre_order_force: "事前强制执行处置",
   fixed_appr: "固定费用免收",
   repeat_hospitalization: "15天重复住院",
   special_item: "耗材/限用药特批",
@@ -45,6 +46,7 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
   const [domain, setDomain] = useState("mid_appeal");
   const [severity, setSeverity] = useState("block");
   const [minAmt, setMinAmt] = useState("");
+  const [deptCodesInput, setDeptCodesInput] = useState("");
   const [flowMode, setFlowMode] = useState<
     "auto_pass" | "single_insur" | "two_step_dept_insur" | "branch_to_primary_insur" | "three_step_dept_branch_primary"
   >("two_step_dept_insur");
@@ -87,6 +89,9 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
           priority: Number(prio) || 100,
           approval_domain: domain,
           severity_filter: severity,
+          dept_codes: deptCodesInput.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean).length > 0
+            ? deptCodesInput.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean)
+            : ["*"],
           min_amount: minAmt.trim() || null,
           flow_mode: flowMode,
           org_level_filter: orgLevelFilter || "*",
@@ -97,6 +102,7 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
       });
       setShowAdd(false);
       setName("");
+      setDeptCodesInput("");
       onNotify("已新增审批路由策略");
       await load();
     } catch (e) {
@@ -165,7 +171,7 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
             <option value="two_step_dept_insur">二级审（科主任→医保办）</option>
             <option value="branch_to_primary_insur">跨院二级审（分院初审→总院终审）</option>
             <option value="three_step_dept_branch_primary">跨院三级审（科主任→分院→总院终审）</option>
-            <option value="auto_pass">低风险直通留痕</option>
+            <option value="auto_pass">模式1：医生自助确认直通留痕</option>
           </select>
           <select className="select" value={orgLevelFilter} onChange={(e) => setOrgLevelFilter(e.target.value)}>
             <option value="*">全部医院等级</option>
@@ -177,6 +183,13 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
             <option value="community">社区卫生服务中心</option>
           </select>
           <input className="input" placeholder="最低金额 (可选)" value={minAmt} onChange={(e) => setMinAmt(e.target.value)} />
+          <input
+            className="input"
+            placeholder="适用科室编码(逗号分隔，留空=全院)"
+            value={deptCodesInput}
+            onChange={(e) => setDeptCodesInput(e.target.value)}
+            style={{ gridColumn: "span 2" }}
+          />
           <input className="input" placeholder="优先级 (越小越先)" value={prio} onChange={(e) => setPrio(e.target.value)} />
           <input className="input" placeholder="SLA小时数" value={sla} onChange={(e) => setSla(e.target.value)} />
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
@@ -215,6 +228,9 @@ export const ApprovalPolicyTab: React.FC<{ onNotify: (msg: string, isErr?: boole
                 <td className="tabular">
                   {r.severity_filter === "*" ? "全等级" : r.severity_filter}
                   {r.min_amount ? ` · ≥¥${r.min_amount}` : ""}
+                  {Array.isArray(r.dept_codes) && r.dept_codes.length > 0 && !(r.dept_codes.length === 1 && r.dept_codes[0] === "*")
+                    ? ` · 科室:${r.dept_codes.join(",")}`
+                    : ""}
                 </td>
                 <td>
                   <span className={`pill ${r.flow_mode === "two_step_dept_insur" ? "pill-purple" : r.flow_mode === "auto_pass" ? "pill-green" : "pill-blue"}`}>

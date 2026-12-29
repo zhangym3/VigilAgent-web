@@ -31,7 +31,7 @@ export interface NavTarget {
   wikiPageId?: number;
   subMode?: string;
   deptCode?: string;
-  queueFilter?: "all" | "blocking" | "high_risk" | "pre_discharge" | "appealing" | "readmission";
+  queueFilter?: "all" | "blocking" | "high_risk" | "pre_discharge" | "appealing" | "readmission" | "pre_order";
   scene?: string;
 }
 

@@ -1,5 +1,6 @@
 import React from "react";
-import { AlertTriangle, CalendarClock, Check, CheckCircle2, FileWarning, Paperclip, ShieldAlert, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, FileWarning, Paperclip, RotateCcw, ShieldAlert, Sparkles, X } from "lucide-react";
+import { formatLocalDateTime } from "../../lib/datetime";
 import {
   AiAppealDraftResult,
   QUICK_REASONS_APPEAL,
@@ -12,18 +13,19 @@ import {
   QUICK_REASONS_SELF_PAY,
   WorkflowModalMode,
 } from "./auditTypes";
+import {
+  PreDischargeModal,
+  type PreDischargeEncounterInfo,
+  type PreDischargeGateBlock,
+} from "./PreDischargeModal";
 
-export interface PreDischargeGateBlock {
-  message: string;
-  price_issues: Array<{ rule_code?: string; category: string; detail: string; severity?: string }>;
-  unsigned_self_pay_items: Array<{ item_code: string; item_name: string }>;
-  open_pre_order_items?: Array<{ finding_id: number; item_code: string; item_name: string; severity?: string; rule_memo?: string }>;
-}
+export type { PreDischargeEncounterInfo, PreDischargeGateBlock };
 
 interface WorkflowActionModalProps {
   open: boolean;
   mode: WorkflowModalMode;
   targetLabel: string;
+  encounterInfo?: PreDischargeEncounterInfo | null;
   itemCount: number;
   reason: string;
   onReasonChange: (v: string) => void;
@@ -50,7 +52,7 @@ interface WorkflowActionModalProps {
   aiDraftLoading?: boolean;
   aiDraftMeta?: AiAppealDraftResult | null;
   gateBlocked?: PreDischargeGateBlock | null;
-  onForceOverride?: () => void;
+  onForceOverride?: (overrideReason?: string) => void;
   onJumpSelfBill?: () => void;
   onJumpPreOrder?: () => void;
   onClose: () => void;
@@ -157,6 +159,18 @@ const MODE_CFG: Record<
     chips: ["正常出院", "转院继续治疗", "好转自动出院"],
     iconColor: "#2563eb",
   },
+  undo_pre_discharge: {
+    title: "确认撤销预出院",
+    btnText: "确认撤销预出院",
+    btnBg: "#d97706",
+    chipBorder: "#d97706",
+    chipBg: "#fffbeb",
+    chipColor: "#b45309",
+    placeholder: "请输入撤销预出院原因（可选，将记入审核操作留痕）...",
+    required: false,
+    chips: ["患者病情变化暂缓出院", "费用/医嘱待补充调整", "误操作办理预出院", "家属要求延后出院"],
+    iconColor: "#d97706",
+  },
   inp_repeat: {
     title: "二次住院指征说明（InpRepeat）",
     btnText: "提交报指征",
@@ -187,6 +201,7 @@ export const WorkflowActionModal: React.FC<WorkflowActionModalProps> = ({
   open,
   mode,
   targetLabel,
+  encounterInfo,
   itemCount,
   reason,
   onReasonChange,
@@ -219,6 +234,28 @@ export const WorkflowActionModal: React.FC<WorkflowActionModalProps> = ({
   busy,
 }) => {
   if (!open) return null;
+  if (mode === "pre_discharge") {
+    return (
+      <PreDischargeModal
+        open={open}
+        targetLabel={targetLabel}
+        encounterInfo={encounterInfo}
+        reason={reason}
+        onReasonChange={onReasonChange}
+        dischargeAt={dischargeAt}
+        onDischargeAtChange={onDischargeAtChange}
+        runPriceCheck={runPriceCheck}
+        onRunPriceCheckChange={onRunPriceCheckChange}
+        gateBlocked={gateBlocked}
+        onForceOverride={onForceOverride}
+        onJumpSelfBill={onJumpSelfBill}
+        onJumpPreOrder={onJumpPreOrder}
+        onClose={onClose}
+        onConfirm={onConfirm}
+        busy={busy}
+      />
+    );
+  }
   const cfg = MODE_CFG[mode];
   const disabled = Boolean(busy) || (cfg.required && !reason.trim());
   const isPreOrderSelfPay = mode === "pre_order_manual_pass" && markSelfPay;
@@ -227,7 +264,7 @@ export const WorkflowActionModal: React.FC<WorkflowActionModalProps> = ({
 
   const renderIcon = () => {
     if (mode === "pass" || mode === "pre_order_manual_pass") return <CheckCircle2 size={18} style={{ color: cfg.iconColor }} />;
-    if (mode === "pre_discharge") return <CalendarClock size={18} style={{ color: cfg.iconColor }} />;
+    if (mode === "undo_pre_discharge") return <RotateCcw size={18} style={{ color: cfg.iconColor }} />;
     if (mode === "inp_repeat") return <FileWarning size={18} style={{ color: cfg.iconColor }} />;
     return <ShieldAlert size={18} style={{ color: cfg.iconColor }} />;
   };
@@ -245,132 +282,47 @@ export const WorkflowActionModal: React.FC<WorkflowActionModalProps> = ({
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {mode === "pre_discharge" && (
-            <>
-              <div>
-                <label style={{ display: "block", fontSize: 12, color: "var(--text-sub)", marginBottom: 4 }}>
-                  计划出院时间
-                </label>
-                <input
-                  className="input"
-                  type="datetime-local"
-                  value={dischargeAt}
-                  onChange={(e) => onDischargeAtChange(e.target.value)}
-                  style={{ width: "100%" }}
-                />
+          {mode === "undo_pre_discharge" && (
+            <div
+              style={{
+                padding: "10px 12px",
+                borderRadius: 9,
+                background: "#FFFBEB",
+                border: "1px solid #FDE68A",
+                color: "#92400E",
+                fontSize: 12.5,
+                lineHeight: 1.55,
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 7 }}>
+                <AlertTriangle size={15} style={{ color: "#D97706", flexShrink: 0, marginTop: 2 }} />
+                <strong style={{ color: "#78350F" }}>撤销后将产生以下变更：</strong>
               </div>
-              {onRunPriceCheckChange && (
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 12.5,
-                    color: "var(--text-main)",
-                    cursor: "pointer",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={runPriceCheck}
-                    onChange={(e) => onRunPriceCheckChange(e.target.checked)}
-                    style={{ width: 14, height: 14, accentColor: "#2563eb" }}
-                  />
-                  办理前执行物价预检（床位 / 护理 / 诊查 / 医废 / 血糖）
-                </label>
-              )}
-              {gateBlocked && (
+              {encounterInfo?.discharge_at && (
                 <div
+                  className="tabular"
                   style={{
-                    padding: "10px 12px",
-                    borderRadius: 9,
-                    background: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
                     fontSize: 12,
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    background: "rgba(255,255,255,0.75)",
+                    border: "1px solid #FDE68A",
+                    color: "#78350F",
                   }}
                 >
-                  <div style={{ fontWeight: 700, color: "#b91c1c" }}>{gateBlocked.message}</div>
-                  {gateBlocked.price_issues.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 3, color: "#7f1d1d" }}>
-                      {gateBlocked.price_issues.map((pi, idx) => (
-                        <div key={idx}>
-                          • <strong>{pi.category}</strong>：{pi.detail}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {gateBlocked.unsigned_self_pay_items.length > 0 && (
-                    <div style={{ color: "#92400e", marginTop: 2 }}>
-                      <div style={{ fontWeight: 700 }}>
-                        待签《自费项目告知书》（{gateBlocked.unsigned_self_pay_items.length} 项）：
-                      </div>
-                      <div style={{ marginTop: 2 }}>
-                        {gateBlocked.unsigned_self_pay_items
-                          .slice(0, 5)
-                          .map((u) => u.item_name || u.item_code)
-                          .join("、")}
-                        {gateBlocked.unsigned_self_pay_items.length > 5 ? " 等" : ""}
-                      </div>
-                    </div>
-                  )}
-                  {gateBlocked.open_pre_order_items && gateBlocked.open_pre_order_items.length > 0 && (
-                    <div style={{ color: "#6d28d9", marginTop: 2 }}>
-                      <div style={{ fontWeight: 700 }}>
-                        待处理事前开单拦截（{gateBlocked.open_pre_order_items.length} 条，出院预审前必须全部处理）：
-                      </div>
-                      <div style={{ marginTop: 2 }}>
-                        {gateBlocked.open_pre_order_items
-                          .slice(0, 5)
-                          .map((u) => u.item_name || u.item_code || "事前拦截项")
-                          .join("、")}
-                        {gateBlocked.open_pre_order_items.length > 5 ? " 等" : ""}
-                      </div>
-                    </div>
-                  )}
-                  <div style={{ display: "flex", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
-                    {gateBlocked.open_pre_order_items && gateBlocked.open_pre_order_items.length > 0 && onJumpPreOrder && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: "#f5f3ff", borderColor: "#c4b5fd", color: "#6d28d9", fontWeight: 700 }}
-                        onClick={onJumpPreOrder}
-                      >
-                        前往事前开单拦截处理
-                      </button>
-                    )}
-                    {gateBlocked.unsigned_self_pay_items.length > 0 && onJumpSelfBill && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ background: "#fffbeb", borderColor: "#fcd34d", color: "#b45309" }}
-                        onClick={onJumpSelfBill}
-                      >
-                        前往自费告知单
-                      </button>
-                    )}
-                    {onForceOverride && !(gateBlocked.open_pre_order_items && gateBlocked.open_pre_order_items.length > 0) && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={Boolean(busy) || !reason.trim()}
-                        style={{
-                          background: "#dc2626",
-                          borderColor: "#dc2626",
-                          color: "#fff",
-                          opacity: Boolean(busy) || !reason.trim() ? 0.55 : 1,
-                        }}
-                        onClick={onForceOverride}
-                      >
-                        填写说明强制放行
-                      </button>
-                    )}
-                  </div>
+                  原计划出院时间：
+                  <strong>{formatLocalDateTime(encounterInfo.discharge_at, { includeSeconds: false })}</strong>
                 </div>
               )}
-            </>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#92400E", display: "flex", flexDirection: "column", gap: 2 }}>
+                <li>患者状态将由「预出院待审」恢复为「在院」</li>
+                <li>原计划出院时间将被清空，后续需重新办理预出院后方可进入医保结算预审</li>
+                <li>本次撤销记录与原因将完整记入审核操作留痕</li>
+              </ul>
+            </div>
           )}
 
           {mode === "pre_order_manual_pass" && onMarkSelfPayChange && (
@@ -635,7 +587,7 @@ export const WorkflowActionModal: React.FC<WorkflowActionModalProps> = ({
           <textarea
             className="textarea"
             rows={3}
-            autoFocus={mode !== "pre_discharge"}
+            autoFocus
             value={reason}
             onChange={(e) => onReasonChange(e.target.value)}
             placeholder={cfg.placeholder}
@@ -657,7 +609,7 @@ export const WorkflowActionModal: React.FC<WorkflowActionModalProps> = ({
               onClick={onConfirm}
               disabled={disabled}
             >
-              {busy ? "提交中..." : effectiveBtnText}
+              {busy ? (mode === "undo_pre_discharge" ? "撤销中..." : "提交中...") : effectiveBtnText}
             </button>
           </div>
         </div>

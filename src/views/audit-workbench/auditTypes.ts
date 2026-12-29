@@ -20,6 +20,7 @@ export type WorkflowModalMode =
   | "self_pay"
   | "apply_insur"
   | "pre_discharge"
+  | "undo_pre_discharge"
   | "inp_repeat"
   | "pre_order_manual_pass";
 
@@ -196,6 +197,7 @@ export interface ApprovalBadges {
   drg_apply_pending?: number;
   drg_apply_approved?: number;
   self_pay_unsigned?: number;
+  pre_order_force_pending?: number;
   pre_order_open?: number;
   pre_order_total?: number;
 }
@@ -212,6 +214,7 @@ export interface ApprovalCategoryDef {
 export const APPROVAL_CATEGORIES: ApprovalCategoryDef[] = [
   { key: "mid_appeal", label: "事中明细申诉", color: "#2563EB", bg: "#EFF6FF", border: "#BFDBFE", legacyRef: "F006/F009" },
   { key: "self_to_insur", label: "自费转医保审批", color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE", legacyRef: "F008" },
+  { key: "pre_order_force", label: "事前强制执行审批", color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE", legacyRef: "事前拦截" },
   { key: "fixed_appr", label: "固定费用免收审批", color: "#EA580C", bg: "#FFF7ED", border: "#FED7AA", legacyRef: "F018" },
   { key: "repeat_hospitalization", label: "15天重复住院审批", color: "#DC2626", bg: "#FEF2F2", border: "#FECACA", legacyRef: "重复住院" },
   { key: "special_item_quota", label: "耗材/限用药/病种特批", color: "#92400E", bg: "#FEF3C7", border: "#FDE68A", legacyRef: "特批备案" },
@@ -290,7 +293,7 @@ export interface DeptOption {
 
 export interface FindingAppeal {
   id: number;
-  appeal_kind?: "mid_appeal" | "self_to_insur" | string;
+  appeal_kind?: "mid_appeal" | "self_to_insur" | "pre_order_force" | string;
   status: string;
   doctor_reason: string | null;
   ai_draft_reason: string | null;
@@ -382,6 +385,49 @@ export interface HisLatestSnapshot {
   checked_at?: string | null;
 }
 
+export interface RuleAstTreeNode {
+  kind: "and" | "or" | "not" | "leaf";
+  node_type?: string;
+  label?: string;
+  field?: string | null;
+  term_code?: string | null;
+  term_name?: string | null;
+  negated?: boolean;
+  children?: RuleAstTreeNode[];
+}
+
+export interface WorkbenchRuleDetail {
+  rule_id: number;
+  rule_code: string;
+  rule_name: string;
+  category_code?: string | null;
+  rule_track: string;
+  rule_kind: string;
+  severity: string;
+  status: string;
+  rule_tier: string;
+  rule_tier_label: string;
+  region_pack?: string | null;
+  visit_scopes: string[];
+  visit_scope_labels: string[];
+  patient_scopes: string[];
+  patient_scope_labels: string[];
+  scenes: string[];
+  scene_labels: string[];
+  dept_scope_mode: string;
+  dept_scope_label: string;
+  dept_scope_codes: string[];
+  self_pay_policy: string;
+  self_pay_policy_label: string;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  negative_list_code?: string | null;
+  qual_score_band?: string | null;
+  qual_score_label?: string | null;
+  policy_doc_ref?: string | null;
+  ast_tree?: RuleAstTreeNode | null;
+}
+
 export interface WorkbenchFinding {
   id: number;
   group_key?: string;
@@ -420,6 +466,7 @@ export interface WorkbenchFinding {
   rule_memo: string | null;
   insur_memo?: string | null;
   rule_formula?: string | null;
+  rule_detail?: WorkbenchRuleDetail | null;
   interception_reason?: string | null;
   pre_order_reason?: string | null;
   pre_order_confirm?: {

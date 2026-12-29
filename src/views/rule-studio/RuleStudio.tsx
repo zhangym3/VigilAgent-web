@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Columns2,
@@ -459,7 +459,7 @@ export const RuleStudio: React.FC<{
   }, [page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly, notify]);
 
   const selectRuleById = useCallback(
-    async (id: number, shouldSwitchToEditor = true) => {
+    async (id: number, shouldSwitchToEditor = true, locateInSidebar = false) => {
       setErr("");
       try {
         const detail = await apiFetch<RuleDetail>(`/api/v1/rules/${id}`);
@@ -476,6 +476,14 @@ export const RuleStudio: React.FC<{
         setJsonText(JSON.stringify(normalized.ast_payload, null, 2));
         setSandboxOut(null);
         setViewMode("visual");
+        if (locateInSidebar && (normalized.rule_code || normalized.rule_name)) {
+          setStatusFilter("");
+          setCategoryFilter("");
+          setBindingTypeFilter("");
+          setMissingOnly(false);
+          setPage(1);
+          setKeyword((normalized.rule_code || normalized.rule_name || "").trim());
+        }
         if (shouldSwitchToEditor) switchTab("editor");
         setLineageRefreshKey((k) => k + 1);
       } catch (e) {
@@ -485,6 +493,15 @@ export const RuleStudio: React.FC<{
     [notify, switchTab]
   );
 
+  const selectedRuleSummary = useMemo<RuleSummary | null>(() => {
+    if (!ruleForm.id) return null;
+    return {
+      ...ruleForm,
+      id: ruleForm.id,
+      binding_count: ruleForm.binding_total ?? ruleForm.binding_count ?? ruleForm.bindings.length
+    };
+  }, [ruleForm]);
+
   useEffect(() => {
     void loadMetadata();
   }, [loadMetadata]);
@@ -492,7 +509,7 @@ export const RuleStudio: React.FC<{
   useEffect(() => {
     if (focusRuleId) {
       setActiveTab("editor");
-      void selectRuleById(focusRuleId, false);
+      void selectRuleById(focusRuleId, false, true);
       return;
     }
     if (focusWikiPageId) {
@@ -1150,6 +1167,7 @@ export const RuleStudio: React.FC<{
                   pageSize={pageSize}
                   loading={loadingRules}
                   selectedRuleId={ruleForm.id}
+                  selectedRule={selectedRuleSummary}
                   categories={categories}
                   totalAllRules={totalAllRules}
                   uncategorizedCount={uncategorizedCount}

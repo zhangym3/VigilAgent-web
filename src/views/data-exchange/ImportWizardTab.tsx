@@ -135,6 +135,8 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
             </select>
             <select className="select" value={publishPolicy} onChange={(e) => setPublishPolicy(e.target.value as PublishPolicy)} style={{ fontSize: 12.5 }}>
               <option value="force_draft">规则强制置为草稿（安全推荐）</option>
+              <option value="ready_only_keep_status">就绪规则保持原态，未就绪自动降草稿</option>
+              <option value="ready_shadow_rollout">升级推荐：就绪新增/变更规则先 shadow 试跑</option>
               <option value="keep_status">保留原发布状态（需授权）</option>
             </select>
             <button type="button" className="va-btn va-btn-soft" onClick={() => void handleDryRun()} disabled={busy === "dry-run"}>
@@ -146,6 +148,11 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
               {dryRunRes.diff_summary.consortium_catalog_blocked && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, padding: 8, borderRadius: 8, background: "#FEF2F2", color: "#DC2626", fontSize: 12, marginBottom: 8 }}>
                   <AlertTriangle size={14} /> 当前为医共体成员医院，提交包含共享标准目录（std_item/std_category）的包将被权限拦截 (403)。
+                </div>
+              )}
+              {(dryRunRes.diff_summary.ignored_modules || []).length > 0 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: 8, borderRadius: 8, background: "#FFFBEB", border: "1px solid #FCD34D", color: "#92400E", fontSize: 12, marginBottom: 8 }}>
+                  <AlertTriangle size={14} /> 已自动忽略并保护目标院数据：{(dryRunRes.diff_summary.ignored_modules || []).join("、")}（零写入）。
                 </div>
               )}
               {(dryRunRes.diff_summary.warnings || []).map((w) => (
@@ -201,7 +208,12 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
             <CheckCircle2 size={18} /> 资产包导入完成（{commitRes.job_code}）
           </div>
           <div style={{ fontSize: 12.5, marginTop: 6 }}>
-            向量同步策略：<strong>{commitRes.vector_sync_strategy}</strong> ｜ 写入汇总：{JSON.stringify(commitRes.counts)}
+            向量同步策略：<strong>{commitRes.vector_sync_strategy}</strong>
+            {commitRes.rollback_snapshot_ready ? " ｜ 核心 5 表回滚快照已就绪" : ""}
+            {(commitRes.retained_shared_assets || []).length > 0
+              ? ` ｜ 回滚默认保留共享目录：${(commitRes.retained_shared_assets || []).join("、")}`
+              : ""}
+            {" ｜ "}写入汇总：{JSON.stringify(commitRes.counts)}
           </div>
         </div>
       )}

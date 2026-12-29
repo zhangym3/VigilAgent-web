@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import {
@@ -9,12 +9,16 @@ import {
   getAlignedTargetCodes,
   INSUR_CLASS_OPTIONS,
   normalizeCanonicalCat,
-  StdCatalogItem
+  PresetStdTarget,
+  StdCatalogItem,
+  StdCodeBridgeLookupHit,
+  StdCodeBridgeLookupRes
 } from "./catalogTypes";
 
 interface MappingEditModalProps {
   open: boolean;
   editingItem: CatalogMappingItem | null;
+  presetStdTarget?: PresetStdTarget | null;
   datasources: Array<{ ds_code: string; ds_name: string }>;
   catalogTypes?: CatalogTargetTypeItem[];
   defaultDsCode?: string;
@@ -27,6 +31,7 @@ interface MappingEditModalProps {
 export const MappingEditModal: React.FC<MappingEditModalProps> = ({
   open,
   editingItem,
+  presetStdTarget,
   datasources,
   catalogTypes,
   defaultDsCode = "DEFAULT",
@@ -55,12 +60,20 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
 
   const [sysSearch, setSysSearch] = useState("");
   const [sysHits, setSysHits] = useState<StdCatalogItem[]>([]);
+  const [altStdCodes, setAltStdCodes] = useState<string[]>([]);
+  const [altSearch, setAltSearch] = useState("");
+  const [altHits, setAltHits] = useState<StdCatalogItem[]>([]);
+  const [globalBridgeHits, setGlobalBridgeHits] = useState<StdCodeBridgeLookupHit[]>([]);
   const [busy, setBusy] = useState(false);
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     setSysSearch("");
     setSysHits([]);
+    setAltSearch("");
+    setAltHits([]);
+    setGlobalBridgeHits([]);
     if (editingItem) {
       setSourceDs(editingItem.source_ds_code || defaultDsCode || "DEFAULT");
       setCatalogType(normalizeCanonicalCat(editingItem.canonical_catalog_type || editingItem.catalog_type));
@@ -81,21 +94,57 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
       setInsurCode(editingItem.insur_code || "");
       setStdName(editingItem.std_name || "");
       setStdCategoryCode(editingItem.std_category_code || "");
+      const rawAlt = editingItem.category_attrs?.alt_std_codes;
+      setAltStdCodes(Array.isArray(rawAlt) ? rawAlt.map((x) => String(x).trim()).filter(Boolean) : []);
     } else {
       setSourceDs(defaultDsCode || "DEFAULT");
-      setCatalogType(normalizeCanonicalCat(defaultCatalogType || "charge"));
+      setCatalogType(normalizeCanonicalCat(presetStdTarget?.catalog_type || defaultCatalogType || "charge"));
       setHisCode("");
       setHisName("");
       setHisSpec("");
       setHisCategoryCode("");
       setHisItemId("");
       setInsurClass("");
-      setStdCode("");
-      setInsurCode("");
-      setStdName("");
-      setStdCategoryCode("");
+      setStdCode(presetStdTarget?.std_code || "");
+      setInsurCode(presetStdTarget?.insur_code || "");
+      setStdName(presetStdTarget?.std_name || "");
+      setStdCategoryCode(presetStdTarget?.std_category_code || "");
+      setAltStdCodes([]);
     }
-  }, [open, editingItem, defaultDsCode, defaultCatalogType]);
+  }, [open, editingItem, presetStdTarget, defaultDsCode, defaultCatalogType]);
+
+  useEffect(() => {
+    if (!open || !stdCode.trim()) {
+      setGlobalBridgeHits([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void apiFetch<StdCodeBridgeLookupRes>(
+        `/api/v1/catalog/std-code-bridges/lookup?code=${encodeURIComponent(stdCode.trim())}`
+      )
+        .then((res) => setGlobalBridgeHits(res.items || []))
+        .catch(() => setGlobalBridgeHits([]));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [open, stdCode]);
+
+  useEffect(() => {
+    if (!open || !altSearch.trim()) {
+      setAltHits([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const qs = new URLSearchParams({
+        catalog_type: catalogType,
+        keyword: altSearch.trim(),
+        limit: "6"
+      });
+      void apiFetch<{ items: StdCatalogItem[] }>(`/api/v1/catalog/std-items?${qs.toString()}`)
+        .then((res) => setAltHits(res.items || []))
+        .catch(() => setAltHits([]));
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [open, catalogType, altSearch]);
 
   useEffect(() => {
     if (!open || !sysSearch.trim()) {
@@ -128,10 +177,12 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
   };
 
   const handleSubmit = async () => {
+    if (submitLockRef.current) return;
     if (!hisCode.trim() || !hisName.trim()) {
       onError("请填写对接系统编码和院内名称");
       return;
     }
+    submitLockRef.current = true;
     setBusy(true);
     try {
       const hasSys = !!stdCode.trim();
@@ -146,6 +197,14 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
         nextAttrs.his_item_id = trimmedFeeId;
       } else {
         delete nextAttrs.his_item_id;
+      }
+      const cleanAlt = altStdCodes
+        .map((c) => c.trim())
+        .filter((c) => c && c !== stdCode.trim());
+      if (cleanAlt.length > 0) {
+        nextAttrs.alt_std_codes = Array.from(new Set(cleanAlt));
+      } else {
+        delete nextAttrs.alt_std_codes;
       }
       const payload = {
         source_ds_code: sourceDs.trim() || "DEFAULT",
@@ -176,6 +235,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
     } catch (e) {
       onError(e instanceof Error ? e.message : "保存对接系统编码失败");
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   };
@@ -384,6 +444,115 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
               <div style={{ fontSize: 11.5, color: "var(--text-sub)" }}>
                 标准名称：<strong>{stdName}</strong>
                 {stdCategoryCode ? ` · 控费分类 ${stdCategoryCode}` : ""}
+              </div>
+            )}
+          </div>
+
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              background: "var(--bg-subtle)",
+              border: "1px solid var(--border-soft)",
+              borderRadius: 10,
+              padding: 10,
+              display: "flex",
+              flexDirection: "column",
+              gap: 6
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <strong style={{ fontSize: 12 }}>双轨附加等价标准码（选填）</strong>
+              <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                不改主编码，仅追加立项指南新码/特例标准码以同步命中规则与项目组
+              </span>
+            </div>
+
+            {globalBridgeHits.length > 0 && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: "var(--success)", fontWeight: 600 }}>全局双轨桥已自动关联：</span>
+                {globalBridgeHits.map((bh) => (
+                  <span
+                    key={bh.scope_code}
+                    className="pill pill-green"
+                    style={{ fontSize: 11, fontFamily: "monospace" }}
+                    title={`${bh.peer_name || bh.peer_code}（关联 ${bh.peer_rule_count} 条规则）`}
+                  >
+                    {bh.peer_code}
+                    {bh.peer_name ? ` ${bh.peer_name}` : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {altStdCodes.length > 0 && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {altStdCodes.map((ac) => (
+                  <span
+                    key={ac}
+                    className="pill pill-blue"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontFamily: "monospace" }}
+                  >
+                    {ac}
+                    <button
+                      type="button"
+                      style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, lineHeight: 1 }}
+                      aria-label={`移除 ${ac}`}
+                      onClick={() => setAltStdCodes((prev) => prev.filter((x) => x !== ac))}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                className="input"
+                style={{ fontSize: 12, flex: 1 }}
+                value={altSearch}
+                onChange={(e) => setAltSearch(e.target.value)}
+                placeholder="搜索标准目录添加附加等价码，或直接回车添加输入编码（如 013301000010000）..."
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && altSearch.trim()) {
+                    e.preventDefault();
+                    const codeVal = altSearch.trim();
+                    if (codeVal !== stdCode.trim()) {
+                      setAltStdCodes((prev) => (prev.includes(codeVal) ? prev : [...prev, codeVal]));
+                    }
+                    setAltSearch("");
+                    setAltHits([]);
+                  }
+                }}
+              />
+            </div>
+            {altHits.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 130, overflowY: "auto" }}>
+                {altHits.map((it) => {
+                  const aligned = getAlignedTargetCodes(it);
+                  const codeVal = aligned.std_code;
+                  return (
+                    <button
+                      key={`alt-${it.id}`}
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ justifyContent: "space-between", textAlign: "left" }}
+                      onClick={() => {
+                        if (codeVal && codeVal !== stdCode.trim()) {
+                          setAltStdCodes((prev) => (prev.includes(codeVal) ? prev : [...prev, codeVal]));
+                        }
+                        setAltSearch("");
+                        setAltHits([]);
+                      }}
+                    >
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <code style={{ marginRight: 6 }}>{codeVal}</code>
+                        {it.item_name}
+                      </span>
+                      <span style={{ fontSize: 11, color: "var(--primary)", flexShrink: 0 }}>+ 添加</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

@@ -2,14 +2,18 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, Download, FileSpreadsheet, Lock, Upload } from "lucide-react";
 import {
   BundleType,
+  DEFAULT_STANDARD_DELIVERY_OPTIONS,
   DistributionMode,
+  ExchangeAttachOptions,
   ExchangeModuleInfo,
+  ExchangePreset,
   TabularRuleImportRes,
   downloadTabularExport,
   exportBundle,
   fetchExchangeModules,
   importRuleLedgerTabular
 } from "../../api/exchangeApi";
+import { AttachOptionsSelector } from "../../components/exchange/AttachOptionsSelector";
 
 const TABULAR_TARGETS: Array<{ code: string; label: string }> = [
   { code: "rule_ledger", label: "规则台账（3 Sheet：台账/绑定/词条）" },
@@ -34,6 +38,10 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
   const [exportMode, setExportMode] = useState<"full" | "incremental">("full");
   const [sinceIso, setSinceIso] = useState("");
   const [incMapping, setIncMapping] = useState(false);
+  const [showDrAdv, setShowDrAdv] = useState(false);
+  const [showAttachExt, setShowAttachExt] = useState(false);
+  const [extPreset, setExtPreset] = useState<ExchangePreset>("standard_delivery");
+  const [extAttach, setExtAttach] = useState<ExchangeAttachOptions>({ ...DEFAULT_STANDARD_DELIVERY_OPTIONS });
   const [incOverride, setIncOverride] = useState(false);
   const [selectedTiers, setSelectedTiers] = useState<string[]>(["national", "province", "city"]);
   const [includeHospitalTier, setIncludeHospitalTier] = useState(false);
@@ -71,15 +79,20 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
         format: encrypt ? "vpkg_enc" : "vpkg",
         encrypt_passphrase: encrypt ? passphrase.trim() : null,
         release_tag: releaseTag.trim() || null,
-        include_item_mapping: incMapping,
+        include_item_mapping: distMode === "same_org" ? incMapping : false,
         include_org_overrides: incOverride,
         rule_tiers: selectedTiers.length > 0 ? selectedTiers : null,
         region_packs: exportRegionPacks.trim()
           ? exportRegionPacks.split(/[,，\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean)
           : null,
-        include_hospital_tier: includeHospitalTier
+        include_hospital_tier: includeHospitalTier,
+        exchange_preset: showAttachExt ? extPreset : null,
+        attach_options: showAttachExt ? extAttach : null
       });
       onToast(`已导出 ${res.filename}（任务 ${res.jobCode}）`);
+      if (res.warningMessages.length > 0) {
+        onToast(res.warningMessages.join("；"), true);
+      }
     } catch (e) {
       onToast(e instanceof Error ? e.message : "导出失败", true);
     } finally {
@@ -221,10 +234,47 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
               placeholder="限定地区包编码（逗号分隔，留空导出全部已选层级，如 JL_PROVINCE_2026）"
               style={{ fontSize: 11.5 }}
             />
-            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={incMapping} onChange={(e) => setIncMapping(e.target.checked)} />
-              包含院内 HIS 对码台账（item_mapping，跨院默认关闭）
-            </label>
+            {distMode === "cross_org" ? (
+              <div style={{ fontSize: 11.5, color: "#991B1B", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "5px 8px" }}>
+                跨院分发自动跳过院内对码（<code>item_mapping</code>），对码请前往「贯标与目录中心」独立维护。
+              </div>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowDrAdv((v) => !v)}
+                  style={{ border: 0, background: "transparent", padding: 0, fontSize: 11.5, fontWeight: 600, color: "#B45309", cursor: "pointer" }}
+                >
+                  {showDrAdv ? "▾" : "▸"} 同构灾备高级选项（含院内对码备份）
+                </button>
+                {showDrAdv && (
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 5 }}>
+                    <input type="checkbox" checked={incMapping} onChange={(e) => setIncMapping(e.target.checked)} />
+                    包含院内 HIS 对码台账（item_mapping，仅限同构灾备恢复）
+                  </label>
+                )}
+              </div>
+            )}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAttachExt((v) => !v)}
+                style={{ border: 0, background: "transparent", padding: 0, fontSize: 11.5, fontWeight: 600, color: "#4338CA", cursor: "pointer" }}
+              >
+                {showAttachExt ? "▾" : "▸"} 可插拔底层支撑附加选项（13 项 · 6+7 渐进配置）
+              </button>
+              {showAttachExt && (
+                <div style={{ marginTop: 6 }}>
+                  <AttachOptionsSelector
+                    preset={extPreset}
+                    onPresetChange={setExtPreset}
+                    options={extAttach}
+                    onChange={setExtAttach}
+                    distributionMode={distMode}
+                  />
+                </div>
+              )}
+            </div>
             <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <input type="checkbox" checked={incOverride} onChange={(e) => setIncOverride(e.target.checked)} />
               包含分院差异覆写（org_rule_override）

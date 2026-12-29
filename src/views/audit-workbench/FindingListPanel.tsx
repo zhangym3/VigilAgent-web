@@ -13,7 +13,6 @@ import {
   History,
   Layers,
   ListChecks,
-  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -28,6 +27,8 @@ import {
   X,
 } from "lucide-react";
 import { DrgAppliesInlinePanel, SpecialApprovalsInlinePanel } from "./WorkbenchCategoryPanels";
+import { FindingActionButtons } from "./FindingActionButtons";
+import { PreOrderFindingCard } from "./PreOrderFindingCard";
 import { PaginationBar } from "../../components/PaginationBar";
 import {
   buildWorkbenchIfaceModel,
@@ -124,8 +125,8 @@ interface FindingListPanelProps {
   eventsLoading: boolean;
   activeDrawerFindingId: number | null;
   busy: string;
-  toast: string;
-  err: string;
+  toast?: string;
+  err?: string;
   verifyFeedback?: VerifyFeedbackBanner | null;
   onInspectFailedDetail?: (detail: VerifyFailureDetail) => void;
   onClearBanner: () => void;
@@ -216,13 +217,11 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
   eventsLoading,
   activeDrawerFindingId,
   busy,
-  toast,
-  err,
   verifyFeedback = null,
   onInspectFailedDetail,
   onClearBanner,
 }) => {
-  const [openPopover, setOpenPopover] = useState<null | "clinical" | "approvals" | "actions" | "moreTabs" | "filters">(null);
+  const [openPopover, setOpenPopover] = useState<null | "clinical" | "approvals" | "moreTabs" | "filters">(null);
   const popScopeRef = useRef<HTMLDivElement | null>(null);
   const [verifyFeedbackExpanded, setVerifyFeedbackExpanded] = useState(false);
   const [chargeChip, setChargeChip] = useState<ChargeFilterChip>("all");
@@ -449,7 +448,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
     </div>
   );
 
-  const togglePopover = (key: "clinical" | "approvals" | "actions" | "moreTabs" | "filters") => {
+  const togglePopover = (key: "clinical" | "approvals" | "moreTabs" | "filters") => {
     setOpenPopover((cur) => (cur === key ? null : key));
   };
 
@@ -673,32 +672,6 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
         </div>
       )}
 
-      {!verifyFeedback && (toast || err) && (
-        <div
-          style={{
-            padding: "5px 10px",
-            borderRadius: 8,
-            background: err ? "var(--danger-soft)" : "var(--primary-soft)",
-            color: err ? "var(--danger)" : "var(--primary)",
-            border: `1px solid ${err ? "#fecaca" : "#bfdbfe"}`,
-            fontSize: 12,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexShrink: 0,
-          }}
-        >
-          <span>{err || toast}</span>
-          <button
-            type="button"
-            onClick={onClearBanner}
-            style={{ border: 0, background: "transparent", cursor: "pointer", color: "inherit" }}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
       {!wb ? (
         <div
           className="va-card"
@@ -739,6 +712,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
             const approvalPills: Array<{ key: string; label: string; count: number; color: string; bg: string; border: string; action?: () => void }> = [];
             if (b) {
               if ((b.self_to_insur_pending ?? 0) > 0) approvalPills.push({ key: "self_to_insur", label: `自费转医保待审 ×${b.self_to_insur_pending}`, count: b.self_to_insur_pending!, color: "#7C3AED", bg: "#F5F3FF", border: "#DDD6FE" });
+              if ((b.pre_order_force_pending ?? 0) > 0) approvalPills.push({ key: "pre_order_force", label: `事前强制执行待审 ×${b.pre_order_force_pending}`, count: b.pre_order_force_pending!, color: "#6D28D9", bg: "#F5F3FF", border: "#C4B5FD", action: () => { onCenterTabChange("summary"); onSceneModeChange("pre_order"); } });
               if ((b.dept_review_pending ?? 0) > 0) approvalPills.push({ key: "mid_appeal", label: `明细申诉·待科审 ×${b.dept_review_pending}`, count: b.dept_review_pending!, color: "#0F766E", bg: "#F0FDFA", border: "#99F6E4" });
               if ((b.mid_appeal_pending ?? 0) > 0) approvalPills.push({ key: "mid_appeal", label: `明细申诉·待终审 ×${b.mid_appeal_pending}`, count: b.mid_appeal_pending!, color: "#2563EB", bg: "#EFF6FF", border: "#BFDBFE" });
               if ((b.fixed_appr_pending ?? 0) > 0) approvalPills.push({ key: "fixed_appr", label: `固定费用免收待审 ×${b.fixed_appr_pending}`, count: b.fixed_appr_pending!, color: "#EA580C", bg: "#FFF7ED", border: "#FED7AA" });
@@ -1035,7 +1009,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     )}
                   </div>
 
-                  {/* Right: Compact Role Toggle + Primary Actions + More Actions Popover */}
+                  {/* Right: Compact Role Toggle + Inline Patient & Utility Actions */}
                   <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0, flexWrap: "wrap" }}>
                     {canSwitchRole ? (
                       <button
@@ -1067,32 +1041,115 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       </span>
                     )}
 
+                    <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 1px", flexShrink: 0 }} />
+
                     {role === "auditor" ? (
                       <>
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
-                          style={{ height: 26, padding: "0 9px", fontSize: 11.5 }}
+                          style={{ height: 26, padding: "0 9px", fontSize: 11.5, whiteSpace: "nowrap" }}
                           disabled={Boolean(busy)}
                           onClick={() => onPatientAction("insur_approve")}
                         >
                           <ShieldCheck size={12} /> 审核通过
                         </button>
+                        {wb.encounter.status === "discharged" && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap", color: "#b45309", borderColor: "#fcd34d", background: "#fffbeb" }}
+                            disabled={Boolean(busy)}
+                            onClick={() => onPatientAction("undo_insur_approve")}
+                          >
+                            撤消审核
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-sm"
-                          style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          disabled={Boolean(busy)}
+                          onClick={() => onPatientAction("pre_discharge")}
+                        >
+                          预出院
+                        </button>
+                        {canUndoPreDischarge && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap", color: "#b45309", borderColor: "#fcd34d", background: "#fffbeb" }}
+                            disabled={Boolean(busy)}
+                            onClick={() => onPatientAction("undo_pre_discharge")}
+                          >
+                            撤销预出院
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          disabled={Boolean(busy)}
+                          onClick={() => onPatientAction("transfer_dept")}
+                        >
+                          转出科室
+                        </button>
+                        {canUndoTransfer && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                            disabled={Boolean(busy)}
+                            onClick={() => onPatientAction("undo_transfer_dept")}
+                          >
+                            撤消转科
+                          </button>
+                        )}
+
+                        <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 1px", flexShrink: 0 }} />
+
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
                           title="向 HIS 核查当前患者增量费用/退费并执行全案重算"
                           disabled={busy === "recheck"}
                           onClick={onRecheck}
                         >
                           <RefreshCw size={11} /> {busy === "recheck" ? "校验中..." : "费用校验"}
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          title="费用同步（从 HIS 拉取）"
+                          disabled={Boolean(busy)}
+                          onClick={onSyncCurrent}
+                        >
+                          <RefreshCw size={11} /> {busy === "sync_current" ? "同步中..." : "费用同步"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          onClick={onOpenSpecialModal}
+                        >
+                          <Plus size={11} /> 登记特批
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          title="导出明细 CSV"
+                          onClick={onExportCsv}
+                        >
+                          <Download size={11} /> 导出 CSV
+                        </button>
                         {onToggleDrawer && (
                           <button
                             type="button"
                             className={`btn btn-sm ${drawerOpen ? "btn-primary" : ""}`}
-                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
                             onClick={onToggleDrawer}
                             title={drawerOpen ? "收起右侧证据抽屉" : "展开右侧证据与AI抽屉"}
                           >
@@ -1105,101 +1162,95 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
-                          style={{ height: 26, padding: "0 9px", fontSize: 11.5 }}
+                          style={{ height: 26, padding: "0 9px", fontSize: 11.5, whiteSpace: "nowrap" }}
                           disabled={Boolean(busy)}
                           onClick={() => onPatientAction("pre_discharge")}
                         >
                           预出院
                         </button>
+                        {canUndoPreDischarge && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap", color: "#b45309", borderColor: "#fcd34d", background: "#fffbeb" }}
+                            disabled={Boolean(busy)}
+                            onClick={() => onPatientAction("undo_pre_discharge")}
+                          >
+                            撤销预出院
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-sm"
-                          style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          disabled={Boolean(busy)}
+                          onClick={() => onPatientAction("transfer_dept")}
+                        >
+                          转出科室
+                        </button>
+                        {canUndoTransfer && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                            disabled={Boolean(busy)}
+                            onClick={() => onPatientAction("undo_transfer_dept")}
+                          >
+                            撤消转科
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          title="报指征（重复住院）"
+                          disabled={Boolean(busy)}
+                          onClick={() => onPatientAction("inp_repeat")}
+                        >
+                          报指征
+                        </button>
+
+                        <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 1px", flexShrink: 0 }} />
+
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
                           title="向 HIS 核查当前患者增量费用/退费并执行全案重算"
                           disabled={busy === "recheck"}
                           onClick={onRecheck}
                         >
                           <RefreshCw size={11} /> {busy === "recheck" ? "校验中..." : "费用校验"}
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          title="费用同步（从 HIS 拉取）"
+                          disabled={Boolean(busy)}
+                          onClick={onSyncCurrent}
+                        >
+                          <RefreshCw size={11} /> {busy === "sync_current" ? "同步中..." : "费用同步"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          onClick={() => onCenterTabChange("selfbill")}
+                        >
+                          <Printer size={11} /> 打印自费告知
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, padding: "0 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
+                          title="导出明细 CSV"
+                          onClick={onExportCsv}
+                        >
+                          <Download size={11} /> 导出 CSV
+                        </button>
                       </>
                     )}
-
-                    <div className="aw-pop-anchor">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ height: 26, width: 28, padding: 0 }}
-                        onClick={() => togglePopover("actions")}
-                        title="更多病例操作"
-                        aria-label="更多病例操作"
-                      >
-                        <MoreHorizontal size={14} />
-                      </button>
-                      {openPopover === "actions" && (
-                        <div className="aw-popover" role="menu">
-                          {role === "auditor" ? (
-                            <>
-                              {wb.encounter.status === "discharged" && (
-                                <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("undo_insur_approve"); }}>
-                                  撤消审核
-                                </button>
-                              )}
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("pre_discharge"); }}>
-                                预出院
-                              </button>
-                              {canUndoPreDischarge && (
-                                <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("undo_pre_discharge"); }}>
-                                  撤消预出
-                                </button>
-                              )}
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("transfer_dept"); }}>
-                                转出科室
-                              </button>
-                              {canUndoTransfer && (
-                                <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("undo_transfer_dept"); }}>
-                                  撤消转科
-                                </button>
-                              )}
-                              <div className="rs-more-divider" />
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onSyncCurrent(); }}>
-                                <RefreshCw size={12} /> {busy === "sync_current" ? "同步中..." : "费用同步（从 HIS 拉取）"}
-                              </button>
-                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onOpenSpecialModal(); }}>
-                                <Plus size={12} /> 登记特批
-                              </button>
-                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onExportCsv(); }}>
-                                <Download size={12} /> 导出明细 CSV
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy) || !canUndoPreDischarge} onClick={() => { setOpenPopover(null); onPatientAction("undo_pre_discharge"); }}>
-                                撤消预出
-                              </button>
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("transfer_dept"); }}>
-                                转出科室
-                              </button>
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy) || !canUndoTransfer} onClick={() => { setOpenPopover(null); onPatientAction("undo_transfer_dept"); }}>
-                                撤消转科
-                              </button>
-                              <div className="rs-more-divider" />
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onSyncCurrent(); }}>
-                                <RefreshCw size={12} /> {busy === "sync_current" ? "同步中..." : "费用同步（从 HIS 拉取）"}
-                              </button>
-                              <button type="button" className="rs-more-item" disabled={Boolean(busy)} onClick={() => { setOpenPopover(null); onPatientAction("inp_repeat"); }}>
-                                报指征（重复住院）
-                              </button>
-                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onCenterTabChange("selfbill"); }}>
-                                <Printer size={12} /> 打印自费告知
-                              </button>
-                              <button type="button" className="rs-more-item" onClick={() => { setOpenPopover(null); onExportCsv(); }}>
-                                <Download size={12} /> 导出明细 CSV
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </div>
 
@@ -1362,9 +1413,10 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
           {centerTab === "summary" && (() => {
             const activeSummaryFilters =
               (sevFilter ? 1 : 0) +
-              (woFilter !== (isPreOrderView ? "all" : "open") ? 1 : 0) +
+              (!isPreOrderView && woFilter !== "open" ? 1 : 0) +
               (!isPreOrderView && appealKindFilter !== "all" ? 1 : 0) +
               (showSelfPayInSummary ? 1 : 0);
+            const preOrderClosedCount = Math.max(0, preOrderTotalCount - preOrderOpenCount);
             return (
             <div className="va-card aw-workspace-card">
               <div className="aw-toolbar">
@@ -1373,6 +1425,59 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     <input type="checkbox" checked={allChecked} onChange={onToggleCheckAll} style={{ accentColor: isPreOrderView ? "#7c3aed" : "#2563eb" }} />
                     全选
                   </label>
+                  {isPreOrderView && (
+                    <div className="po-status-seg" role="group" aria-label="事前拦截状态筛选">
+                      <button
+                        type="button"
+                        className={`po-status-seg-btn ${woFilter === "open" ? "active-purple" : ""}`}
+                        onClick={() => onWoFilterChange("open")}
+                      >
+                        待处理
+                        <span
+                          className="po-status-count tabular"
+                          style={{
+                            background: preOrderOpenCount > 0 ? "#7C3AED" : "#E2E8F0",
+                            color: preOrderOpenCount > 0 ? "#FFFFFF" : "#475569",
+                          }}
+                        >
+                          {preOrderOpenCount}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`po-status-seg-btn ${woFilter === "all" ? "active" : ""}`}
+                        onClick={() => onWoFilterChange("all")}
+                      >
+                        全部
+                        {preOrderTotalCount > 0 && (
+                          <span
+                            className="po-status-count tabular"
+                            style={{ background: "#E2E8F0", color: "#334155" }}
+                          >
+                            {preOrderTotalCount}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className={`po-status-seg-btn ${woFilter === "done" ? "active-green" : ""}`}
+                        onClick={() => onWoFilterChange("done")}
+                      >
+                        已闭环
+                        {preOrderTotalCount > 0 && (
+                          <span
+                            className="po-status-count tabular"
+                            style={{
+                              background: woFilter === "done" ? "#D1FAE5" : "#E2E8F0",
+                              color: woFilter === "done" ? "#047857" : "#475569",
+                            }}
+                          >
+                            {preOrderClosedCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
                   <div style={{ display: "inline-flex", background: "#eef2f6", padding: 2, borderRadius: 6 }}>
                     <button
                       type="button"
@@ -1454,7 +1559,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                             </div>
                           </div>
                         )}
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                        <div style={{ display: "grid", gridTemplateColumns: isPreOrderView ? "1fr" : "1fr 1fr", gap: 6 }}>
                           <div>
                             <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 3 }}>级别</div>
                             <select
@@ -1470,19 +1575,21 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               <option value="info">告知</option>
                             </select>
                           </div>
-                          <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 3 }}>核销状态</div>
-                            <select
-                              className="select"
-                              value={woFilter}
-                              onChange={(e) => onWoFilterChange(e.target.value as "all" | "open" | "done")}
-                              style={{ fontSize: 11.5, padding: "3px 6px", height: 28 }}
-                            >
-                              <option value="open">仅未核销</option>
-                              <option value="all">全部状态</option>
-                              <option value="done">仅已核销</option>
-                            </select>
-                          </div>
+                          {!isPreOrderView && (
+                            <div>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 3 }}>核销状态</div>
+                              <select
+                                className="select"
+                                value={woFilter}
+                                onChange={(e) => onWoFilterChange(e.target.value as "all" | "open" | "done")}
+                                style={{ fontSize: 11.5, padding: "3px 6px", height: 28 }}
+                              >
+                                <option value="open">仅未核销</option>
+                                <option value="all">全部状态</option>
+                                <option value="done">仅已核销</option>
+                              </select>
+                            </div>
+                          )}
                         </div>
                         {((summary?.self_pay_notice_count ?? 0) > 0 || spUnsignedCount > 0) && (
                           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", padding: "5px 8px", borderRadius: 7, cursor: "pointer" }}>
@@ -1552,19 +1659,48 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   )}
                 </div>
 
-                <input
-                  className="input"
-                  placeholder="搜项目 / 编码 / 规则..."
-                  value={findingKw}
-                  onChange={(e) => onFindingKwChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") onFindingSearchSubmit();
-                  }}
-                  style={{ fontSize: 12, padding: "0 9px", height: 26, width: 185 }}
-                />
+                <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+                  <input
+                    className="input"
+                    placeholder="搜项目 / 编码 / 规则..."
+                    value={findingKw}
+                    onChange={(e) => onFindingKwChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") onFindingSearchSubmit();
+                    }}
+                    style={{
+                      fontSize: 12,
+                      padding: findingKw.trim() ? "0 24px 0 9px" : "0 9px",
+                      height: 26,
+                      width: 185,
+                    }}
+                  />
+                  {findingKw.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onFindingKwChange("")}
+                      title="清空搜索"
+                      aria-label="清空搜索"
+                      style={{
+                        position: "absolute",
+                        right: 5,
+                        border: 0,
+                        background: "transparent",
+                        color: "#94A3B8",
+                        cursor: "pointer",
+                        padding: 2,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="aw-scroll-body" style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="aw-scroll-body aw-card-stack">
                 {(isSceneTransitioning || (wbLoading && rows.length === 0)) && (
                   <div
                     className="card"
@@ -1578,10 +1714,49 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     {isPreOrderView ? "正在加载事前开单拦截记录..." : "正在加载审签疑点..."}
                   </div>
                 )}
-                {!isSceneTransitioning && rows.map((f) => {
+                {!isSceneTransitioning && rows.map((f, idx) => {
                   const k = keyOf(f);
                   const isChecked = checkedKeys.includes(k);
                   const isDrawerOpenHere = activeDrawerFindingId === (f.latest_finding_id || f.id);
+                  if (isPreOrderView) {
+                    const showClosedDivider =
+                      woFilter === "all" &&
+                      idx > 0 &&
+                      !rows[idx - 1].is_written_off &&
+                      f.is_written_off &&
+                      rows.slice(idx).every((r) => r.is_written_off);
+                    return (
+                      <React.Fragment key={k}>
+                        {showClosedDivider && (
+                          <div className="po-section-divider">
+                            已闭环记录 · HIS重验 / 登记通过 / 弹窗处置
+                          </div>
+                        )}
+                        <PreOrderFindingCard
+                          finding={f}
+                          findingKey={k}
+                          charges={charges}
+                          role={role}
+                          canDeptReview={canDeptReview}
+                          busy={busy}
+                          grouped={grouped}
+                          isChecked={isChecked}
+                          isDrawerOpenHere={isDrawerOpenHere}
+                          isExpanded={expandedPreOrderGroupKeys.has(k)}
+                          onToggleCheck={onToggleCheck}
+                          onToggleExpand={togglePreOrderGroupExpand}
+                          onOpenDrawer={(finding, tab) => onOpenDrawer(finding, tab)}
+                          onCenterTabChange={onCenterTabChange}
+                          onSingleAction={onSingleAction}
+                          onVerifyFinding={onVerifyFinding}
+                          onPreOrderReverifyFinding={onPreOrderReverifyFinding}
+                          onPreOrderManualPassFinding={onPreOrderManualPassFinding}
+                          onPreOrderRevokePassFinding={onPreOrderRevokePassFinding}
+                          onOpenPreOrderRunDetail={onOpenPreOrderRunDetail}
+                        />
+                      </React.Fragment>
+                    );
+                  }
                   const isSelfPayNoticeRow =
                     !f.is_written_off &&
                     (String((f.eval_trace as Record<string, unknown> | undefined)?.result ?? "") === "8" ||
@@ -1679,6 +1854,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                       key={k}
                       className="card"
                       style={{
+                        flexShrink: 0,
                         position: "relative",
                         overflow: "hidden",
                         padding: "11px 14px 11px 16px",
@@ -2123,8 +2299,8 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           ) : (
                           <button
                             type="button"
-                            onClick={() => onOpenDrawer(f, "insur")}
-                            title={amtBasis.detailText || "点击查看费用与拦截明细"}
+                            onClick={() => onOpenDrawer(f, "emr")}
+                            title={amtBasis.detailText || "点击查看病历与计费明细"}
                             style={{
                               display: "flex",
                               flexDirection: "column",
@@ -2178,190 +2354,20 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                               批次明细
                             </button>
                           )}
-                          {isPreOrderView && onPreOrderReverifyFinding && (() => {
-                            const PROTECTED_PO = new Set([
-                              "his_popup_self_pay",
-                              "his_popup_cancelled",
-                              "manual_pass",
-                              "manual_self_pay",
-                              "self_pay_to_insur",
-                              "special_approval",
-                              "insur_approved",
-                              "doctor_self_pay",
-                            ]);
-                            const allProtectedClosed =
-                              f.is_written_off &&
-                              (!f.open_finding_ids || f.open_finding_ids.length === 0) &&
-                              Array.isArray(f.sub_findings) &&
-                              f.sub_findings.length > 0 &&
-                              f.sub_findings.every(
-                                (sf) =>
-                                  sf.is_written_off &&
-                                  Boolean(sf.handle_method) &&
-                                  PROTECTED_PO.has(String(sf.handle_method))
-                              );
-                            return (
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                title={
-                                  allProtectedClosed
-                                    ? "已通过弹窗转自费/人工登记闭环，无需重复 HIS 重验"
-                                    : f.is_written_off
-                                      ? "再次从 HIS 实时抓取最新医嘱与费用复核"
-                                      : "强制从 HIS 抓取最新诊断、病历与费用并重新校验"
-                                }
-                                disabled={Boolean(busy) || allProtectedClosed}
-                                onClick={() => onPreOrderReverifyFinding(f)}
-                              >
-                                {busy === `po_reverify:${k}` ? "重验中..." : f.is_written_off ? "再次重验" : "HIS重验"}
-                              </button>
-                            );
-                          })()}
-                          {isPreOrderView && !f.is_written_off && role === "auditor" && onPreOrderManualPassFinding && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ color: "#047857", borderColor: "#a7f3d0", background: "#ecfdf5" }}
-                              title="登记通过该事前拦截记录（可标记为转自费）"
-                              disabled={Boolean(busy)}
-                              onClick={() => onPreOrderManualPassFinding(f)}
-                            >
-                              登记通过
-                            </button>
-                          )}
-                          {isPreOrderView &&
-                            f.is_written_off &&
-                            (f.writeoff_reason === "pre_order_manual_pass" || f.writeoff_reason === "pre_order_manual_self_pay") &&
-                            role === "auditor" &&
-                            onPreOrderRevokePassFinding && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={Boolean(busy)}
-                              onClick={() => onPreOrderRevokePassFinding(f)}
-                            >
-                              <RotateCcw size={12} /> 撤消通过
-                            </button>
-                          )}
-                          {!isPreOrderView && !f.is_written_off && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              title="实时核实该项 HIS 退费销账/医保上传状态并仅重审当前项目"
-                              disabled={Boolean(busy)}
-                              onClick={() => onVerifyFinding(f)}
-                            >
-                              {busy === `verify:${k}` ? "校验中..." : "校验"}
-                            </button>
-                          )}
-                          {!isPreOrderView && !f.is_written_off && role === "auditor" && (
-                            <>
-                              {isApplyInsur ? (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
-                                  disabled={Boolean(busy)}
-                                  onClick={() => onSingleAction(f, "to_insur")}
-                                >
-                                  转医保
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ color: "#047857", borderColor: "#a7f3d0", background: "#ecfdf5" }}
-                                  disabled={Boolean(busy)}
-                                  onClick={() => onSingleAction(f, "approve")}
-                                >
-                                  通过
-                                </button>
-                              )}
-                              {!isIfaceFinding && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
-                                  disabled={Boolean(busy)}
-                                  onClick={() => onSingleAction(f, "self_pay")}
-                                >
-                                  转自费
-                                </button>
-                              )}
-                              {(apStatus === "appealing" || apStatus === "dept_approved") && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  style={{ color: "#dc2626", borderColor: "#fecaca", background: "#fef2f2" }}
-                                  disabled={Boolean(busy)}
-                                  onClick={() => onSingleAction(f, "reject")}
-                                >
-                                  驳回
-                                </button>
-                              )}
-                            </>
-                          )}
-                          {!isPreOrderView && !f.is_written_off && role === "doctor" && !isIfaceFinding && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
-                                disabled={Boolean(busy)}
-                                onClick={() => onSingleAction(f, "self_pay")}
-                              >
-                                转自费
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
-                                disabled={Boolean(busy)}
-                                onClick={() => onSingleAction(f, f.is_self_pay ? "apply_insur" : "appeal")}
-                              >
-                                {f.is_self_pay ? "自费转医保" : "报指征申诉"}
-                              </button>
-                            </>
-                          )}
-                          {!isPreOrderView && !f.is_written_off && canDeptReview && apStatus === "appealing" && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ color: "#0f766e", borderColor: "#99f6e4", background: "#f0fdfa" }}
-                              disabled={Boolean(busy)}
-                              onClick={() => onSingleAction(f, "dept_approve")}
-                            >
-                              科审初核
-                            </button>
-                          )}
-                          {!isPreOrderView && f.is_written_off && apStatus === "doctor_self_pay" && role === "auditor" && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
-                              disabled={Boolean(busy)}
-                              onClick={() => onSingleAction(f, "to_insur")}
-                            >
-                              重新转医保
-                            </button>
-                          )}
-                          {!isPreOrderView && f.is_written_off && apStatus === "doctor_self_pay" && role === "doctor" && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ color: "#1d4ed8", borderColor: "#bfdbfe", background: "#eff6ff" }}
-                              disabled={Boolean(busy)}
-                              onClick={() => onSingleAction(f, "apply_insur")}
-                            >
-                              申请转医保
-                            </button>
-                          )}
-                          {!isPreOrderView && (f.is_written_off || apStatus === "rejected" || apStatus === "appealing" || apStatus === "dept_approved") && (
-                            <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => onSingleAction(f, "revoke")}>
-                              <RotateCcw size={12} /> 撤消
-                            </button>
-                          )}
+                          <FindingActionButtons
+                            finding={f}
+                            role={role}
+                            canDeptReview={canDeptReview}
+                            busy={busy}
+                            variant="row"
+                            isPreOrderView={isPreOrderView}
+                            findingKey={k}
+                            onAction={onSingleAction}
+                            onVerifyFinding={onVerifyFinding}
+                            onPreOrderReverify={onPreOrderReverifyFinding}
+                            onPreOrderManualPass={onPreOrderManualPassFinding}
+                            onPreOrderRevokePass={onPreOrderRevokePassFinding}
+                          />
                         </div>
                       </div>
                       {isIfaceFinding && ifaceModel && isIfaceTraceExpanded && (
@@ -2866,27 +2872,12 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                   </div>
                 )}
 
-              {/* Sticky Bottom Dark Frosted Batch Action Capsule (shown ONLY when items are selected) */}
+              </div>
+
+              {/* Docked Bottom Dark Frosted Batch Action Bar (outside scroll body so cards are never occluded) */}
               {selectedFindingIdsCount > 0 && (
-              <div
-                style={{
-                  position: "sticky",
-                  bottom: 6,
-                  zIndex: 20,
-                  marginTop: "auto",
-                  background: "rgba(15, 23, 42, 0.94)",
-                  backdropFilter: "blur(12px)",
-                  color: "#FFFFFF",
-                  borderRadius: 999,
-                  padding: "7px 12px 7px 16px",
-                  boxShadow: "0 14px 32px rgba(15, 23, 42, 0.28)",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 8,
-                }}
-              >
+              <div className="aw-batch-dock">
+                <div className="aw-batch-capsule">
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <span className="tabular" style={{ fontSize: 12.5, fontWeight: 700, color: "#FFFFFF" }}>
                     已选 {checkedKeys.length} 组（{selectedFindingIdsCount} 条 ·{" "}
@@ -2929,16 +2920,89 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                           {busy === "po_reverify_batch" ? "重验中..." : "批量重验"}
                         </button>
                       )}
-                      {role === "auditor" && onPreOrderManualPassBatch && (
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          style={{ background: "#059669", borderColor: "#059669" }}
-                          onClick={onPreOrderManualPassBatch}
-                          disabled={Boolean(busy) || selectedFindingIdsCount === 0}
-                        >
-                          批量登记通过
-                        </button>
+                      {role === "doctor" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onRunBatch("revoke")}
+                            disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                          >
+                            批量撤消
+                          </button>
+                          {canDeptReview && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ color: "#0f766e", borderColor: "#99f6e4", background: "#f0fdfa" }}
+                              onClick={() => onRunBatch("dept_approve")}
+                              disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                            >
+                              批量科审
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                            onClick={() => onRunBatch("self_pay")}
+                            disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                          >
+                            批量转自费
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            style={{ background: "#7C3AED", borderColor: "#7C3AED" }}
+                            onClick={() => onRunBatch("appeal")}
+                            disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                          >
+                            批量补证/提交二审
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {canDeptReview && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ color: "#0f766e", borderColor: "#99f6e4", background: "#f0fdfa" }}
+                              onClick={() => onRunBatch("dept_approve")}
+                              disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                            >
+                              批量科审
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                            onClick={() => onRunBatch("self_pay")}
+                            disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                          >
+                            批量转自费
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ color: "#dc2626", borderColor: "#fecaca", background: "#fef2f2" }}
+                            onClick={() => onRunBatch("reject")}
+                            disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                          >
+                            批量驳回
+                          </button>
+                          {onPreOrderManualPassBatch && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ background: "#059669", borderColor: "#059669" }}
+                              onClick={onPreOrderManualPassBatch}
+                              disabled={Boolean(busy) || selectedFindingIdsCount === 0}
+                            >
+                              批量登记通过
+                            </button>
+                          )}
+                        </>
                       )}
                     </>
                   ) : role === "auditor" ? (
@@ -3061,9 +3125,9 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
                     </>
                   )}
                 </div>
+                </div>
               </div>
               )}
-              </div>
               <div className="aw-table-foot">
                 <PaginationBar compact total={totalFiltered} page={findingPage} pageSize={findingPageSize} onPageChange={onFindingPageChange} />
               </div>
@@ -3394,7 +3458,7 @@ export const FindingListPanel: React.FC<FindingListPanelProps> = ({
           {/* TAB 5: 审核日志 */}
           {centerTab === "logs" && (
             <div className="va-card aw-workspace-card">
-              <div className="aw-scroll-body" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="aw-scroll-body aw-card-stack" style={{ padding: 12 }}>
                 {eventsLoading ? (
                   <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>加载审核日志中...</div>
                 ) : events.length === 0 ? (
