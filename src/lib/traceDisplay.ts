@@ -356,6 +356,13 @@ export function humanizeRawDetailCn(
       ? `病历文书未检出【${m[1].split("|").slice(0, 4).join(" / ")}】（共核验 ${m[2]} 份文书）`
       : `病历文书未检出所需临床描述（共核验 ${m[2]} 份文书）`;
   }
+  if (/^regex\s+matched=False\b/i.test(cleaned)) {
+    const pm = cleaned.match(/pattern='([^']*)/i);
+    const rawPat = pm ? pm[1].replace(/[.…]+$/, "").trim() : "";
+    const truncated = /(?:\.{2,}|…)$/.test(cleaned.trim());
+    const pat = rawPat ? `${rawPat.split("|").slice(0, 4).join(" / ")}${truncated ? "..." : ""}` : "";
+    return pat ? `病历文书未检出【${pat}】` : "病历文书未检出所需临床描述";
+  }
   m = cleaned.match(/negated_in_emr_text(?:\s+pattern='([^']*)')?(?:\s+across\s+(\d+)\s+EMR\s+texts)?/i);
   if (m) {
     const cnt = m[2] ? `，共核验 ${m[2]} 份文书` : "";
@@ -363,11 +370,17 @@ export function humanizeRawDetailCn(
       ? `病历中对【${m[1]}】为否定描述（排除阳性指征${cnt}）`
       : `病历中为否定描述（排除阳性指征${cnt}）`;
   }
-  m = cleaned.match(/matched=False(?:\s+pattern='([^']*)')?(?:\s+across\s+(\d+)\s+diagnosis\s+entries)?/i);
+  m = cleaned.match(/matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+diagnosis\s+entries/i);
   if (m) {
     const pat = m[1] ? `【${m[1].split("|").map((s) => s.trim()).filter(Boolean).slice(0, 4).join(" / ")}】` : "所需诊断";
-    const cnt = m[2] ? `（共核验 ${m[2]} 条诊断）` : "";
-    return `HIS结构化诊断未命中${pat}${cnt}`;
+    return `HIS结构化诊断未命中${pat}（共核验 ${m[2]} 条诊断）`;
+  }
+  if (/^matched=False\b/i.test(cleaned)) {
+    const pm = cleaned.match(/pattern='([^']*)/i);
+    const rawPat = pm ? pm[1].replace(/[.…]+$/, "").trim() : "";
+    const truncated = /(?:\.{2,}|…)$/.test(cleaned.trim());
+    const pat = rawPat ? `${rawPat.split("|").map((s) => s.trim()).filter(Boolean).slice(0, 4).join(" / ")}${truncated ? "..." : ""}` : "";
+    return pat ? `未命中所需诊断【${pat}】` : "未命中所需诊断";
   }
   m = cleaned.match(/excluded_by='([^']*)'\s+unit='([^']*)'\s+across\s+(\d+)\s+diagnosis\s+entries/i);
   if (m) {
