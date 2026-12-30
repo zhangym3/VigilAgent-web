@@ -197,6 +197,7 @@ export interface HisSourceSummary {
   todo_count: number;
   high_confidence_count: number;
   completion_pct: number;
+  by_catalog?: Record<string, number>;
 }
 
 export interface ImportHisRow {
@@ -220,6 +221,144 @@ export interface BatchImportRes {
   l2_high_conf: number;
   l3_candidate: number;
   l4_unmapped: number;
+}
+
+export interface HisCatalogContractSlot {
+  contract_code: string;
+  source_table: string;
+  cursor_field: string | null;
+  covered_catalog_types: string[];
+}
+
+export interface HisCatalogMatrixEntry {
+  ds_code: string;
+  ds_name: string;
+  db_type: string;
+  contracts: HisCatalogContractSlot[];
+  covered_catalog_types: string[];
+}
+
+export interface HisCatalogConflict {
+  catalog_type: string;
+  ds_codes: string[];
+}
+
+export interface HisSyncTaskRes {
+  ok?: boolean;
+  task_id: string;
+  tenant_org_id: string;
+  status: "running" | "cancelling" | "completed" | "failed" | "cancelled" | string;
+  stage: string;
+  batches_fetched: number;
+  fetched_total: number;
+  total: number;
+  created: number;
+  updated: number;
+  l1_auto_confirmed: number;
+  l2_high_conf: number;
+  l4_unmapped: number;
+  result: HisSyncRunRes | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HisSyncStatusRes {
+  configured: boolean;
+  contract_code: string;
+  ds_code: string | null;
+  ds_name: string;
+  db_type: string;
+  source_table: string;
+  cursor_field: string | null;
+  mapped_fields: string[];
+  last_sync: {
+    event_type: string;
+    created_at: string | null;
+    actor_name: string | null;
+    ds_code: string | null;
+    detail: string | null;
+    total: number | null;
+    truncated: boolean;
+  } | null;
+  matrix?: HisCatalogMatrixEntry[];
+  conflicts?: HisCatalogConflict[];
+}
+
+export interface HisSyncPreviewItem {
+  catalog_type: string;
+  his_item_code: string;
+  his_item_name: string;
+  his_spec: string | null;
+  his_fee_item_id: string | null;
+  his_insur_code: string | null;
+  insur_class: string | null;
+  biz_class: string | null;
+  sub_class: string | null;
+  match_level: string;
+  match_source: string;
+  confidence: string;
+  std_code: string | null;
+  std_name: string | null;
+  matched_insur_code: string | null;
+}
+
+export interface HisSyncPreviewRes {
+  ok: boolean;
+  configured: boolean;
+  contract_code: string;
+  ds_code?: string | null;
+  ds_name?: string;
+  db_type?: string;
+  source_table?: string;
+  cursor_field?: string | null;
+  cursor_unique_ok?: boolean | null;
+  source_total_estimate?: number | null;
+  sample_count?: number;
+  insur_code_fill_rate?: number;
+  fee_id_fill_rate?: number;
+  insur_class_fill_rate?: number;
+  sample_l1_count?: number;
+  sample_l2_count?: number;
+  sample_l4_count?: number;
+  by_catalog?: Record<string, number>;
+  warnings?: string[];
+  sample_items: HisSyncPreviewItem[];
+  detail?: string;
+}
+
+export interface HisSyncRunRes extends BatchImportRes {
+  contract_code?: string;
+  ds_code?: string | null;
+  batches_fetched?: number;
+  fetched_total?: number;
+  has_more?: boolean;
+  truncated?: boolean;
+  next_cursor?: string | null;
+  by_catalog?: Record<string, number>;
+  duration_ms?: number;
+  update_mode?: string;
+}
+
+export interface HisResetRes {
+  ok: boolean;
+  mode: "reinit" | "clear_only" | string;
+  ds_code: string;
+  aborted_reason?: string;
+  fetched_total?: number;
+  has_more?: boolean;
+  truncated?: boolean;
+  next_cursor?: string | null;
+  deleted_count?: number;
+  preserved_count?: number;
+  created?: number;
+  inherited_confirmed_count?: number;
+  l1_auto_confirmed?: number;
+  l2_high_conf?: number;
+  l4_unmapped?: number;
+  by_catalog?: Record<string, number>;
+  duration_ms?: number;
+  detail?: string;
 }
 
 export type ImportTargetType =

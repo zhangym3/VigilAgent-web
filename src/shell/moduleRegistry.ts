@@ -163,7 +163,7 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
     tabs: [
       { id: "map", label: "智能对码" },
       { id: "std", label: "国家标准库" },
-      { id: "his", label: "院内HIS目录" },
+      { id: "his", label: "HIS编码库" },
       { id: "types", label: "目录大类" },
       { id: "import", label: "统一导入" },
       { id: "exchange", label: "数据交换中心", permCode: "exchange:read" }

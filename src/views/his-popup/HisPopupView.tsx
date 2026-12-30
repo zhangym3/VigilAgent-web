@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import {
   buildHis01ViewModel,
+  parseRulePairs,
   type His01GateGroup,
   type His01GateItem,
-  type His01OpenPreOrderItem
+  type His01OpenPreOrderItem,
+  type HisPopupRuleRef
 } from "./his01Model";
 
 export type HisPopupRouteName = "HIS01" | "HIS02" | "HIS03" | "HIS99";
@@ -688,8 +690,12 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
           const hay = [
             g.title,
             g.ruleCode,
+            ...(g.ruleCodes || []),
             it.name,
             it.code,
+            it.ruleCode,
+            it.ruleName,
+            ...(it.rules || []).flatMap((rf) => [rf.code, rf.name]),
             it.summary,
             it.badgeExtra,
             it.metaLine,
@@ -1640,48 +1646,88 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
         )}
 
         {!loading && !errorMsg && route === "HIS99" && (
-          <div
-            style={{
-              ...cardStyle,
-              borderColor: "#FCA5A5",
-              background: "#FEF2F2",
-              color: "#991B1B",
-              display: "flex",
-              flexDirection: "column",
-              gap: 10
-            }}
-          >
-            <div style={{ fontSize: 15, fontWeight: 700 }}>系统校验异常</div>
-            <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-              {snapshot?.Message || snapshot?.Msg || "未知系统错误"}，请联系信息科/管理员排查。
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div
+              style={{
+                ...cardStyle,
+                borderColor: "#FCA5A5",
+                background: "#FEF2F2",
+                color: "#991B1B",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10
+              }}
+            >
+              <div style={{ fontSize: 15, fontWeight: 700 }}>系统校验异常</div>
+              <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+                {snapshot?.Message || snapshot?.Msg || "未知系统错误"}，请联系信息科/管理员排查。
+              </div>
+              <RuleTagsRow
+                rules={parseRulePairs(snapshot?.Rule, snapshot?.RuleName, snapshot?.ResultList)}
+                prefix="触发规则："
+              />
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 12, color: "#7F1D1D", fontFamily: "ui-monospace, Consolas, monospace" }}>
+                  流水号：{busiNo || "-"}
+                </span>
+                {busiNo && (
+                  <button
+                    type="button"
+                    onClick={handleCopyBusiNo}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      border: "1px solid #FCA5A5",
+                      background: "#FFFFFF",
+                      color: "#991B1B",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer"
+                    }}
+                  >
+                    {copiedBusiNo ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedBusiNo ? "已复制流水号" : "复制流水号"}</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 12, color: "#7F1D1D", fontFamily: "ui-monospace, Consolas, monospace" }}>
-                流水号：{busiNo || "-"}
-              </span>
-              {busiNo && (
-                <button
-                  type="button"
-                  onClick={handleCopyBusiNo}
+            {abnormalRows.length > 0 && (
+              <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
+                <div
                   style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                    padding: "4px 10px",
-                    borderRadius: 6,
-                    border: "1px solid #FCA5A5",
-                    background: "#FFFFFF",
-                    color: "#991B1B",
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: "pointer"
+                    padding: "9px 14px",
+                    background: "#F8FAFC",
+                    borderBottom: "1px solid #E2E8F0",
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: "#334155"
                   }}
                 >
-                  {copiedBusiNo ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedBusiNo ? "已复制流水号" : "复制流水号"}</span>
-                </button>
-              )}
-            </div>
+                  关联规则与项目明细（{abnormalRows.length} 项）
+                </div>
+                {abnormalRows.map((r, rIdx) => (
+                  <PopupItemRow
+                    key={r._rowKey}
+                    index={rIdx + 1}
+                    row={r}
+                    rules={parseRulePairs(
+                      r.Rule,
+                      r.RuleName,
+                      snapshot?.ResultList,
+                      String(r.ItemCode || r.Code || "").trim()
+                    )}
+                    showRuleInfo
+                    readOnly
+                    highlighted={false}
+                    onToggleSelfPay={() => {}}
+                    onReasonChange={() => {}}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1842,21 +1888,51 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                             <span className="va-popup-tab" style={{ fontSize: 12, color: "#64748B" }}>
                               {g.items.length} 项
                             </span>
-                            {g.ruleCode && (
-                              <span
-                                style={{
-                                  fontSize: 11.5,
-                                  color: "#475569",
-                                  background: "rgba(255,255,255,0.85)",
-                                  border: "1px solid #E2E8F0",
-                                  borderRadius: 4,
-                                  padding: "0 6px",
-                                  fontFamily: "ui-monospace, Consolas, monospace"
-                                }}
-                              >
-                                {g.ruleCode}
-                              </span>
-                            )}
+                            {(() => {
+                              const codes = g.ruleCodes && g.ruleCodes.length > 0
+                                ? g.ruleCodes
+                                : g.ruleCode
+                                  ? [g.ruleCode]
+                                  : [];
+                              if (codes.length === 0) return null;
+                              const shown = codes.slice(0, 3);
+                              const extra = codes.length - shown.length;
+                              return (
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                                  {shown.map((code) => (
+                                    <span
+                                      key={code}
+                                      style={{
+                                        fontSize: 11.5,
+                                        color: "#475569",
+                                        background: "rgba(255,255,255,0.85)",
+                                        border: "1px solid #E2E8F0",
+                                        borderRadius: 4,
+                                        padding: "0 6px",
+                                        fontFamily: "ui-monospace, Consolas, monospace"
+                                      }}
+                                    >
+                                      {code}
+                                    </span>
+                                  ))}
+                                  {extra > 0 && (
+                                    <span
+                                      style={{
+                                        fontSize: 11,
+                                        color: "#64748B",
+                                        background: "rgba(255,255,255,0.85)",
+                                        border: "1px solid #E2E8F0",
+                                        borderRadius: 4,
+                                        padding: "0 5px",
+                                        fontWeight: 600
+                                      }}
+                                    >
+                                      +{extra}
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })()}
                           </div>
                           {g.desc && (
                             <div
@@ -2237,12 +2313,27 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                             <div style={{ flex: 1, minWidth: 240, display: "flex", flexDirection: "column", gap: 4 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                 <span style={pillStyle(meta.bg, meta.color, meta.border)}>{meta.label}</span>
-                                {g.ruleCode && (
-                                  <span style={{ fontSize: 12, color: "#64748B", fontFamily: "ui-monospace, Consolas, monospace", fontWeight: 600 }}>
-                                    [{g.ruleCode}]
-                                  </span>
-                                )}
-                                <strong style={{ fontSize: 13.5, color: "#0F172A" }}>{g.ruleName}</strong>
+                                {(() => {
+                                  const headerRules = parseRulePairs(g.ruleCode, g.ruleName, snapshot?.ResultList);
+                                  if (headerRules.length === 0) {
+                                    return <strong style={{ fontSize: 13.5, color: "#0F172A" }}>{g.ruleName}</strong>;
+                                  }
+                                  return headerRules.map((rf, rfIdx) => (
+                                    <span
+                                      key={`${rf.code}|${rf.name}|${rfIdx}`}
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+                                    >
+                                      {rf.code && (
+                                        <span style={{ fontSize: 12, color: "#4338CA", fontFamily: "ui-monospace, Consolas, monospace", fontWeight: 700 }}>
+                                          [{rf.code}]
+                                        </span>
+                                      )}
+                                      <strong style={{ fontSize: 13.5, color: "#0F172A" }}>
+                                        {rf.name || g.ruleName}
+                                      </strong>
+                                    </span>
+                                  ));
+                                })()}
                                 <span className="va-popup-tab" style={{ fontSize: 12, color: "#64748B" }}>
                                   {g.items.length} 项{g.totalCents > 0 ? ` · ${fmtYuan(g.totalCents)}` : ""}
                                 </span>
@@ -2373,6 +2464,12 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                                   key={it._rowKey}
                                   index={itIdx + 1}
                                   row={it}
+                                  rules={parseRulePairs(
+                                    it.Rule,
+                                    it.RuleName,
+                                    snapshot?.ResultList,
+                                    String(it.ItemCode || it.Code || "").trim()
+                                  )}
                                   showRuleInfo={false}
                                   readOnly={false}
                                   highlighted={highlightRowKey === it._rowKey}
@@ -2435,6 +2532,12 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
                         key={r._rowKey}
                         index={rIdx + 1}
                         row={r}
+                        rules={parseRulePairs(
+                          r.Rule,
+                          r.RuleName,
+                          snapshot?.ResultList,
+                          String(r.ItemCode || r.Code || "").trim()
+                        )}
                         showRuleInfo
                         readOnly={false}
                         highlighted={highlightRowKey === r._rowKey}
@@ -2753,6 +2856,70 @@ export const HisPopupView: React.FC<HisPopupRouteParams> = ({ route, fnCode, bus
   );
 };
 
+const RuleTagsRow: React.FC<{
+  rules?: HisPopupRuleRef[];
+  prefix?: string;
+  compact?: boolean;
+}> = ({ rules, prefix, compact = false }) => {
+  if (!rules || rules.length === 0) return null;
+  const visible = rules.filter((r) => Boolean(r.code || r.name));
+  if (visible.length === 0) return null;
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: 6,
+        marginTop: compact ? 3 : 4
+      }}
+    >
+      {prefix && (
+        <span style={{ fontSize: 11.5, color: "#64748B", fontWeight: 600 }}>
+          {prefix}
+        </span>
+      )}
+      {visible.map((rf, idx) => (
+        <span
+          key={`${rf.code}|${rf.name}|${idx}`}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 5,
+            maxWidth: "100%",
+            padding: "1px 7px",
+            borderRadius: 5,
+            background: "#F8FAFC",
+            border: "1px solid #E2E8F0",
+            fontSize: 11.5,
+            lineHeight: 1.45
+          }}
+        >
+          {rf.code && (
+            <span
+              style={{
+                fontFamily: "ui-monospace, Consolas, monospace",
+                fontWeight: 700,
+                color: "#4338CA",
+                background: "#EEF2FF",
+                borderRadius: 3,
+                padding: "0 4px"
+              }}
+            >
+              [{rf.code}]
+            </span>
+          )}
+          {rf.name && (
+            <span style={{ fontWeight: 600, color: "#1E293B" }}>
+              {rf.name}
+            </span>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+};
+
 const His01ItemRow: React.FC<{
   index: number;
   item: His01GateItem;
@@ -2877,6 +3044,17 @@ const His01ItemRow: React.FC<{
                 </button>
               )}
             </div>
+
+            <RuleTagsRow
+              rules={
+                item.rules && item.rules.length > 0
+                  ? item.rules
+                  : item.ruleCode || item.ruleName
+                    ? [{ code: item.ruleCode || "", name: item.ruleName || "" }]
+                    : undefined
+              }
+              compact
+            />
 
             {!hasRanges ? (
               <div style={{ fontSize: 12, color: "#475569", marginTop: 4, lineHeight: 1.55 }}>
@@ -3154,18 +3332,23 @@ const His01ItemRow: React.FC<{
 const PopupItemRow: React.FC<{
   index: number;
   row: EditableRow;
+  rules?: HisPopupRuleRef[];
   showRuleInfo: boolean;
   readOnly: boolean;
   highlighted: boolean;
   onToggleSelfPay: (val: boolean) => void;
   onReasonChange: (val: string) => void;
-}> = ({ index, row, showRuleInfo, readOnly, highlighted, onToggleSelfPay, onReasonChange }) => {
+}> = ({ index, row, rules, showRuleInfo, readOnly, highlighted, onToggleSelfPay, onReasonChange }) => {
   const badge = getResultBadge(row.Result);
   const amtCents = getRowAmountCents(row);
   const unitPriceStr = fmtUnitPrice(row.Price);
   const qtyNum = toNum(row.Amount);
   const showQtyPrice = unitPriceStr !== null && qtyNum !== null && qtyNum > 0;
   const payTypeLabel = formatPayType(row.PayType ?? row.payType);
+  const effectiveRules =
+    rules && rules.length > 0
+      ? rules
+      : parseRulePairs(row.Rule, row.RuleName);
 
   return (
     <div
@@ -3238,13 +3421,9 @@ const PopupItemRow: React.FC<{
                 <span style={pillStyle("#EDE9FE", "#6D28D9", "#C4B5FD")}>将转自费</span>
               )}
             </div>
+            <RuleTagsRow rules={effectiveRules} compact />
             {showRuleInfo && (
               <div style={{ fontSize: 12, color: "#475569", marginTop: 3, lineHeight: 1.45 }}>
-                {row.Rule && (
-                  <span style={{ fontFamily: "ui-monospace, Consolas, monospace", color: "#64748B", marginRight: 5 }}>
-                    [{row.Rule}]
-                  </span>
-                )}
                 {formatClinicalReason(row)}
               </div>
             )}

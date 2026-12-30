@@ -580,6 +580,7 @@ export const CatalogMap: React.FC<{
       {tab === "his" && (
         <HisCodeManager
           summaries={hisSummaries}
+          datasources={datasources}
           refreshTick={refreshTick}
           catalogTypes={catalogTypes}
           onEnterWorkbench={(ds) => {

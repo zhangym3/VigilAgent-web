@@ -27,11 +27,77 @@ export interface His01ResultItem {
   } | null;
 }
 
+export interface HisPopupRuleRef {
+  code: string;
+  name: string;
+}
+
+export function parseRulePairs(
+  ruleRaw?: string | null,
+  ruleNameRaw?: string | null,
+  resultList?: His01ResultItem[] | null,
+  itemCode?: string | null
+): HisPopupRuleRef[] {
+  const splitVals = (raw?: string | null): string[] =>
+    String(raw || "")
+      .split(/[;；]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const rawCodes = splitVals(ruleRaw);
+  const rawNames = splitVals(ruleNameRaw);
+  const codeSet = new Set(rawCodes);
+  const itemCodeNorm = String(itemCode || "").trim();
+
+  const out: HisPopupRuleRef[] = [];
+  const seen = new Set<string>();
+  const matchedCodes = new Set<string>();
+
+  const pushPair = (code: string, name: string) => {
+    const c = String(code || "").trim();
+    const n = String(name || "").trim();
+    if (!c && !n) return;
+    const sig = `${c}|${n}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    if (c) matchedCodes.add(c);
+    out.push({ code: c, name: n });
+  };
+
+  if (Array.isArray(resultList) && resultList.length > 0 && (itemCodeNorm || codeSet.size > 0)) {
+    for (const it of resultList) {
+      const itCode = String(it.item_code || "").trim();
+      const itRuleCode = String(it.rule_code || "").trim();
+      if (itemCodeNorm && itCode !== itemCodeNorm) continue;
+      if (codeSet.size > 0 && !codeSet.has(itRuleCode)) continue;
+      pushPair(itRuleCode, String(it.rule_name || "").trim());
+    }
+  }
+
+  if (out.length === 0) {
+    const maxLen = Math.max(rawCodes.length, rawNames.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      pushPair(rawCodes[i] || "", rawNames[i] || "");
+    }
+  } else if (rawCodes.length > 0) {
+    for (let i = 0; i < rawCodes.length; i += 1) {
+      if (!matchedCodes.has(rawCodes[i])) {
+        pushPair(rawCodes[i], rawNames[i] || "");
+      }
+    }
+  }
+
+  return out;
+}
+
 export interface His01OpenPreOrderItem {
   finding_id?: number;
   item_code?: string;
   item_name?: string;
   severity?: string;
+  rule_id?: number | null;
+  rule_code?: string;
+  rule_name?: string;
   rule_memo?: string;
 }
 
@@ -100,6 +166,8 @@ export interface His01GateItem {
   qty?: number;
   unitPriceCents?: number;
   ruleCode?: string;
+  ruleName?: string;
+  rules?: HisPopupRuleRef[];
   groupId: string;
   groupTitle: string;
 }
@@ -108,6 +176,7 @@ export interface His01GateGroup {
   id: string;
   title: string;
   ruleCode: string;
+  ruleCodes?: string[];
   severity: "block" | "warn";
   actionLabel: string;
   actionKind: "workbench" | "his";
@@ -535,6 +604,14 @@ export function buildHis01ViewModel(
           (!rowRuleCode || String(it.rule_code || "").trim() === rowRuleCode) &&
           String(it.item_code || "").trim() === itemCode
       );
+      const itemRules = parseRulePairs(
+        rowRuleCode || matchedRes?.rule_code,
+        r.RuleName || matchedRes?.rule_name,
+        resultList,
+        itemCode
+      );
+      const itemRuleCode = itemRules[0]?.code || rowRuleCode || String(matchedRes?.rule_code || "").trim();
+      const itemRuleName = itemRules[0]?.name || String(matchedRes?.rule_name || r.RuleName || "").trim();
       const root = matchedRes?.eval_trace?.trace;
 
       if (root) {
@@ -597,7 +674,9 @@ export function buildHis01ViewModel(
                 ? `字段 ${field || "-"}${termCode ? ` (${termCode})` : ""}：${rawDetail.length > 260 ? `${rawDetail.slice(0, 260)}...` : rawDetail}`
                 : undefined,
               actionTip: defaultActionTip(groupId, ranges),
-              ruleCode: rowRuleCode || undefined,
+              ruleCode: itemRuleCode || undefined,
+              ruleName: itemRuleName || undefined,
+              rules: itemRules.length > 0 ? itemRules : undefined,
               groupId,
               groupTitle: groupMeta.title
             });
@@ -654,7 +733,9 @@ export function buildHis01ViewModel(
           rowRuleCode === "HIS_FETCH_DEGRADED" || rowRuleCode === "EMPTY_ITEMS_GUARD"
             ? "检查 HIS 连接后重试"
             : "请核查后重试",
-        ruleCode: rowRuleCode || undefined,
+        ruleCode: itemRuleCode || undefined,
+        ruleName: itemRuleName || undefined,
+        rules: itemRules.length > 0 ? itemRules : undefined,
         groupId: fallbackGroup,
         groupTitle: gMeta.title
       });
@@ -669,6 +750,14 @@ export function buildHis01ViewModel(
         (!rowRuleCode || String(it.rule_code || "").trim() === rowRuleCode) &&
         String(it.item_code || "").trim() === itemCode
     );
+    const feeRules = parseRulePairs(
+      rowRuleCode || matchedFeeRes?.rule_code,
+      r.RuleName || matchedFeeRes?.rule_name,
+      resultList,
+      itemCode
+    );
+    const feeRuleCode = feeRules[0]?.code || rowRuleCode || String(matchedFeeRes?.rule_code || "").trim();
+    const feeRuleName = feeRules[0]?.name || String(matchedFeeRes?.rule_name || r.RuleName || "").trim();
     const priceCents = getRowAmountCents(r);
     const qtyNum = toNum(r.Amount);
     const unitNum = toNum(r.Price);
@@ -677,7 +766,7 @@ export function buildHis01ViewModel(
       severity: rowSev,
       name: String(r.Name || r.ItemName || itemCode || "费用项目"),
       code: itemCode || undefined,
-      summary: `${rowRuleCode ? `[${rowRuleCode}] ` : ""}${formatSingleClause(String(r.Message || r.RuleName || r.WordID || "违反医保合规规则"))}`,
+      summary: formatSingleClause(String(r.Message || r.RuleName || r.WordID || "违反医保合规规则")),
       ranges: [],
       policyMemo: String(r.InsurMemo || matchedFeeRes?.insur_memo || "").trim() || undefined,
       rawTrace: r.Message ? String(r.Message) : undefined,
@@ -685,7 +774,9 @@ export function buildHis01ViewModel(
       priceCents: priceCents > 0 ? priceCents : undefined,
       qty: qtyNum !== null && qtyNum > 0 ? qtyNum : undefined,
       unitPriceCents: unitNum !== null && unitNum > 0 ? Math.round(unitNum * 100) : undefined,
-      ruleCode: rowRuleCode || undefined,
+      ruleCode: feeRuleCode || undefined,
+      ruleName: feeRuleName || undefined,
+      rules: feeRules.length > 0 ? feeRules : undefined,
       groupId: "fee",
       groupTitle: feeMeta.title
     });
@@ -697,9 +788,11 @@ export function buildHis01ViewModel(
     : [];
   if (openPoItems.length > 0) {
     const poMeta = GROUP_ORDER.find((g) => g.id === "preorder")!;
-    bucketRuleCode.preorder = "GATE_PRE_ORDER";
     openPoItems.forEach((po, idx) => {
       const poSev: "block" | "warn" = po.severity === "block" || po.severity === "violation" ? "block" : "block";
+      const poRuleCode = String(po.rule_code || "").trim() || "GATE_PRE_ORDER";
+      const poRuleName = String(po.rule_name || "").trim() || "未清零事前开单拦截";
+      if (!bucketRuleCode.preorder) bucketRuleCode.preorder = poRuleCode;
       bucketItems.preorder.push({
         id: `po-${po.finding_id ?? idx}`,
         severity: poSev,
@@ -708,7 +801,9 @@ export function buildHis01ViewModel(
         summary: String(po.rule_memo || "尚有未处理的事前开单拦截记录"),
         ranges: [],
         actionTip: "重验或登记通过",
-        ruleCode: "GATE_PRE_ORDER",
+        ruleCode: poRuleCode,
+        ruleName: poRuleName,
+        rules: [{ code: poRuleCode, name: poRuleName }],
         groupId: "preorder",
         groupTitle: poMeta.title
       });
@@ -721,10 +816,23 @@ export function buildHis01ViewModel(
     if (items.length === 0) continue;
     const grpSev: "block" | "warn" = items.some((x) => x.severity === "block") ? "block" : "warn";
     const groupTip = items.find((x) => x.tipCallout)?.tipCallout;
+    const ruleCodeSet = new Set<string>();
+    for (const it of items) {
+      if (Array.isArray(it.rules) && it.rules.length > 0) {
+        for (const rf of it.rules) {
+          if (rf.code) ruleCodeSet.add(rf.code);
+        }
+      } else if (it.ruleCode) {
+        ruleCodeSet.add(it.ruleCode);
+      }
+    }
+    const ruleCodes =
+      ruleCodeSet.size > 0 ? Array.from(ruleCodeSet) : [bucketRuleCode[meta.id] || "1010"];
     groups.push({
       id: meta.id,
       title: meta.title,
-      ruleCode: bucketRuleCode[meta.id] || "1010",
+      ruleCode: ruleCodes[0] || bucketRuleCode[meta.id] || "1010",
+      ruleCodes,
       severity: grpSev,
       actionLabel: meta.actionLabel,
       actionKind: meta.actionKind,
