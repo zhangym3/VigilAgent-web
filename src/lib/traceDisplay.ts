@@ -492,7 +492,8 @@ function inferFieldFromTermName(termName: string): string | undefined {
 export function humanizeRuleMemoCn(raw: string | null | undefined): string {
   const txt = String(raw || "").trim();
   if (!txt) return "";
-  return txt.replace(/[（(]实测[：:]\s*([^）)]*(?:[（(][^）)]*[）)][^）)]*)*)[）)]/g, (_all, inner: string) => {
+  return txt.replace(/[（(]实测[：:]\s*([\s\S]*)$/, (_all, tail: string) => {
+    const inner = tail.trim().replace(/[）)]$/, "").trim();
     const parts = inner
       .split("；")
       .map((clause) => {
