@@ -339,7 +339,17 @@ export interface RuleBindingRow {
   is_active: boolean;
   his_item_codes?: string[];
   his_item_count?: number;
-  his_items?: Array<{ code: string; name?: string | null }>;
+  his_items?: Array<{
+    code: string;
+    name?: string | null;
+    match_kind?: "direct" | "alt" | "bridge";
+    std_code?: string | null;
+    mapping_id?: number | null;
+  }>;
+  std_catalog_type?: string | null;
+  std_insur_code?: string | null;
+  std_spec?: string | null;
+  std_category_code?: string | null;
 }
 
 export interface RuleSummary {

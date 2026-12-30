@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight, Layers, Plus, Search, Trash2, X } from "lucide-react";
 import { DeptCodePicker, formatDeptLabel, useOrgDeptOptions } from "../../components/DeptCodePicker";
 import { apiFetch } from "../../lib/api";
+import { RuleQuickMapDrawer } from "./RuleQuickMapDrawer";
 import { ScopeSimulatorModal } from "./ScopeSimulatorModal";
 import {
   AUDIT_SCENE_OPTIONS,
@@ -134,6 +135,13 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
 
   const [targetType, setTargetType] = useState<BindingTargetType>("item");
   const [effectFilter, setEffectFilter] = useState<"" | BindingEffect>("");
+  const [onlyUnmapped, setOnlyUnmapped] = useState(false);
+  const [quickMapOpen, setQuickMapOpen] = useState(false);
+  const [quickMapMode, setQuickMapMode] = useState<"single" | "queue">("single");
+  const [quickMapQueue, setQuickMapQueue] = useState<RuleBindingRow[]>([]);
+  const [quickMapIdx, setQuickMapIdx] = useState(0);
+  const [quickMapPeers, setQuickMapPeers] = useState<RuleBindingRow[]>([]);
+  const [quickMapLoading, setQuickMapLoading] = useState(false);
   const [rows, setRows] = useState<RuleBindingRow[]>([]);
   const [boundInterfaceRows, setBoundInterfaceRows] = useState<RuleBindingRow[]>([]);
   const [quickBusyCode, setQuickBusyCode] = useState<string>("");
@@ -148,10 +156,42 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   const [newEffect, setNewEffect] = useState<BindingEffect>("include");
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
+  const [searchText, setSearchText] = useState("");
+  const [selectedPick, setSelectedPick] = useState<CatalogPickItem | null>(null);
   const [newDept, setNewDept] = useState("");
   const [newOvrSev, setNewOvrSev] = useState<string>("");
+  const formatPickDisplay = (p: CatalogPickItem) =>
+    p.name && p.name !== p.code ? `${p.name} (${p.code})` : p.code;
+  const pickPageSize = 10;
   const [picks, setPicks] = useState<CatalogPickItem[]>([]);
   const [pickOpen, setPickOpen] = useState(false);
+  const [pickLoading, setPickLoading] = useState(false);
+  const [pickPage, setPickPage] = useState(1);
+  const [pickTotal, setPickTotal] = useState(0);
+  const [pickQuery, setPickQuery] = useState("");
+  const pickSeqRef = useRef(0);
+  const pickBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const resetPicker = useCallback(() => {
+    pickSeqRef.current += 1;
+    setPickOpen(false);
+    setPicks([]);
+    setPickPage(1);
+    setPickTotal(0);
+    setPickQuery("");
+    setPickLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!pickOpen) return;
+    const handleMouseDown = (ev: MouseEvent) => {
+      if (pickBoxRef.current && !pickBoxRef.current.contains(ev.target as Node)) {
+        setPickOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [pickOpen]);
 
   const [coverage, setCoverage] = useState<CoveragePreview | null>(null);
   const [coverageKey, setCoverageKey] = useState(0);
@@ -291,7 +331,16 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
       setPage(1);
       setFilterKw("");
       setEffectFilter("");
-      setPickOpen(false);
+      setOnlyUnmapped(false);
+      setQuickMapOpen(false);
+      setQuickMapQueue([]);
+      setQuickMapIdx(0);
+      setQuickMapPeers([]);
+      setNewCode("");
+      setNewName("");
+      setSearchText("");
+      setSelectedPick(null);
+      resetPicker();
       setBoundInterfaceRows([]);
       if (ruleId && ruleForm.binding_counts_by_type) {
         const preferred = pickPreferredTargetType(ruleForm.binding_counts_by_type);
@@ -323,6 +372,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           offset: String((page - 1) * pageSize)
         });
         if (effectFilter) qs.set("binding_effect", effectFilter);
+        if (targetType === "item" && onlyUnmapped) qs.set("mapping_status", "unmapped");
         if (filterKw.trim()) qs.set("keyword", filterKw.trim());
         const res = await apiFetch<{
           total: number;
@@ -385,7 +435,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         }
       }
     },
-    [ruleId, targetType, effectFilter, page, filterKw, loadInterfaceBindings]
+    [ruleId, targetType, effectFilter, onlyUnmapped, page, filterKw, loadInterfaceBindings]
   );
 
   useEffect(() => {
@@ -419,9 +469,11 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     const kw = filterKw.trim().toLowerCase();
     const filtered = list.filter((b) => {
       const eff = b.binding_effect || "include";
+      const mappedCnt = b.his_item_count ?? b.his_items?.length ?? 0;
       return (
         b.target_type === targetType &&
         (!effectFilter || eff === effectFilter) &&
+        (!(targetType === "item" && onlyUnmapped) || mappedCnt === 0) &&
         (!kw ||
           b.item_code.toLowerCase().includes(kw) ||
           (b.item_name || "").toLowerCase().includes(kw))
@@ -430,7 +482,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     setTotal(filtered.length);
     setRows(filtered.slice((page - 1) * pageSize, page * pageSize));
     setLoading(false);
-  }, [ruleId, draftBindings, targetType, effectFilter, page, filterKw]);
+  }, [ruleId, draftBindings, targetType, effectFilter, onlyUnmapped, page, filterKw]);
 
   // Coverage preview (works for both saved rule bindings and draft bindings)
   useEffect(() => {
@@ -479,37 +531,74 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     };
   }, [ruleId, coverageKey, draftBindings]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const searchCatalog = async (kw: string, mode: BindingTargetType) => {
+  const searchCatalog = async (kw: string, mode: BindingTargetType, targetPage = 1) => {
     if (mode === "interface") return;
+    const cleanKw = kw.trim();
+    const safePage = Math.max(1, targetPage);
+    const offset = (safePage - 1) * pickPageSize;
+    const seq = ++pickSeqRef.current;
+
+    setPickLoading(true);
+    setPickOpen(true);
+    setPickQuery(cleanKw);
+    setPickPage(safePage);
+
+    const qs = new URLSearchParams({
+      limit: String(pickPageSize),
+      offset: String(offset)
+    });
+    if (cleanKw) qs.set("keyword", cleanKw);
+
     try {
       if (mode === "item") {
-        const res = await apiFetch<{ items: Array<{ std_code: string; std_name: string; insur_code?: string }> }>(
-          `/api/v1/catalog/std-items?limit=12&keyword=${encodeURIComponent(kw)}`
-        );
-        setPicks(
-          (res.items || []).map((i) => ({
-            code: i.std_code,
-            name: i.std_name,
-            extra: i.insur_code ? `国码:${i.insur_code}` : undefined
-          }))
-        );
+        const res = await apiFetch<{
+          total?: number;
+          items: Array<{
+            std_code: string;
+            item_name?: string;
+            std_name?: string;
+            generic_name?: string | null;
+            insur_code?: string | null;
+          }>;
+        }>(`/api/v1/catalog/std-items?${qs.toString()}`);
+        if (seq !== pickSeqRef.current) return;
+        const mapped = (res.items || []).map((i) => ({
+          code: i.std_code,
+          name: (i.item_name || i.std_name || i.generic_name || "").trim(),
+          extra: i.insur_code ? `国码:${i.insur_code}` : undefined
+        }));
+        setPicks(mapped);
+        setPickTotal(typeof res.total === "number" ? res.total : mapped.length);
       } else {
         const res = await apiFetch<
           Array<{ category_code: string; category_name: string; catalog_type: string }> |
-          { items: Array<{ category_code: string; category_name: string; catalog_type: string }> }
-        >(`/api/v1/catalog/std-categories?limit=30&keyword=${encodeURIComponent(kw)}`);
+          { total?: number; items: Array<{ category_code: string; category_name: string; catalog_type: string }> }
+        >(`/api/v1/catalog/std-categories?${qs.toString()}`);
+        if (seq !== pickSeqRef.current) return;
         const list = Array.isArray(res) ? res : res.items || [];
-        setPicks(
-          list.slice(0, 15).map((c) => ({
-            code: c.category_code,
-            name: c.category_name,
-            extra: c.catalog_type
-          }))
+        const mapped = list.map((c) => ({
+          code: c.category_code,
+          name: c.category_name,
+          extra: c.catalog_type
+        }));
+        setPicks(mapped);
+        setPickTotal(
+          Array.isArray(res)
+            ? list.length
+            : typeof res.total === "number"
+              ? res.total
+              : mapped.length
         );
       }
-      setPickOpen(true);
-    } catch {
+    } catch (e) {
+      if (seq !== pickSeqRef.current) return;
       setPicks([]);
+      setPickTotal(0);
+      onNotifyRef.current(e instanceof Error ? e.message : "检索目录失败", true);
+    } finally {
+      if (seq === pickSeqRef.current) {
+        setPickLoading(false);
+      }
     }
   };
 
@@ -546,8 +635,11 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
       onRuleChange({ ...ruleForm, bindings: [...curList, newRow] });
       setNewCode("");
       setNewName("");
+      setSearchText("");
+      setSelectedPick(null);
       setNewDept("");
       setNewOvrSev("");
+      setPickOpen(false);
       return;
     }
 
@@ -558,6 +650,8 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
       );
       setNewCode("");
       setNewName("");
+      setSearchText("");
+      setSelectedPick(null);
       setNewDept("");
       setNewOvrSev("");
       setPickOpen(false);
@@ -775,6 +869,87 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
     }
   };
 
+  const openQuickMap = useCallback(
+    async (mode: "single" | "queue", focusRow?: RuleBindingRow) => {
+      setQuickMapLoading(true);
+      try {
+        let allItemRows: RuleBindingRow[] = [];
+        if (ruleId) {
+          const res = await apiFetch<{ items: RuleBindingRow[] }>(
+            `/api/v1/rules/${ruleId}/bindings?target_type=item&limit=200`
+          );
+          allItemRows = res.items || [];
+        } else {
+          allItemRows = (draftBindings || []).filter((b) => b.target_type === "item");
+        }
+        const mappedRows = allItemRows.filter((r) => (r.his_item_count ?? r.his_items?.length ?? 0) > 0);
+        if (mode === "single") {
+          if (!focusRow) return;
+          const freshFocus = allItemRows.find((r) => r.item_code === focusRow.item_code) || focusRow;
+          setQuickMapMode("single");
+          setQuickMapQueue([freshFocus]);
+          setQuickMapIdx(0);
+          setQuickMapPeers(mappedRows);
+          setQuickMapOpen(true);
+        } else {
+          const unmappedRows = allItemRows.filter(
+            (r) => (r.his_item_count ?? r.his_items?.length ?? 0) === 0
+          );
+          if (unmappedRows.length === 0) {
+            onNotifyRef.current("当前未对码项来自目录分类展开，请前往目录对码中心处理");
+            return;
+          }
+          setQuickMapMode("queue");
+          setQuickMapQueue(unmappedRows);
+          setQuickMapIdx(0);
+          setQuickMapPeers(mappedRows);
+          setQuickMapOpen(true);
+        }
+      } catch (e) {
+        onNotifyRef.current(e instanceof Error ? e.message : "加载待对码项目失败", true);
+      } finally {
+        setQuickMapLoading(false);
+      }
+    },
+    [ruleId, draftBindings]
+  );
+
+  const handleQuickMapSuccess = useCallback(
+    async (mappedItemCode: string) => {
+      if (ruleId) {
+        await loadServerBindings(false);
+      }
+      setCoverageKey((k) => k + 1);
+      if (quickMapMode === "single") {
+        setQuickMapOpen(false);
+        return;
+      }
+      if (ruleId) {
+        try {
+          const res = await apiFetch<{ items: RuleBindingRow[] }>(
+            `/api/v1/rules/${ruleId}/bindings?target_type=item&limit=200`
+          );
+          const allItemRows = res.items || [];
+          const mappedRows = allItemRows.filter((r) => (r.his_item_count ?? r.his_items?.length ?? 0) > 0);
+          setQuickMapPeers(mappedRows);
+        } catch {
+          // Keep existing peers on transient error
+        }
+      }
+      setQuickMapQueue((prev) => {
+        const remaining = prev.filter((it) => it.item_code !== mappedItemCode);
+        if (remaining.length === 0) {
+          setQuickMapOpen(false);
+          onNotifyRef.current("本规则全部直接绑定项已完成对码");
+        } else {
+          setQuickMapIdx((i) => Math.min(i, remaining.length - 1));
+        }
+        return remaining;
+      });
+    },
+    [ruleId, loadServerBindings, quickMapMode]
+  );
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const visitIsAll = !ruleForm.visit_scopes || ruleForm.visit_scopes.length === 0 || ruleForm.visit_scopes.includes("*");
   const patientIsAll = !ruleForm.patient_scopes || ruleForm.patient_scopes.length === 0 || ruleForm.patient_scopes.includes("*");
@@ -954,7 +1129,25 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           <span>有效覆盖标准项 <strong>{coverage.covered_std_items}</strong></span>
           <span>本院已对码 <strong>{coverage.mapped_his_items}</strong></span>
           {coverage.unmapped_std_items > 0 && (
-            <span style={{ color: "#b45309" }}>未对码 <strong>{coverage.unmapped_std_items}</strong> 项</span>
+            <button
+              type="button"
+              disabled={quickMapLoading}
+              onClick={() => void openQuickMap("queue")}
+              style={{
+                border: "1px solid #f59e0b",
+                background: "#fef3c7",
+                color: "#92400e",
+                borderRadius: 6,
+                padding: "2px 9px",
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: quickMapLoading ? "wait" : "pointer",
+                marginLeft: "auto"
+              }}
+              title="按队列逐条处理本规则直接绑定的未对码项目"
+            >
+              {quickMapLoading ? "加载队列..." : `未对码 ${coverage.unmapped_std_items} 项 · 一键逐条对码 →`}
+            </button>
           )}
           {(coverage.exclude_item_count > 0 || coverage.exclude_category_count > 0) && (
             <span style={{ color: "#dc2626" }}>
@@ -981,9 +1174,15 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
               onClick={() => {
                 setTargetType(t.k);
                 setPage(1);
+                if (t.k !== "item") {
+                  setOnlyUnmapped(false);
+                  setQuickMapOpen(false);
+                }
                 setNewCode("");
                 setNewName("");
-                setPickOpen(false);
+                setSearchText("");
+                setSelectedPick(null);
+                resetPicker();
               }}
             >
               {t.label}
@@ -1004,6 +1203,27 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
             <option value="include">仅包含</option>
             <option value="exclude">仅排除</option>
           </select>
+          {targetType === "item" && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setOnlyUnmapped((v) => !v);
+                setPage(1);
+              }}
+              style={{
+                height: 28,
+                fontSize: 11.5,
+                padding: "0 9px",
+                background: onlyUnmapped ? "#fffbeb" : "#fff",
+                borderColor: onlyUnmapped ? "#f59e0b" : "var(--border)",
+                color: onlyUnmapped ? "#b45309" : "var(--text-sub)",
+                fontWeight: onlyUnmapped ? 700 : 500
+              }}
+            >
+              仅看未对码{onlyUnmapped ? " ✓" : ""}
+            </button>
+          )}
           <div style={{ position: "relative" }}>
             <Search size={12} style={{ position: "absolute", left: 8, top: 8, color: "#94a3b8" }} />
             <input
@@ -1071,6 +1291,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
 
       {!isReadOnly && (
       <div
+        ref={pickBoxRef}
         style={{
           display: "flex",
           gap: 6,
@@ -1114,19 +1335,89 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           </select>
         ) : (
           <>
-            <input
-              className="input"
-              data-binding-input="true"
-              value={newCode}
-              onChange={(e) => {
-                setNewCode(e.target.value);
-                if (e.target.value.trim().length >= 1) void searchCatalog(e.target.value.trim(), targetType);
+            <div
+              style={{
+                position: "relative",
+                flex: "1 1 180px",
+                minWidth: 150,
+                display: "flex",
+                alignItems: "center"
               }}
-              placeholder={targetType === "item" ? "搜索标准编码/名称..." : "搜索标准目录分类..."}
-              style={{ flex: "1 1 150px", minWidth: 130, fontSize: 12 }}
-            />
-            <button type="button" className="btn btn-sm" onClick={() => void searchCatalog(newCode.trim(), targetType)}>
-              <Search size={12} /> 检索
+            >
+              <input
+                className="input"
+                data-binding-input="true"
+                value={searchText}
+                title={
+                  selectedPick
+                    ? [formatPickDisplay(selectedPick), selectedPick.extra].filter(Boolean).join(" · ")
+                    : undefined
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchText(val);
+                  setNewCode(val);
+                  if (selectedPick) {
+                    if (!val.trim() && newName === (selectedPick.name || selectedPick.code)) {
+                      setNewName("");
+                    }
+                    setSelectedPick(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    const kw = selectedPick ? (selectedPick.name || selectedPick.code) : searchText;
+                    void searchCatalog(kw, targetType, 1);
+                  } else if (e.key === "Escape") {
+                    setPickOpen(false);
+                  }
+                }}
+                placeholder={
+                  targetType === "item"
+                    ? "输入标准编码/名称，回车或点检索..."
+                    : "输入目录分类编码/名称，回车或点检索..."
+                }
+                style={{ width: "100%", fontSize: 12, paddingRight: searchText ? 24 : undefined }}
+              />
+              {searchText && (
+                <button
+                  type="button"
+                  aria-label="清空已选项目"
+                  onClick={() => {
+                    if (selectedPick && newName === (selectedPick.name || selectedPick.code)) {
+                      setNewName("");
+                    }
+                    setSearchText("");
+                    setNewCode("");
+                    setSelectedPick(null);
+                  }}
+                  style={{
+                    position: "absolute",
+                    right: 6,
+                    border: 0,
+                    background: "transparent",
+                    color: "#94a3b8",
+                    cursor: "pointer",
+                    padding: 0,
+                    display: "inline-flex",
+                    alignItems: "center"
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={pickLoading}
+              onClick={() => {
+                const kw = selectedPick ? (selectedPick.name || selectedPick.code) : searchText;
+                void searchCatalog(kw, targetType, 1);
+              }}
+            >
+              <Search size={12} /> {pickLoading ? "检索中..." : "检索"}
             </button>
           </>
         )}
@@ -1160,42 +1451,161 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           <Plus size={12} /> 添加绑定
         </button>
 
-        {pickOpen && picks.length > 0 && (
-          <div
-            className="card"
-            style={{
-              position: "absolute",
-              top: 44,
-              left: 8,
-              width: 420,
-              maxWidth: "calc(100% - 16px)",
-              maxHeight: 220,
-              overflowY: "auto",
-              zIndex: 50,
-              padding: 6,
-              boxShadow: "var(--shadow-elevated)"
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)", padding: "2px 6px" }}>
-              <span>点击选中（{picks.length} 项）</span>
-              <button type="button" onClick={() => setPickOpen(false)} style={{ border: 0, background: "transparent", cursor: "pointer" }}>✕</button>
-            </div>
-            {picks.map((p) => (
+        {pickOpen && (() => {
+          const pickTotalPages = Math.max(1, Math.ceil(pickTotal / pickPageSize));
+          return (
+            <div
+              className="card"
+              style={{
+                position: "absolute",
+                top: 44,
+                left: 8,
+                width: 520,
+                maxWidth: "calc(100% - 16px)",
+                zIndex: 50,
+                padding: 0,
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
+                boxShadow: "var(--shadow-elevated)"
+              }}
+            >
               <div
-                key={p.code}
-                onClick={() => {
-                  setNewCode(p.code);
-                  setNewName(p.name);
-                  setPickOpen(false);
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontSize: 11,
+                  color: "var(--text-muted)",
+                  padding: "6px 10px",
+                  borderBottom: "1px solid var(--border)",
+                  background: "#f8fafc"
                 }}
-                style={{ padding: "5px 8px", borderRadius: 6, cursor: "pointer", fontSize: 12, display: "flex", justifyContent: "space-between" }}
               >
-                <span><strong>{p.code}</strong> · {p.name}</span>
-                {p.extra && <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{p.extra}</span>}
+                <span>
+                  {pickLoading
+                    ? "检索中..."
+                    : `点击选中（共 ${pickTotal} 项${pickQuery ? ` · 关键词「${pickQuery}」` : ""}）`}
+                </span>
+                <button
+                  type="button"
+                  aria-label="关闭检索结果"
+                  onClick={() => setPickOpen(false)}
+                  style={{ border: 0, background: "transparent", cursor: "pointer", padding: "0 2px" }}
+                >
+                  ✕
+                </button>
               </div>
-            ))}
-          </div>
-        )}
+              <div
+                style={{
+                  maxHeight: 240,
+                  overflowY: "auto",
+                  padding: "4px 6px",
+                  opacity: pickLoading ? 0.55 : 1,
+                  transition: "opacity 0.12s ease"
+                }}
+              >
+                {pickLoading && picks.length === 0 && (
+                  <div style={{ padding: "16px 8px", textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
+                    检索中...
+                  </div>
+                )}
+                {!pickLoading && picks.length === 0 && (
+                  <div style={{ padding: "16px 8px", textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
+                    {targetType === "item" ? "未检索到匹配的标准项目" : "未检索到匹配的目录分类"}
+                  </div>
+                )}
+                {picks.map((p, idx) => (
+                  <div
+                    key={`${p.code}-${idx}`}
+                    title={[p.name, p.code, p.extra].filter(Boolean).join(" | ")}
+                    onClick={() => {
+                      setSelectedPick(p);
+                      setNewCode(p.code);
+                      setNewName(p.name || p.code);
+                      setSearchText(formatPickDisplay(p));
+                      setPickOpen(false);
+                    }}
+                    style={{
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      fontSize: 12,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      borderBottom: "1px solid #f1f5f9"
+                    }}
+                  >
+                    <strong
+                      style={{
+                        color: "#0f172a",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap"
+                      }}
+                    >
+                      {p.name || p.code}
+                    </strong>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        fontSize: 10.5,
+                        color: "var(--text-muted)",
+                        fontFamily: "ui-monospace, Consolas, monospace"
+                      }}
+                    >
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {p.code}
+                      </span>
+                      {p.extra && <span style={{ flexShrink: 0 }}>{p.extra}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {pickTotal > pickPageSize && (
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    padding: "6px 10px",
+                    borderTop: "1px solid var(--border)",
+                    background: "#f8fafc",
+                    fontSize: 11,
+                    color: "var(--text-sub)"
+                  }}
+                >
+                  <span>
+                    第 {pickPage} / {pickTotalPages} 页（每页 {pickPageSize} 项）
+                  </span>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ height: 22, padding: "0 6px", fontSize: 11 }}
+                      disabled={pickLoading || pickPage <= 1}
+                      onClick={() => void searchCatalog(pickQuery, targetType, pickPage - 1)}
+                    >
+                      <ChevronLeft size={11} /> 上一页
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ height: 22, padding: "0 6px", fontSize: 11 }}
+                      disabled={pickLoading || pickPage >= pickTotalPages}
+                      onClick={() => void searchCatalog(pickQuery, targetType, pickPage + 1)}
+                    >
+                      下一页 <ChevronRight size={11} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
       )}
 
@@ -1226,10 +1636,18 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
             {!loading &&
               rows.map((row, idx) => {
                 const eff: BindingEffect = row.binding_effect || "include";
+                const isQuickMapActive =
+                  quickMapOpen && quickMapQueue[quickMapIdx]?.item_code === row.item_code;
                 return (
                   <tr
                     key={row.id || `${row.target_type}-${eff}-${row.item_code}-${idx}`}
-                    style={{ background: eff === "exclude" ? "#fef2f2" : undefined }}
+                    style={{
+                      background: isQuickMapActive
+                        ? "#eef2ff"
+                        : eff === "exclude"
+                          ? "#fef2f2"
+                          : undefined
+                    }}
                   >
                     <td>
                       <select
@@ -1263,19 +1681,42 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                       const hisItems =
                         row.his_items && row.his_items.length > 0
                           ? row.his_items
-                          : (row.his_item_codes || []).map((c) => ({ code: c, name: null as string | null }));
+                          : (row.his_item_codes || []).map((c) => ({
+                              code: c,
+                              name: null as string | null,
+                              match_kind: "direct" as const
+                            }));
                       const hisCount = row.his_item_count ?? hisItems.length;
                       if (hisCount === 0) {
                         return (
                           <td style={{ whiteSpace: "nowrap" }}>
-                            <span style={{ fontSize: 11, color: "#94A3B8" }}>未对码</span>
+                            <button
+                              type="button"
+                              onClick={() => void openQuickMap("single", row)}
+                              style={{
+                                border: "1px solid #fde68a",
+                                background: "#fffbeb",
+                                color: "#b45309",
+                                borderRadius: 5,
+                                padding: "2px 7px",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap"
+                              }}
+                              title="打开右侧便捷对码抽屉"
+                            >
+                              未对码 · 去对码
+                            </button>
                           </td>
                         );
                       }
                       const shown = hisItems.slice(0, 2);
+                      const kindLabel = (k?: string) =>
+                        k === "bridge" ? " (双轨桥接)" : k === "alt" ? " (附加标准码)" : "";
                       const tooltipLines = hisItems
                         .slice(0, 10)
-                        .map((it) => (it.name ? `${it.code} · ${it.name}` : it.code));
+                        .map((it) => `${it.code}${it.name ? ` · ${it.name}` : ""}${kindLabel(it.match_kind)}`);
                       if (hisCount > 10) tooltipLines.push(`等共 ${hisCount} 项`);
                       return (
                         <td title={tooltipLines.join("\n")} style={{ minWidth: 112, maxWidth: 200 }}>
@@ -1291,10 +1732,43 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
                                   padding: "1px 5px",
                                   fontSize: 11,
                                   fontFamily: "ui-monospace, Consolas, monospace",
-                                  whiteSpace: "nowrap"
+                                  whiteSpace: "nowrap",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 3
                                 }}
                               >
                                 {it.code}
+                                {it.match_kind === "bridge" && (
+                                  <span
+                                    style={{
+                                      background: "#e0e7ff",
+                                      color: "#3730a3",
+                                      borderRadius: 3,
+                                      padding: "0 3px",
+                                      fontSize: 9.5,
+                                      fontWeight: 700,
+                                      fontFamily: "sans-serif"
+                                    }}
+                                  >
+                                    桥
+                                  </span>
+                                )}
+                                {it.match_kind === "alt" && (
+                                  <span
+                                    style={{
+                                      background: "#f3e8ff",
+                                      color: "#6b21a8",
+                                      borderRadius: 3,
+                                      padding: "0 3px",
+                                      fontSize: 9.5,
+                                      fontWeight: 700,
+                                      fontFamily: "sans-serif"
+                                    }}
+                                  >
+                                    附
+                                  </span>
+                                )}
                               </span>
                             ))}
                             {hisCount > 2 && (
@@ -1987,6 +2461,18 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
         patientScopeOptions={patientScopeOptions}
         onClose={() => setSimOpen(false)}
         onNotify={onNotify}
+      />
+
+      <RuleQuickMapDrawer
+        open={quickMapOpen}
+        queue={quickMapQueue}
+        activeIndex={quickMapIdx}
+        queueMode={quickMapMode === "queue"}
+        mappedPeers={quickMapPeers}
+        onChangeIndex={setQuickMapIdx}
+        onClose={() => setQuickMapOpen(false)}
+        onNotify={onNotify}
+        onMappedSuccess={handleQuickMapSuccess}
       />
     </div>
   );

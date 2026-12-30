@@ -104,10 +104,22 @@ export const ScopeSimulatorModal: React.FC<ScopeSimulatorModalProps> = ({
       return;
     }
     try {
-      const res = await apiFetch<{ items: Array<{ std_code: string; std_name: string }> }>(
+      const res = await apiFetch<{
+        items: Array<{
+          std_code: string;
+          item_name?: string;
+          std_name?: string;
+          generic_name?: string | null;
+        }>;
+      }>(
         `/api/v1/catalog/std-items?limit=8&keyword=${encodeURIComponent(kw.trim())}`
       );
-      setPicks((res.items || []).map((i) => ({ code: i.std_code, name: i.std_name })));
+      setPicks(
+        (res.items || []).map((i) => ({
+          code: i.std_code,
+          name: (i.item_name || i.std_name || i.generic_name || "").trim()
+        }))
+      );
     } catch {
       setPicks([]);
     }
@@ -229,16 +241,49 @@ export const ScopeSimulatorModal: React.FC<ScopeSimulatorModalProps> = ({
                     padding: 4
                   }}
                 >
-                  {picks.map((p) => (
+                  {picks.map((p, idx) => (
                     <div
-                      key={p.code}
+                      key={`${p.code}-${idx}`}
+                      title={[p.name, p.code].filter(Boolean).join(" | ")}
                       onClick={() => {
                         setItemCode(p.code);
                         setPicks([]);
                       }}
-                      style={{ padding: "4px 6px", fontSize: 11.5, cursor: "pointer", borderRadius: 4 }}
+                      style={{
+                        padding: "5px 6px",
+                        fontSize: 11.5,
+                        cursor: "pointer",
+                        borderRadius: 4,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 1,
+                        borderBottom: "1px solid #f1f5f9"
+                      }}
                     >
-                      <strong>{p.code}</strong> · {p.name}
+                      <strong
+                        style={{
+                          color: "#0f172a",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap"
+                        }}
+                      >
+                        {p.name || p.code}
+                      </strong>
+                      {p.name && p.name !== p.code && (
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            color: "var(--text-muted)",
+                            fontFamily: "ui-monospace, Consolas, monospace",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          }}
+                        >
+                          {p.code}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>
