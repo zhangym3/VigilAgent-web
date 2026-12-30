@@ -1,3 +1,5 @@
+import { formatExemptionNoteCn, getNodeDisplayCn } from "../../lib/traceDisplay";
+
 export interface His01EvalTraceNode {
   node_type?: string;
   result?: string;
@@ -5,6 +7,8 @@ export interface His01EvalTraceNode {
   term_name?: string | null;
   field?: string | null;
   detail?: string | null;
+  display_cn?: string | null;
+  exemption_note_cn?: string | null;
   children?: His01EvalTraceNode[];
 }
 
@@ -562,7 +566,8 @@ export function buildHis01ViewModel(
             const groupMeta = GROUP_ORDER.find((g) => g.id === groupId)!;
             if (!bucketRuleCode[groupId] && rowRuleCode) bucketRuleCode[groupId] = rowRuleCode;
 
-            let summary = formatSingleClause(rawDetail, termName, field) || "未通过校验";
+            let summary =
+              getNodeDisplayCn(node) || formatSingleClause(rawDetail, termName, field) || "未通过校验";
             let ranges: His01DateRange[] = [];
             let extraNotes: string[] = [];
             let badgeExtra = "";
@@ -586,7 +591,7 @@ export function buildHis01ViewModel(
               ranges,
               extraNotes: extraNotes.length > 0 ? extraNotes : undefined,
               tipCallout: tipCallout || undefined,
-              exemptionNote: extraExemption || undefined,
+              exemptionNote: extraExemption || node.exemption_note_cn || undefined,
               policyMemo: policyMemo || undefined,
               rawTrace: rawDetail
                 ? `字段 ${field || "-"}${termCode ? ` (${termCode})` : ""}：${rawDetail.length > 260 ? `${rawDetail.slice(0, 260)}...` : rawDetail}`
@@ -606,10 +611,8 @@ export function buildHis01ViewModel(
             );
             const hasOutAmount = children.some((c) => String(c.field || "").trim() === "OutAmount");
             if (hasPatDeptExemption && hasOutAmount) {
-              const deptName = String(
-                children.find((c) => String(c.field || "").trim() === "PatDeptType")?.detail || ""
-              );
-              const note = `已自动过滤豁免分支：非日间病房患者${deptName ? `（${deptName}）` : ""}，须核验床位费。`;
+              const deptNode = children.find((c) => String(c.field || "").trim() === "PatDeptType");
+              const note = formatExemptionNoteCn(deptNode, { withFilterPrefix: true });
               for (const ch of children) {
                 if (String(ch.field || "").trim() === "PatDeptType") continue;
                 walk(ch, String(ch.field || "").trim() === "OutAmount" ? note : undefined);

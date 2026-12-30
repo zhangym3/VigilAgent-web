@@ -524,6 +524,8 @@ export interface RejectedScopeCandidate {
   reason: string;
 }
 
+import { getNodeDisplayCn } from "../../lib/traceDisplay";
+
 export interface TraceNode {
   node_type: string;
   result: string;
@@ -531,6 +533,9 @@ export interface TraceNode {
   term_name?: string;
   field?: string;
   detail?: string;
+  display_cn?: string;
+  exemption_note_cn?: string;
+  evidence?: Record<string, unknown>;
   skip_reason?: string | null;
   elapsed_us?: number;
   children?: TraceNode[];
@@ -996,59 +1001,7 @@ export function formatTraceDetailCn(
   fieldLabelMap?: Record<string, string>
 ): string {
   if (!tr) return "";
-  const raw = String(tr.detail || "").replace("|semantic_fallback_eligible", "").trim();
-  if (!raw) return "";
-  const field = String(tr.field || "").trim();
-  const fieldLabel = field ? fieldLabelMap?.[field] || field : "";
-
-  if (raw === "unresolved term") {
-    return "存在未解析的断链词条，请先替换或删除";
-  }
-  if (raw === "unsupported node_type") {
-    return `暂不支持的节点类型（${tr.node_type}）`;
-  }
-  if (raw === "no emr_facts or emr_texts available") {
-    return "病程记录文本为空，无法核验病历指征";
-  }
-  if (raw === "no diagnosis info in context") {
-    return "未填写患者诊断信息";
-  }
-  if (raw === "empty emr pattern" || raw === "empty diagnosis pattern") {
-    return "规则匹配关键词为空";
-  }
-  const mNoBucket = raw.match(/^no_docs_for_bucket=([^\s|]+)/);
-  if (mNoBucket) {
-    return `缺少对应病历文书类型（${mNoBucket[1]}）`;
-  }
-  const mNoDate = raw.match(/^no_docs_for_date=([^\s|]+)/);
-  if (mNoDate) {
-    return `收费当日（${mNoDate[1]}）缺少病历记录`;
-  }
-  if (raw.startsWith("actual=None")) {
-    const targetEmpty = /(?:\s+None|\s+''|\s+""|\s+'系统生成'|\s+"系统生成")\s*$/.test(raw);
-    if (targetEmpty) {
-      return `目标阈值为空或为「系统生成」${fieldLabel ? `（指标：${fieldLabel}）` : ""}`;
-    }
-    return `缺少指标「${fieldLabel || field || "未知字段"}${fieldLabel && field && fieldLabel !== field ? `(${field})` : ""}」的值，请在右侧沙箱补充`;
-  }
-  if (raw.startsWith("actual=")) {
-    return `实际值 ${raw.slice("actual=".length)}`;
-  }
-  if (/^matched=False/.test(raw)) {
-    const mPat = raw.match(/pattern='([^']*)'/);
-    const mCnt = raw.match(/across\s+(\d+)\s+diagnosis/);
-    return `未命中诊断${mPat ? `【${mPat[1]}】` : ""}${mCnt ? `（共核验 ${mCnt[1]} 条）` : ""}`;
-  }
-  if (/^regex matched=False/.test(raw)) {
-    const mPat = raw.match(/pattern='([^']*)'/);
-    const mCnt = raw.match(/across\s+(\d+)\s+EMR/);
-    return `病历未检出${mPat ? `【${mPat[1]}】` : "所需描述"}${mCnt ? `（共核验 ${mCnt[1]} 份）` : ""}`;
-  }
-  if (/^negated_in_emr_text/.test(raw)) {
-    const mPat = raw.match(/pattern='([^']*)'/);
-    return `病历中对${mPat ? `【${mPat[1]}】` : "关键词"}为否定描述`;
-  }
-  return raw;
+  return getNodeDisplayCn(tr, fieldLabelMap);
 }
 
 export function collectUnknownTraceReasons(

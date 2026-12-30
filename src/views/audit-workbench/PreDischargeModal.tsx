@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { formatExemptionNoteCn, getNodeDisplayCn } from "../../lib/traceDisplay";
 import {
   AlertTriangle,
   ArrowRight,
@@ -282,7 +283,7 @@ function parsePreDischargeGateBlock(
           let extraNotes: string[] = [];
           let badgeExtra: string | undefined;
           let tipCallout: string | undefined;
-          let summary = formatIfaceSingleClause(rawDetail, termName, field) || "未通过预检";
+          let summary = getNodeDisplayCn(node) || formatIfaceSingleClause(rawDetail, termName, field) || "未通过预检";
 
           if (field === "OutAmount" || hasFixedFeePattern(rawDetail)) {
             const parsed = parseFixedStayRanges(rawDetail, termName, outShort);
@@ -319,10 +320,8 @@ function parsePreDischargeGateBlock(
           );
           const hasOutAmount = children.some((c) => String(c.field || "").trim() === "OutAmount");
           if (hasPatDeptExemption && hasOutAmount) {
-            const deptDetail = String(
-              children.find((c) => String(c.field || "").trim() === "PatDeptType")?.detail || ""
-            ).trim();
-            const note = `非日间病房患者${deptDetail ? `（${deptDetail}）` : ""}，须按规则核验床位费。`;
+            const deptNode = children.find((c) => String(c.field || "").trim() === "PatDeptType");
+            const note = formatExemptionNoteCn(deptNode);
             for (const ch of children) {
               if (String(ch.field || "").trim() === "PatDeptType") continue;
               walk(ch, String(ch.field || "").trim() === "OutAmount" ? note : undefined);

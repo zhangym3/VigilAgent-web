@@ -1060,67 +1060,11 @@ function resolveTraceSourceLabel(nt: string, field?: string | null, detail?: str
   return "规则条件核验";
 }
 
+import { getNodeDisplayCn, humanizeRawDetailCn, humanizeRuleMemoCn } from "../../lib/traceDisplay";
+
 export function humanizeAstDetailCn(detail: string, field?: string | null): string {
-  const cleaned = detail.replace(/\|semantic_fallback_eligible/g, "").trim();
-  if (!cleaned) return "未满足核验条件";
-  if (cleaned.startsWith("fallback_fst_diag|")) {
-    return `入院诊断兜底：${humanizeAstDetailCn(cleaned.slice("fallback_fst_diag|".length), "FstDisB01")}`;
-  }
-  let m = cleaned.match(/matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+diagnosis\s+entries/);
-  if (m) {
-    return m[1]
-      ? `未命中所需诊断【${m[1]}】(共核验${m[2]}条诊断)`
-      : `未命中所需诊断(共核验${m[2]}条诊断)`;
-  }
-  m = cleaned.match(/excluded_by='([^']*)'\s+unit='([^']*)'\s+across\s+(\d+)\s+diagnosis\s+entries/);
-  if (m) {
-    return `诊断【${m[2]}】命中排除词【${m[1]}】(共核验${m[3]}条诊断)`;
-  }
-  m = cleaned.match(/regex matched=False(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+EMR\s+texts/);
-  if (m) {
-    return m[1]
-      ? `病历文书未检出【${m[1]}】(共核验${m[2]}份文书)`
-      : `病历文书未检出所需临床描述(共核验${m[2]}份文书)`;
-  }
-  m = cleaned.match(/negated_in_emr_text(?:\s+pattern='([^']*)')?\s+across\s+(\d+)\s+EMR\s+texts/);
-  if (m) {
-    return m[1]
-      ? `病历中对【${m[1]}】为否定描述（排除阳性指征，共核验${m[2]}份文书）`
-      : `病历中为否定描述（排除阳性指征，共核验${m[2]}份文书）`;
-  }
-  m = cleaned.match(/no_docs_for_bucket=([^\s|]+)/);
-  if (m) return `缺少对应病历文书(${m[1]})`;
-  m = cleaned.match(/no_docs_for_date=([^\s|]+)/);
-  if (m) return `收费当日(${m[1]})缺少病历记录`;
-  m = cleaned.match(/^actual=(.+?)\s+(非空|not_empty|is_not_empty)\s*(?:None|''|"")?$/);
-  if (m) {
-    const actualS = cleanScalarRepr(m[1]);
-    return actualS === "空" ? "实测为空，要求非空" : `实测 ${actualS}（要求非空）`;
-  }
-  m = cleaned.match(/^actual=(.+?)\s+(<=|>=|!=|<>|==|=|<|>|小于等于|大于等于|不等于|等于|小于|大于|区间|range|between|包含|不包含|非空|not_empty|is_not_empty)\s+(.+)$/);
-  if (m) {
-    const actualS = cleanScalarRepr(m[1]);
-    const opRaw = m[2].trim();
-    const targetS = cleanScalarRepr(m[3]);
-    const fLabel = field && FIELD_CN_LABELS[field] ? FIELD_CN_LABELS[field] : "";
-    const opLow = opRaw.toLowerCase();
-    if (opLow === "非空" || opLow === "not_empty" || opLow === "is_not_empty") {
-      return actualS === "空" ? `${fLabel}实测为空，要求非空` : `${fLabel}实测 ${actualS}（要求非空）`;
-    }
-    if (opLow === "区间" || opLow === "range" || opLow === "between") {
-      return `${fLabel}实测 ${actualS}，不在允许区间 ${targetS} 内`;
-    }
-    const opSym = OP_CN_SYMBOLS[opRaw] || opRaw;
-    return `${fLabel}实测 ${actualS}，需满足 ${opSym} ${targetS}`;
-  }
-  m = cleaned.match(/^op=([^\s]+)\s+hits=(\d+)$/);
-  if (m) {
-    return `命中内置算子规则(${m[1]})，检出 ${m[2]} 处冲突`;
-  }
-  if (cleaned.includes("no emr_facts or emr_texts available")) return "病历文书尚未同步/无可用文本";
-  if (cleaned.includes("no diagnosis info in context")) return "上下文缺少诊断信息";
-  if (cleaned === "unresolved term") return "未解析的规则词条";
-  return cleaned;
+  const res = humanizeRawDetailCn(detail, field);
+  return res || "未满足核验条件";
 }
 
 const DEGRADED_DIM_LABELS: Record<string, string> = {
@@ -1131,26 +1075,7 @@ const DEGRADED_DIM_LABELS: Record<string, string> = {
 };
 
 export function humanizeVerifyMessage(raw: string | null | undefined): string {
-  const txt = String(raw || "").trim();
-  if (!txt) return "";
-  return txt.replace(/[（(]实测[：:]\s*([^）)]*(?:[（(][^）)]*[）)][^）)]*)*)[）)]/g, (_all, inner: string) => {
-    const parts = inner
-      .split("；")
-      .map((clause) => {
-        const c = clause.trim();
-        if (!c) return "";
-        const sepIdx = c.indexOf("：");
-        if (sepIdx > 0 && sepIdx < c.length - 1) {
-          const term = c.slice(0, sepIdx).trim();
-          const body = c.slice(sepIdx + 1).trim();
-          const translated = humanizeAstDetailCn(body);
-          return translated === body ? c : `${term}：${translated}`;
-        }
-        return humanizeAstDetailCn(c);
-      })
-      .filter(Boolean);
-    return parts.length > 0 ? `（${parts.join("；")}）` : "";
-  });
+  return humanizeRuleMemoCn(raw);
 }
 
 export function formatHisSyncBadge(hisLive: boolean, summary?: HisSyncSummary | null): string {
@@ -1308,7 +1233,7 @@ export function summarizeEvalTrace(
     const fieldCn = rawField ? FIELD_CN_LABELS[rawField] || "" : "";
     const baseLabel = node.term_name || fieldCn || NODE_TYPE_CN[nt] || nt;
     const rawDetail = String(node.detail || res || "");
-    const cnDetail = humanizeAstDetailCn(rawDetail, rawField || null);
+    const cnDetail = getNodeDisplayCn(node as { node_type?: string; result?: string; field?: string; detail?: string; display_cn?: string }) || "未满足核验条件";
     const detail = negated && isHit ? `命中了禁止/排除条件（${cnDetail}）` : cnDetail;
     const source = resolveTraceSourceLabel(nt, rawField || null, rawDetail);
     checks.push({ ok, label: baseLabel, detail, source });

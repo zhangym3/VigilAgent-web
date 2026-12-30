@@ -258,6 +258,8 @@ function fmtUnitPrice(raw: string | number | undefined): string | null {
   return `¥${fixed4.replace(/0+$/, "")}`;
 }
 
+import { humanizeRawDetailCn, humanizeRuleMemoCn } from "../../lib/traceDisplay";
+
 function formatSingleClause(rawClause: string, termName?: string, field?: string): string {
   let clause = String(rawClause || "").trim();
   if (!clause) return "";
@@ -302,27 +304,16 @@ function formatSingleClause(rawClause: string, termName?: string, field?: string
     return body;
   }
 
-  // Pattern: actual=Decimal('4.0000') 小于等于 '1'
-  const aggMatch = body.match(/actual\s*=\s*(?:Decimal\()?['"]?([\d.]+)['"]?\)?\s*(小于等于|小于|大于等于|大于|等于)\s*['"]?([\d.]+)['"]?/i);
-  if (aggMatch) {
-    const actualVal = Number(aggMatch[1]);
-    const op = aggMatch[2];
-    const limitVal = Number(aggMatch[3]);
-    const actStr = Number.isFinite(actualVal) ? formatTrimNum(actualVal) : aggMatch[1];
-    const limStr = Number.isFinite(limitVal) ? formatTrimNum(limitVal) : aggMatch[3];
-    const formatted =
-      op === "小于等于" || op === "小于"
-        ? `实测 ${actStr}，超出规则上限 ${limStr}`
-        : `实测 ${actStr}，不符合要求（需${op} ${limStr}）`;
-    return prefixTerm && hasTopLevelPrefix ? `${prefixTerm}：${formatted}` : formatted;
-  }
-
-  // Pattern: matched=False pattern='高磷血症|高磷酸盐血症'
-  const diagMatch = body.match(/matched\s*=\s*False\s+pattern\s*=\s*['"]([^'"]+)['"]/i);
-  if (diagMatch) {
-    const terms = diagMatch[1].split("|").map((s) => s.trim()).filter(Boolean).slice(0, 4);
-    if (terms.length > 0) {
-      return `当前诊断未命中限定指征：${terms.join(" / ")}`;
+  // Delegate technical patterns (actual=, matched=, regex matched=, Decimal, enums, boolean checks)
+  // to the single shared traceDisplay helper so EMR misses are never mis-translated as diagnosis misses.
+  if (
+    /actual\s*=|matched\s*=|no_docs_for_|negated_in_emr|excluded_by|op=|Decimal\(|unresolved term/i.test(body)
+  ) {
+    const cn = humanizeRawDetailCn(body, effField || undefined);
+    if (cn && cn !== body) {
+      return prefixTerm && hasTopLevelPrefix && !cn.includes(prefixTerm) && effField !== "POutState" && effField !== "ItemCheck09" && effField !== "ExclusiveItem"
+        ? `${prefixTerm}：${cn}`
+        : cn;
     }
   }
 
@@ -332,6 +323,8 @@ function formatSingleClause(rawClause: string, termName?: string, field?: string
 function formatCompoundMessage(raw: string): string {
   const txt = String(raw || "").trim();
   if (!txt) return "";
+  const cleaned = humanizeRuleMemoCn(txt);
+  if (cleaned && cleaned !== txt) return cleaned;
   const m = txt.match(/^(.*?)[（(]实测[：:]\s*(.*)[）)]$/s);
   if (m) {
     const head = m[1].trim();
