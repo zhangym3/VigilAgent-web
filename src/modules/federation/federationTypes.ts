@@ -257,6 +257,8 @@ export interface FedWorkbenchOptions {
   include_closure_features: boolean;
   include_closure_groups: boolean;
   include_closure_datasets: boolean;
+  include_closure_datasources: boolean;
+  include_closure_contracts: boolean;
   include_wiki_citations: boolean;
 }
 
@@ -298,6 +300,18 @@ export interface FedWorkbenchPreviewResponse {
       dataset_name: string;
       contract_code?: string;
       has_raw_sql: boolean;
+    }>;
+    datasources?: Array<{
+      ds_code: string;
+      ds_name: string;
+      db_type: string;
+      timeout_sec?: number;
+      dataset_count?: number;
+      skeleton_only?: boolean;
+    }>;
+    contract_specs?: Array<{
+      scope_code: string;
+      description: string;
     }>;
     contract_codes?: string[];
   };

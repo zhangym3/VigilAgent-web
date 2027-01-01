@@ -178,6 +178,11 @@ const AssetCatalogRow = memo<AssetCatalogRowProps>(({ item: it, checked, onToggl
               硬锁红线
             </span>
           )}
+          {it.flags.includes("skeleton_only") && (
+            <span className="va-dwb-pill" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0" }}>
+              零凭据骨架
+            </span>
+          )}
           {it.flags.includes("policy_only") && (
             <span className="va-dwb-pill" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0" }}>
               仅政策
@@ -481,7 +486,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   const [regionPackOptions, setRegionPackOptions] = useState<string[]>([]);
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
   const [expandedManifestDomains, setExpandedManifestDomains] = useState<Set<string>>(new Set());
-  const [closureDetailTab, setClosureDetailTab] = useState<null | "features" | "groups" | "datasets">(null);
+  const [closureDetailTab, setClosureDetailTab] = useState<null | "features" | "groups" | "datasets" | "datasources" | "contracts">(null);
   const [closureDetailKw, setClosureDetailKw] = useState("");
   const [closureShowAll, setClosureShowAll] = useState(false);
 
@@ -776,7 +781,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
       const assetType = sepIdx > 0 ? id.slice(0, sepIdx) : "rule";
       const code = sepIdx > 0 ? id.slice(sepIdx + 1) : id;
       let domain: FedAssetDomain = "rules";
-      if (["dataset", "vendor_template", "contract_spec", "his_macro", "contract_map", "emr_pipeline"].includes(assetType)) {
+      if (["dataset", "datasource", "vendor_template", "contract_spec", "his_macro", "contract_map", "emr_pipeline"].includes(assetType)) {
         domain = "data";
       } else if (["wiki_page", "std_catalog", "exclude_material"].includes(assetType)) {
         domain = "knowledge";
@@ -1777,9 +1782,13 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               preview.closure.bindings_count > 0 ||
               preview.closure.features.length > 0 ||
               preview.closure.item_groups.length > 0 ||
-              preview.closure.datasets.length > 0
+              preview.closure.datasets.length > 0 ||
+              (preview.closure.datasources?.length || 0) > 0 ||
+              (preview.closure.contract_specs?.length || 0) > 0
             ) && (() => {
-              const toggleClosureTab = (tab: "features" | "groups" | "datasets") => {
+              const dsList = preview.closure.datasources || [];
+              const cspecList = preview.closure.contract_specs || [];
+              const toggleClosureTab = (tab: "features" | "groups" | "datasets" | "datasources" | "contracts") => {
                 setClosureShowAll(false);
                 setClosureDetailKw("");
                 setClosureDetailTab((prev) => (prev === tab ? null : tab));
@@ -1809,6 +1818,18 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                         `${d.dataset_code} ${d.dataset_name} ${d.contract_code || ""}`
                           .toLowerCase()
                           .includes(ckw)
+                    )
+                  : closureDetailTab === "datasources"
+                  ? dsList.filter(
+                      (ds) =>
+                        !ckw ||
+                        `${ds.ds_code} ${ds.ds_name} ${ds.db_type || ""}`.toLowerCase().includes(ckw)
+                    )
+                  : closureDetailTab === "contracts"
+                  ? cspecList.filter(
+                      (cs) =>
+                        !ckw ||
+                        `${cs.scope_code} ${cs.description || ""}`.toLowerCase().includes(ckw)
                     )
                   : [];
               const shownDetail = closureShowAll ? detailRows : detailRows.slice(0, 50);
@@ -1878,6 +1899,36 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                         </button>
                       )}
                     </div>
+                    <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
+                        <input type="checkbox" checked={options.include_closure_datasources} onChange={(e) => onUpdateOptions({ include_closure_datasources: e.target.checked })} />
+                        <span>异构数据源骨架 ({dsList.length})</span>
+                      </label>
+                      {dsList.length > 0 && (
+                        <button
+                          type="button"
+                          style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11, cursor: "pointer", padding: 0, textDecoration: closureDetailTab === "datasources" ? "underline" : "none" }}
+                          onClick={() => toggleClosureTab("datasources")}
+                        >
+                          {closureDetailTab === "datasources" ? "收起" : "明细"}
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
+                        <input type="checkbox" checked={options.include_closure_contracts} onChange={(e) => onUpdateOptions({ include_closure_contracts: e.target.checked })} />
+                        <span>HIS 契约规范 ({cspecList.length})</span>
+                      </label>
+                      {cspecList.length > 0 && (
+                        <button
+                          type="button"
+                          style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11, cursor: "pointer", padding: 0, textDecoration: closureDetailTab === "contracts" ? "underline" : "none" }}
+                          onClick={() => toggleClosureTab("contracts")}
+                        >
+                          {closureDetailTab === "contracts" ? "收起" : "明细"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {contractCodes.length > 0 && (
                     <div style={{ fontSize: 11, color: "#475569", paddingTop: 2 }}>
@@ -1901,6 +1952,10 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                               ? "过滤指标编码 / 名称 / 数据集..."
                               : closureDetailTab === "groups"
                               ? "过滤分组名称 / 类型..."
+                              : closureDetailTab === "datasources"
+                              ? "过滤数据源编码 / 名称 / 数据库类型..."
+                              : closureDetailTab === "contracts"
+                              ? "过滤契约规范编码 / 描述..."
                               : "过滤数据集编码 / 名称 / 契约..."
                           }
                           style={{ border: 0, outline: "none", flex: 1, fontSize: 11.5, background: "transparent" }}
@@ -1946,6 +2001,25 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                               )}
                             </div>
                           ))}
+                        {closureDetailTab === "datasources" &&
+                          (shownDetail as typeof dsList).map((ds) => (
+                            <div key={ds.ds_code} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, padding: "3px 5px", borderRadius: 5, background: "#F8FAFC" }}>
+                              <span style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, color: "#0F172A", whiteSpace: "nowrap" }}>{ds.ds_code}</span>
+                              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#334155" }}>{ds.ds_name}</span>
+                              <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#475569", whiteSpace: "nowrap" }}>{ds.db_type}</span>
+                              {typeof ds.dataset_count === "number" && ds.dataset_count > 0 && (
+                                <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#0E7490", whiteSpace: "nowrap" }}>{ds.dataset_count}集</span>
+                              )}
+                              <span className="va-dwb-pill" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0", fontSize: 10 }}>占位(无凭据)</span>
+                            </div>
+                          ))}
+                        {closureDetailTab === "contracts" &&
+                          (shownDetail as typeof cspecList).map((cs) => (
+                            <div key={cs.scope_code} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, padding: "3px 5px", borderRadius: 5, background: "#F8FAFC" }}>
+                              <span style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, color: "#0F172A", whiteSpace: "nowrap" }}>{cs.scope_code}</span>
+                              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#334155" }}>{cs.description}</span>
+                            </div>
+                          ))}
                         {shownDetail.length === 0 && (
                           <div style={{ padding: 12, textAlign: "center", fontSize: 11.5, color: "#94A3B8" }}>无匹配明细</div>
                         )}
@@ -1975,7 +2049,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               </div>
               <div className="va-dwb-pf ok">
                 <CheckCircle2 size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
-                {preview?.security_note || "自动剥离数据源凭据/DSN、患者个人数据(PII)、慢病个体备案与院内HIS对码(item_mapping)"}
+                {preview?.security_note || "异构数据源仅下发零凭据占位骨架（不含IP/账号/密码/DSN），已自动剥离患者数据(PII)、慢病个体备案与院内HIS对码(item_mapping)"}
               </div>
               {action === "upsert" && preview && preview.raw_sql_items.length > 0 && (
                 <div className="va-dwb-pf warn">

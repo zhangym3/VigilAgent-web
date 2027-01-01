@@ -47,12 +47,14 @@ const DEFAULT_OPTIONS: FedWorkbenchOptions = {
   include_closure_features: true,
   include_closure_groups: true,
   include_closure_datasets: true,
+  include_closure_datasources: true,
+  include_closure_contracts: true,
   include_wiki_citations: true
 };
 
 function inferDomainFromAssetId(assetId: string): FedAssetDomain {
   const prefix = assetId.split(":")[0] || "";
-  if (["dataset", "vendor_template", "contract_spec", "his_macro", "contract_map", "emr_pipeline"].includes(prefix)) {
+  if (["dataset", "datasource", "vendor_template", "contract_spec", "his_macro", "contract_map", "emr_pipeline"].includes(prefix)) {
     return "data";
   }
   if (["wiki_page", "std_catalog", "exclude_material"].includes(prefix)) {
