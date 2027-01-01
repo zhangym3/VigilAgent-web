@@ -277,7 +277,7 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
     tabs: [
       { id: "cockpit", label: "全局指挥舱" },
       { id: "nodes", label: "成员医院台账" },
-      { id: "dispatches", label: "资产下发工作台" },
+      { id: "dispatches", label: "统一资产下发工作台" },
       { id: "delegated", label: "远程代管工作台" },
       { id: "monitor", label: "脱敏监控与审计" },
       { id: "topology", label: "双模式架构" }

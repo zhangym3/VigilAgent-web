@@ -659,7 +659,7 @@ const HubConsole: React.FC<{
               <RefreshCw size={13} /> 刷新状态
             </button>
             <button type="button" className="btn btn-sm" onClick={() => onNavigate?.({ tab: "federation", subTab: "dispatches" })}>
-              <Send size={13} /> 资产下发工作台
+              <Send size={13} /> 统一资产下发工作台
             </button>
             <button type="button" className="btn btn-sm btn-primary" onClick={() => onNavigate?.({ tab: "federation", subTab: "nodes" })}>
               <Plus size={13} /> 成员医院台账

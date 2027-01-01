@@ -1378,7 +1378,7 @@ export const RuleStudio: React.FC<{
                           当前代管分院暂无规则
                         </div>
                         <div style={{ fontSize: 13, color: "#64748B", maxWidth: 480, lineHeight: 1.6 }}>
-                          「{delegatedTarget?.nodeName || "该分院"}」当前尚未配置或下发任何规则。共性规则建议优先通过「规则下发与日志」统一下发，如需维护该分院个性化规则可点击下方按钮创建或导入。
+                          「{delegatedTarget?.nodeName || "该分院"}」当前尚未配置或下发任何规则。共性规则建议优先通过「统一资产下发工作台」统一下发，如需维护该分院个性化规则可点击下方按钮创建或导入。
                         </div>
                         <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
                           <button

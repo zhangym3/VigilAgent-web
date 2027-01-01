@@ -1078,7 +1078,7 @@ export const DelegatedConsolePanel: React.FC<{
                 }}
               >
                 <AlertTriangle size={14} />
-                共性规则请优先在「规则下发与日志」统一分发；此处仅建议维护该分院个性化词条、指标解析器（推荐勾选锁定保护）与地区例外。
+                共性规则请优先在「统一资产下发工作台」统一分发；此处仅建议维护该分院个性化词条、指标解析器（推荐勾选锁定保护）与地区例外。
               </div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {[
