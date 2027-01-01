@@ -77,6 +77,19 @@ const PRESET_DEFS = [
   { key: "emergency_stop", label: "紧急止损 / 撤销移除", danger: true }
 ];
 
+const RULE_TIER_LABELS: Record<string, string> = {
+  national: "国家级",
+  province: "省级",
+  city: "地市级",
+  hospital: "本院"
+};
+
+const SEVERITY_META: Record<string, { label: string; bg: string; color: string; border: string }> = {
+  block: { label: "阻断", bg: "#FEF2F2", color: "#B91C1C", border: "#FECACA" },
+  warn: { label: "预警", bg: "#FFFBEB", color: "#B45309", border: "#FDE68A" },
+  info: { label: "提示", bg: "#EFF6FF", color: "#1D4ED8", border: "#BFDBFE" }
+};
+
 export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   catalog,
   nodes,
@@ -105,8 +118,19 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   onSubmit,
   onRefreshCatalog
 }) => {
-  const [activeDomain, setActiveDomain] = useState<FedAssetDomain>("rules");
+  const [activeDomain, setActiveDomain] = useState<"all" | FedAssetDomain>("rules");
+  const [subTypeFilter, setSubTypeFilter] = useState<string>("all");
   const [searchKw, setSearchKw] = useState("");
+  const [selectionFilter, setSelectionFilter] = useState<"all" | "selected" | "unselected">("all");
+  const [channelFilter, setChannelFilter] = useState<"all" | "json" | "vpkg">("all");
+  const [ruleTierFilter, setRuleTierFilter] = useState<string>("all");
+  const [regionPackFilter, setRegionPackFilter] = useState<string>("all");
+  const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [hardLockOnly, setHardLockOnly] = useState<boolean>(false);
+  const [sqlFilter, setSqlFilter] = useState<"all" | "raw_sql" | "no_raw_sql">("all");
+  const [contractFilter, setContractFilter] = useState<"all" | "bound" | "unbound">("all");
+  const [wikiLevelFilter, setWikiLevelFilter] = useState<string>("all");
   const [nodeFilter, setNodeFilter] = useState<"all" | "delegated" | "self" | "canary" | "primary_care">("all");
 
   const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
@@ -123,18 +147,138 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     return m;
   }, [selectedAssets]);
 
-  const filteredCatalog = useMemo(() => {
-    const kw = searchKw.trim().toLowerCase();
-    return catalog.filter((it) => {
-      if (it.domain !== activeDomain) return false;
-      if (!kw) return true;
-      return (
-        it.code.toLowerCase().includes(kw) ||
-        it.name.toLowerCase().includes(kw) ||
-        it.sub_type_label.toLowerCase().includes(kw)
-      );
+  const domainScopedCatalog = useMemo(
+    () => (activeDomain === "all" ? catalog : catalog.filter((it) => it.domain === activeDomain)),
+    [catalog, activeDomain]
+  );
+
+  const subTypeOptions = useMemo(() => {
+    const map = new Map<string, { asset_type: string; label: string; count: number }>();
+    domainScopedCatalog.forEach((it) => {
+      const cur = map.get(it.asset_type);
+      if (cur) cur.count += 1;
+      else map.set(it.asset_type, { asset_type: it.asset_type, label: it.sub_type_label, count: 1 });
     });
-  }, [catalog, activeDomain, searchKw]);
+    return Array.from(map.values());
+  }, [domainScopedCatalog]);
+
+  const regionPackOptions = useMemo(() => {
+    const set = new Set<string>();
+    catalog.forEach((it) => {
+      const rp = String(it.meta?.region_pack || "").trim();
+      if (rp) set.add(rp);
+    });
+    return Array.from(set).sort();
+  }, [catalog]);
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    catalog.forEach((it) => {
+      if (it.asset_type === "rule") {
+        const cc = String(it.meta?.category_code || "").trim();
+        if (cc) set.add(cc);
+      }
+    });
+    return Array.from(set).sort();
+  }, [catalog]);
+
+  const showRuleFilters = activeDomain === "rules" || (activeDomain === "all" && subTypeFilter === "rule");
+  const showDataFilters = activeDomain === "data";
+  const showKnowledgeFilters = activeDomain === "knowledge" && (subTypeFilter === "all" || subTypeFilter === "wiki_page");
+
+  const filteredCatalog = useMemo(() => {
+    const kwTerms = searchKw.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return domainScopedCatalog.filter((it) => {
+      if (subTypeFilter !== "all" && it.asset_type !== subTypeFilter) return false;
+      const isSel = selectedAssetIds.has(it.id);
+      if (selectionFilter === "selected" && !isSel) return false;
+      if (selectionFilter === "unselected" && isSel) return false;
+      if (channelFilter !== "all" && it.channel !== channelFilter) return false;
+      if (showRuleFilters) {
+        if (ruleTierFilter !== "all" && String(it.meta?.rule_tier || "") !== ruleTierFilter) return false;
+        if (regionPackFilter !== "all" && String(it.meta?.region_pack || "") !== regionPackFilter) return false;
+        if (severityFilter !== "all" && String(it.meta?.severity || "") !== severityFilter) return false;
+        if (categoryFilter !== "all" && String(it.meta?.category_code || "") !== categoryFilter) return false;
+        if (hardLockOnly && !it.flags.includes("hard_lock")) return false;
+      }
+      if (showDataFilters) {
+        const hasSql = it.flags.includes("raw_sql");
+        if (sqlFilter === "raw_sql" && !hasSql) return false;
+        if (sqlFilter === "no_raw_sql" && hasSql) return false;
+        const hasContract = Boolean(String(it.meta?.contract_code || "").trim());
+        if (contractFilter === "bound" && !hasContract) return false;
+        if (contractFilter === "unbound" && hasContract) return false;
+      }
+      if (showKnowledgeFilters && wikiLevelFilter !== "all") {
+        if (it.asset_type !== "wiki_page") return false;
+        if (String(it.meta?.authority_level ?? "") !== wikiLevelFilter) return false;
+      }
+      if (kwTerms.length > 0) {
+        const hay = [
+          it.code,
+          it.name,
+          it.sub_type_label,
+          it.version,
+          String(it.meta?.category_code || ""),
+          String(it.meta?.region_pack || "")
+        ].join(" ").toLowerCase();
+        if (!kwTerms.every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    });
+  }, [
+    domainScopedCatalog,
+    subTypeFilter,
+    selectedAssetIds,
+    selectionFilter,
+    channelFilter,
+    showRuleFilters,
+    ruleTierFilter,
+    regionPackFilter,
+    severityFilter,
+    categoryFilter,
+    hardLockOnly,
+    showDataFilters,
+    sqlFilter,
+    contractFilter,
+    showKnowledgeFilters,
+    wikiLevelFilter,
+    searchKw
+  ]);
+
+  const hasActiveFilter =
+    subTypeFilter !== "all" ||
+    searchKw.trim() !== "" ||
+    selectionFilter !== "all" ||
+    channelFilter !== "all" ||
+    ruleTierFilter !== "all" ||
+    regionPackFilter !== "all" ||
+    severityFilter !== "all" ||
+    categoryFilter !== "all" ||
+    hardLockOnly ||
+    sqlFilter !== "all" ||
+    contractFilter !== "all" ||
+    wikiLevelFilter !== "all";
+
+  const resetAssetFilters = () => {
+    setSubTypeFilter("all");
+    setSearchKw("");
+    setSelectionFilter("all");
+    setChannelFilter("all");
+    setRuleTierFilter("all");
+    setRegionPackFilter("all");
+    setSeverityFilter("all");
+    setCategoryFilter("all");
+    setHardLockOnly(false);
+    setSqlFilter("all");
+    setContractFilter("all");
+    setWikiLevelFilter("all");
+  };
+
+  const handleSwitchDomain = (next: "all" | FedAssetDomain) => {
+    setActiveDomain(next);
+    setSubTypeFilter("all");
+  };
 
   const filteredNodes = useMemo(() => {
     return nodes.filter((n) => {
@@ -151,16 +295,16 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     [selectedCountByDomain]
   );
 
-  const selectAllDomain = () => {
+  const selectFilteredAssets = () => {
     const next = new Set(selectedAssetIds);
-    catalog.filter((c) => c.domain === activeDomain).forEach((c) => next.add(c.id));
+    filteredCatalog.forEach((c) => next.add(c.id));
     onSetActivePreset(null);
     onSelectAssets(next);
   };
 
-  const clearDomain = () => {
+  const clearFilteredAssets = () => {
     const next = new Set(selectedAssetIds);
-    catalog.filter((c) => c.domain === activeDomain).forEach((c) => next.delete(c.id));
+    filteredCatalog.forEach((c) => next.delete(c.id));
     onSetActivePreset(null);
     onSelectAssets(next);
   };
@@ -227,15 +371,35 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               <span className="va-dwb-step">1</span>选择资产（跨 5 域自由组合）
             </span>
             <div style={{ display: "flex", gap: 5 }}>
-              <button type="button" className="btn btn-sm" style={{ height: 24, fontSize: 11.5 }} onClick={selectAllDomain}>
-                全选本域
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ height: 24, fontSize: 11.5 }}
+                disabled={filteredCatalog.length === 0}
+                onClick={selectFilteredAssets}
+              >
+                全选筛选 ({filteredCatalog.length})
               </button>
-              <button type="button" className="btn btn-sm" style={{ height: 24, fontSize: 11.5 }} onClick={clearDomain}>
-                清空
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ height: 24, fontSize: 11.5 }}
+                disabled={filteredCatalog.length === 0}
+                onClick={clearFilteredAssets}
+              >
+                取消筛选
               </button>
             </div>
           </div>
           <div className="va-dwb-dom-tabs">
+            <button
+              type="button"
+              className={`va-dwb-dom-tab ${activeDomain === "all" ? "active" : ""}`}
+              onClick={() => handleSwitchDomain("all")}
+            >
+              <span>全部域</span>
+              {selectedAssetIds.size > 0 && <span className="va-dwb-dom-cnt">{selectedAssetIds.size}</span>}
+            </button>
             {DOMAIN_ORDER.map((dk) => {
               const cnt = selectedCountByDomain[dk] || 0;
               return (
@@ -243,7 +407,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                   key={dk}
                   type="button"
                   className={`va-dwb-dom-tab ${activeDomain === dk ? "active" : ""}`}
-                  onClick={() => setActiveDomain(dk)}
+                  onClick={() => handleSwitchDomain(dk)}
                 >
                   <span>{DOMAIN_META[dk].label}</span>
                   {cnt > 0 && <span className="va-dwb-dom-cnt">{cnt}</span>}
@@ -257,13 +421,144 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               type="text"
               value={searchKw}
               onChange={(e) => setSearchKw(e.target.value)}
-              placeholder={`筛选${DOMAIN_META[activeDomain].label}编码 / 名称...`}
+              placeholder={`搜索${activeDomain === "all" ? "全部资产" : DOMAIN_META[activeDomain].label}编码/名称/分类（支持空格多词）...`}
               style={{ border: 0, outline: "none", flex: 1, fontSize: 12.5, background: "transparent" }}
             />
+            {searchKw && (
+              <button
+                type="button"
+                aria-label="清空搜索"
+                style={{ border: 0, background: "transparent", cursor: "pointer", color: "#94A3B8", padding: 0, display: "inline-flex" }}
+                onClick={() => setSearchKw("")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <div className="va-dwb-filter-panel">
+            {subTypeOptions.length > 1 && (
+              <div className="va-dwb-subtypes">
+                <button
+                  type="button"
+                  className={`va-dwb-chip ${subTypeFilter === "all" ? "active" : ""}`}
+                  onClick={() => setSubTypeFilter("all")}
+                >
+                  全部 ({domainScopedCatalog.length})
+                </button>
+                {subTypeOptions.map((st) => (
+                  <button
+                    key={st.asset_type}
+                    type="button"
+                    className={`va-dwb-chip ${subTypeFilter === st.asset_type ? "active" : ""}`}
+                    onClick={() => setSubTypeFilter(st.asset_type)}
+                  >
+                    {st.label} ({st.count})
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="va-dwb-filter-row">
+              <select
+                className="va-dwb-filter-select"
+                value={selectionFilter}
+                onChange={(e) => setSelectionFilter(e.target.value as "all" | "selected" | "unselected")}
+              >
+                <option value="all">勾选：全部</option>
+                <option value="selected">仅已选</option>
+                <option value="unselected">仅未选</option>
+              </select>
+              <select
+                className="va-dwb-filter-select"
+                value={channelFilter}
+                onChange={(e) => setChannelFilter(e.target.value as "all" | "json" | "vpkg")}
+              >
+                <option value="all">全部通道</option>
+                <option value="json">轻量 JSON</option>
+                <option value="vpkg">流式 vpkg</option>
+              </select>
+              {showRuleFilters && (
+                <>
+                  <select className="va-dwb-filter-select" value={ruleTierFilter} onChange={(e) => setRuleTierFilter(e.target.value)}>
+                    <option value="all">全部层级</option>
+                    <option value="national">国家级</option>
+                    <option value="province">省级</option>
+                    <option value="city">地市级</option>
+                    <option value="hospital">本院</option>
+                  </select>
+                  {regionPackOptions.length > 0 && (
+                    <select className="va-dwb-filter-select" value={regionPackFilter} onChange={(e) => setRegionPackFilter(e.target.value)}>
+                      <option value="all">全部地区包</option>
+                      {regionPackOptions.map((rp) => (
+                        <option key={rp} value={rp}>{rp}</option>
+                      ))}
+                    </select>
+                  )}
+                  <select className="va-dwb-filter-select" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
+                    <option value="all">全部严重度</option>
+                    <option value="block">阻断 (block)</option>
+                    <option value="warn">预警 (warn)</option>
+                    <option value="info">提示 (info)</option>
+                  </select>
+                  {categoryOptions.length > 0 && (
+                    <select className="va-dwb-filter-select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                      <option value="all">全部分类</option>
+                      {categoryOptions.map((cc) => (
+                        <option key={cc} value={cc}>{cc}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className={`va-dwb-chip ${hardLockOnly ? "active" : ""}`}
+                    onClick={() => setHardLockOnly((v) => !v)}
+                  >
+                    仅硬锁红线
+                  </button>
+                </>
+              )}
+              {showDataFilters && (
+                <>
+                  <select className="va-dwb-filter-select" value={sqlFilter} onChange={(e) => setSqlFilter(e.target.value as "all" | "raw_sql" | "no_raw_sql")}>
+                    <option value="all">全部SQL形态</option>
+                    <option value="raw_sql">含私有SQL</option>
+                    <option value="no_raw_sql">无私有SQL</option>
+                  </select>
+                  <select className="va-dwb-filter-select" value={contractFilter} onChange={(e) => setContractFilter(e.target.value as "all" | "bound" | "unbound")}>
+                    <option value="all">全部契约</option>
+                    <option value="bound">已关联契约</option>
+                    <option value="unbound">未关联契约</option>
+                  </select>
+                </>
+              )}
+              {showKnowledgeFilters && (
+                <select className="va-dwb-filter-select" value={wikiLevelFilter} onChange={(e) => setWikiLevelFilter(e.target.value)}>
+                  <option value="all">全部Wiki层级</option>
+                  <option value="1">L1 国家省法规</option>
+                  <option value="2">L2 医共体细则</option>
+                  <option value="3">L3 院级细则</option>
+                  <option value="4">L4 判例</option>
+                </select>
+              )}
+            </div>
+            <div className="va-dwb-filter-meta">
+              <span>匹配 <strong style={{ color: "#0F172A" }}>{filteredCatalog.length}</strong> / {domainScopedCatalog.length} 项</span>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}
+                  onClick={resetAssetFilters}
+                >
+                  重置筛选
+                </button>
+              )}
+            </div>
           </div>
           <div className="va-dwb-list">
             {filteredCatalog.map((it) => {
               const checked = selectedAssetIds.has(it.id);
+              const tierKey = String(it.meta?.rule_tier || "");
+              const packKey = String(it.meta?.region_pack || "");
+              const sevMeta = SEVERITY_META[String(it.meta?.severity || "")];
               return (
                 <label key={it.id} className={`va-dwb-asset ${checked ? "selected" : ""}`}>
                   <input type="checkbox" checked={checked} onChange={() => onToggleAsset(it.id)} style={{ marginTop: 3 }} />
@@ -291,6 +586,21 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                       >
                         {it.channel === "vpkg" ? "流式 vpkg" : "轻量 JSON"} · {fmtBytes(it.estimated_size_bytes)}
                       </span>
+                      {it.asset_type === "rule" && tierKey && (
+                        <span className="va-dwb-pill" style={{ background: "#EEF2FF", color: "#4338CA", border: "1px solid #C7D2FE" }}>
+                          {RULE_TIER_LABELS[tierKey] || tierKey}
+                        </span>
+                      )}
+                      {it.asset_type === "rule" && packKey && (
+                        <span className="va-dwb-pill" style={{ background: "#F1F5F9", color: "#334155", border: "1px solid #CBD5E1", fontFamily: "ui-monospace, monospace" }}>
+                          {packKey}
+                        </span>
+                      )}
+                      {it.asset_type === "rule" && sevMeta && (
+                        <span className="va-dwb-pill" style={{ background: sevMeta.bg, color: sevMeta.color, border: `1px solid ${sevMeta.border}` }}>
+                          {sevMeta.label}
+                        </span>
+                      )}
                       {it.flags.includes("raw_sql") && (
                         <span className="va-dwb-pill" style={{ background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A" }}>
                           含私有SQL
@@ -313,7 +623,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
             })}
             {filteredCatalog.length === 0 && (
               <div style={{ padding: 28, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
-                当前资产域下暂无可下发条目
+                {hasActiveFilter ? "当前筛选条件下无匹配资产，请调整或重置筛选" : "当前资产域下暂无可下发条目"}
               </div>
             )}
           </div>
