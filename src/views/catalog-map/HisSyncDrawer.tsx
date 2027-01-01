@@ -39,6 +39,90 @@ const STAGE_LABEL: Record<string, string> = {
   failed: "失败"
 };
 
+const MAX_AUTO_SEGMENTS = 20;
+const MAX_AUTO_ROWS = 200_000;
+
+function makeEmptyFailedRunRes(detail: string, dsCode?: string, contractCode?: string): HisSyncRunRes {
+  return {
+    ok: false,
+    detail,
+    contract_code: contractCode,
+    ds_code: dsCode || null,
+    batches_fetched: 0,
+    fetched_total: 0,
+    has_more: false,
+    truncated: false,
+    next_cursor: null,
+    total: 0,
+    created: 0,
+    updated: 0,
+    skipped: 0,
+    l1_auto_confirmed: 0,
+    l2_high_conf: 0,
+    l3_candidate: 0,
+    l4_unmapped: 0,
+    by_catalog: {},
+    duration_ms: 0
+  };
+}
+
+function mergeSyncResults(
+  prev: HisSyncRunRes | null,
+  next: HisSyncRunRes,
+  segmentsDone: number
+): HisSyncRunRes {
+  if (!prev) return { ...next };
+
+  const batches = (prev.batches_fetched || 0) + (next.batches_fetched || 0);
+  const fetchedTotal = (prev.fetched_total || 0) + (next.fetched_total || 0);
+  const total = (prev.total || 0) + (next.total || 0);
+  const created = (prev.created || 0) + (next.created || 0);
+  const updated = (prev.updated || 0) + (next.updated || 0);
+  const skipped = (prev.skipped || 0) + (next.skipped || 0);
+  const l1 = (prev.l1_auto_confirmed || 0) + (next.l1_auto_confirmed || 0);
+  const l2 = (prev.l2_high_conf || 0) + (next.l2_high_conf || 0);
+  const l3 = (prev.l3_candidate || 0) + (next.l3_candidate || 0);
+  const l4 = (prev.l4_unmapped || 0) + (next.l4_unmapped || 0);
+  const durationMs = (prev.duration_ms || 0) + (next.duration_ms || 0);
+
+  const byCatalog: Record<string, number> = { ...(prev.by_catalog || {}) };
+  for (const [k, v] of Object.entries(next.by_catalog || {})) {
+    byCatalog[k] = (byCatalog[k] || 0) + (v || 0);
+  }
+
+  let detail: string;
+  if (next.ok && !next.truncated) {
+    detail = `已自动分 ${segmentsDone} 段（共 ${batches} 批）拉取 ${total} 条（新增 ${created} / 更新 ${updated} / 跳过 ${skipped}）`;
+  } else if (next.ok && next.truncated) {
+    detail = `已完成 ${segmentsDone} 段（累计 ${total} 条），仍有剩余编码可从断点继续`;
+  } else {
+    detail = `前 ${segmentsDone - 1} 段已落库（累计 ${prev.total || 0} 条），第 ${segmentsDone} 段中止：${next.detail || "执行失败"}`;
+  }
+
+  return {
+    ok: next.ok,
+    detail,
+    contract_code: next.contract_code || prev.contract_code,
+    ds_code: next.ds_code || prev.ds_code,
+    batches_fetched: batches,
+    fetched_total: fetchedTotal,
+    has_more: next.ok ? next.has_more : true,
+    truncated: next.ok ? next.truncated : Boolean(prev.next_cursor),
+    next_cursor: next.ok ? next.next_cursor : prev.next_cursor,
+    total,
+    created,
+    updated,
+    skipped,
+    l1_auto_confirmed: l1,
+    l2_high_conf: l2,
+    l3_candidate: l3,
+    l4_unmapped: l4,
+    by_catalog: byCatalog,
+    duration_ms: durationMs,
+    update_mode: next.update_mode || prev.update_mode
+  };
+}
+
 export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
   open,
   syncStatus,
@@ -84,13 +168,20 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
   const [autoConfirmL1, setAutoConfirmL1] = useState(true);
   const [runL3, setRunL3] = useState(false);
   const [asyncMode, setAsyncMode] = useState(true);
+  const [autoContinue, setAutoContinue] = useState(true);
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewRes, setPreviewRes] = useState<HisSyncPreviewRes | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
   const [runRes, setRunRes] = useState<HisSyncRunRes | null>(null);
   const [activeTask, setActiveTask] = useState<HisSyncTaskRes | null>(null);
+  const [segmentIndex, setSegmentIndex] = useState(1);
+  const [committedTotal, setCommittedTotal] = useState(0);
+  const [localError, setLocalError] = useState("");
   const pollTimerRef = useRef<number | null>(null);
+  const prevOpenRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const closedRef = useRef(false);
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -100,10 +191,16 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
   };
 
   useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
     if (!open) {
+      closedRef.current = true;
       stopPolling();
       return;
     }
+    if (!justOpened) return;
+    closedRef.current = false;
+    cancelledRef.current = false;
     const preferredDs = defaultDsCode || syncStatus?.ds_code || datasources[0]?.ds_code || "DEFAULT";
     const matchedSlot = contractSlots.find((s) => s.ds_code === preferredDs) || contractSlots[0];
     setContractCode(matchedSlot?.contract_code || syncStatus?.contract_code || "item_catalog");
@@ -111,8 +208,17 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
     setPreviewRes(null);
     setRunRes(null);
     setActiveTask(null);
-    return () => stopPolling();
+    setSegmentIndex(1);
+    setCommittedTotal(0);
+    setLocalError("");
   }, [open, defaultDsCode, syncStatus?.ds_code, syncStatus?.contract_code, datasources, contractSlots]);
+
+  useEffect(() => {
+    return () => {
+      closedRef.current = true;
+      stopPolling();
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -150,6 +256,7 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
   const handlePreview = async () => {
     setPreviewLoading(true);
     setPreviewRes(null);
+    setLocalError("");
     try {
       const res = await apiFetch<HisSyncPreviewRes>("/api/v1/catalog/sync-his/preview", {
         method: "POST",
@@ -162,14 +269,18 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
         })
       });
       setPreviewRes(res);
+      if (!res.ok && res.detail) setLocalError(res.detail);
     } catch (e) {
-      onError(e instanceof Error ? e.message : "试拉预览失败");
+      const msg = e instanceof Error ? e.message : "试拉预览失败";
+      setLocalError(msg);
+      onError(msg);
     } finally {
       setPreviewLoading(false);
     }
   };
 
   const handleCancelTask = async () => {
+    cancelledRef.current = true;
     if (!activeTask?.task_id) return;
     try {
       const updated = await apiFetch<HisSyncTaskRes>(
@@ -178,14 +289,63 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
       );
       setActiveTask(updated);
     } catch (e) {
-      onError(e instanceof Error ? e.message : "取消任务失败");
+      const msg = e instanceof Error ? e.message : "取消任务失败";
+      setLocalError(msg);
+      onError(msg);
     }
   };
 
-  const handleRunSync = async (startCursor?: string | null) => {
+  const pollTaskUntilDone = (taskId: string): Promise<HisSyncTaskRes> => {
     stopPolling();
-    setSyncLoading(true);
-    setRunRes(null);
+    return new Promise((resolve, reject) => {
+      let inFlight = false;
+      pollTimerRef.current = window.setInterval(() => {
+        if (closedRef.current) {
+          stopPolling();
+          resolve({
+            task_id: taskId,
+            tenant_org_id: "",
+            status: "cancelled",
+            stage: "cancelled",
+            batches_fetched: 0,
+            fetched_total: 0,
+            total: 0,
+            created: 0,
+            updated: 0,
+            l1_auto_confirmed: 0,
+            l2_high_conf: 0,
+            l4_unmapped: 0,
+            result: null,
+            error: "抽屉已关闭",
+            created_at: "",
+            updated_at: ""
+          });
+          return;
+        }
+        if (inFlight) return;
+        inFlight = true;
+        void apiFetch<HisSyncTaskRes>(`/api/v1/catalog/sync-his/tasks/${taskId}`)
+          .then((st) => {
+            if (!closedRef.current) setActiveTask(st);
+            if (st.status === "completed" || st.status === "failed" || st.status === "cancelled") {
+              stopPolling();
+              resolve(st);
+            }
+          })
+          .catch((err) => {
+            stopPolling();
+            reject(err);
+          })
+          .finally(() => {
+            inFlight = false;
+          });
+      }, 800);
+    });
+  };
+
+  const runSingleSegment = async (
+    startCursor?: string | null
+  ): Promise<{ res: HisSyncRunRes; cancelled: boolean }> => {
     const bodyPayload = {
       contract_code: contractCode || "item_catalog",
       ds_code: dsCode || undefined,
@@ -200,61 +360,111 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
     };
 
     if (asyncMode) {
-      try {
-        const started = await apiFetch<HisSyncTaskRes>("/api/v1/catalog/sync-his/async", {
-          method: "POST",
-          body: JSON.stringify(bodyPayload)
-        });
-        setActiveTask(started);
-        pollTimerRef.current = window.setInterval(() => {
-          void apiFetch<HisSyncTaskRes>(`/api/v1/catalog/sync-his/tasks/${started.task_id}`)
-            .then((st) => {
-              setActiveTask(st);
-              if (st.status === "completed" || st.status === "failed" || st.status === "cancelled") {
-                stopPolling();
-                setSyncLoading(false);
-                if (st.result) {
-                  setRunRes(st.result);
-                  if (st.status === "completed" && st.result.ok) {
-                    onSynced(st.result);
-                  } else if (st.error) {
-                    onError(st.error);
-                  }
-                } else if (st.error) {
-                  onError(st.error);
-                }
-              }
-            })
-            .catch((err) => {
-              stopPolling();
-              setSyncLoading(false);
-              onError(err instanceof Error ? err.message : "轮询任务状态失败");
-            });
-        }, 1000);
-      } catch (e) {
-        setSyncLoading(false);
-        onError(e instanceof Error ? e.message : "启动异步同步任务失败");
-      }
-      return;
-    }
-
-    try {
-      const res = await apiFetch<HisSyncRunRes>("/api/v1/catalog/sync-his", {
+      const started = await apiFetch<HisSyncTaskRes>("/api/v1/catalog/sync-his/async", {
         method: "POST",
         body: JSON.stringify(bodyPayload)
       });
-      setRunRes(res);
-      if (res.ok) {
-        onSynced(res);
-      } else if (res.detail) {
-        onError(res.detail);
+      if (!closedRef.current) setActiveTask(started);
+      const finalTask = await pollTaskUntilDone(started.task_id);
+      const segRes =
+        finalTask.result ||
+        makeEmptyFailedRunRes(
+          finalTask.error || (finalTask.status === "cancelled" ? "同步任务已取消" : "同步任务未返回结果"),
+          dsCode,
+          contractCode
+        );
+      return { res: segRes, cancelled: finalTask.status === "cancelled" };
+    }
+
+    const res = await apiFetch<HisSyncRunRes>("/api/v1/catalog/sync-his", {
+      method: "POST",
+      body: JSON.stringify(bodyPayload)
+    });
+    return { res, cancelled: false };
+  };
+
+  const handleRunSync = async (initialCursor?: string | null) => {
+    stopPolling();
+    cancelledRef.current = false;
+    setSyncLoading(true);
+    setRunRes(null);
+    setLocalError("");
+    setSegmentIndex(1);
+    setCommittedTotal(0);
+
+    let cursor: string | null = initialCursor || null;
+    let seg = 1;
+    let accum: HisSyncRunRes | null = null;
+
+    try {
+      while (true) {
+        if (closedRef.current) break;
+        setSegmentIndex(seg);
+        const { res: segRes, cancelled } = await runSingleSegment(cursor);
+        if (closedRef.current) break;
+        if (cancelled) cancelledRef.current = true;
+
+        const merged = mergeSyncResults(accum, segRes, seg);
+        accum = merged;
+
+        const canAutoNext =
+          autoContinue &&
+          !cancelledRef.current &&
+          segRes.ok &&
+          Boolean(segRes.truncated && segRes.next_cursor) &&
+          segRes.next_cursor !== cursor &&
+          seg < MAX_AUTO_SEGMENTS &&
+          (merged.fetched_total || 0) < MAX_AUTO_ROWS;
+
+        if (canAutoNext) {
+          setCommittedTotal(merged.total || 0);
+          cursor = segRes.next_cursor || null;
+          seg += 1;
+          continue;
+        }
+        break;
+      }
+
+      if (!closedRef.current && accum) {
+        setRunRes(accum);
+        if (accum.ok || (accum.total || 0) > 0) {
+          onSynced(accum);
+        }
+        if (!accum.ok && accum.detail) {
+          setLocalError(accum.detail);
+          onError(accum.detail);
+        }
       }
     } catch (e) {
-      onError(e instanceof Error ? e.message : "同步失败");
+      const msg = e instanceof Error ? e.message : "同步失败";
+      if (!closedRef.current) {
+        if (accum) {
+          const preserved: HisSyncRunRes = {
+            ...accum,
+            ok: false,
+            has_more: Boolean(cursor),
+            truncated: Boolean(cursor),
+            next_cursor: cursor,
+            detail: `前 ${seg - 1} 段已落库（累计 ${accum.total || 0} 条），第 ${seg} 段中断：${msg}`
+          };
+          setRunRes(preserved);
+          if ((accum.total || 0) > 0) onSynced(preserved);
+        }
+        setLocalError(msg);
+        onError(msg);
+      }
     } finally {
-      setSyncLoading(false);
+      if (!closedRef.current) {
+        stopPolling();
+        setSyncLoading(false);
+        setActiveTask(null);
+      }
     }
   };
+
+  const isSyncDone = Boolean(runRes?.ok && !runRes.truncated);
+  const isSyncTruncated = Boolean(runRes?.truncated && runRes.next_cursor);
+  const isSyncFailed = Boolean(runRes && !runRes.ok);
 
   return (
     <>
@@ -353,6 +563,7 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
                   setContractCode(next);
                   const slot = contractSlots.find((s) => s.contract_code === next);
                   if (slot) setDsCode(slot.ds_code);
+                  setRunRes(null);
                 }}
               >
                 {contractSlots.map((s) => (
@@ -368,7 +579,14 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
               <span style={{ fontWeight: 600 }}>目标数据源 (source_ds_code)</span>
-              <select className="select" value={dsCode} onChange={(e) => setDsCode(e.target.value)}>
+              <select
+                className="select"
+                value={dsCode}
+                onChange={(e) => {
+                  setDsCode(e.target.value);
+                  setRunRes(null);
+                }}
+              >
                 {dsOptions.map(([code, name]) => (
                   <option key={code} value={code}>
                     {name} ({code})
@@ -378,7 +596,14 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
               <span style={{ fontWeight: 600 }}>仅同步大类（可选，默认全类）</span>
-              <select className="select" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+              <select
+                className="select"
+                value={catFilter}
+                onChange={(e) => {
+                  setCatFilter(e.target.value);
+                  setRunRes(null);
+                }}
+              >
                 <option value="">全部大类（自动推断）</option>
                 {activeTypeOptions.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -388,7 +613,7 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
               </select>
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-              <span style={{ fontWeight: 600 }}>保护上限（超过触发断点续传）</span>
+              <span style={{ fontWeight: 600 }}>每段拉取上限（超限自动分段续传）</span>
               <select
                 className="select"
                 value={limitMode}
@@ -396,6 +621,7 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
                   const next = e.target.value as typeof limitMode;
                   setLimitMode(next);
                   if (next === "unlimited" || Number(next) >= 20000) setAsyncMode(true);
+                  setRunRes(null);
                 }}
               >
                 <option value="20000">20,000 条（默认）</option>
@@ -406,7 +632,14 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
               <span style={{ fontWeight: 600 }}>每批游标拉取大小</span>
-              <select className="select" value={batchSize} onChange={(e) => setBatchSize(e.target.value)}>
+              <select
+                className="select"
+                value={batchSize}
+                onChange={(e) => {
+                  setBatchSize(e.target.value);
+                  setRunRes(null);
+                }}
+              >
                 <option value="1000">1,000 条 / 批</option>
                 <option value="2000">2,000 条 / 批（推荐）</option>
                 <option value="5000">5,000 条 / 批</option>
@@ -419,7 +652,10 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
             <select
               className="select"
               value={updateMode}
-              onChange={(e) => setUpdateMode(e.target.value as typeof updateMode)}
+              onChange={(e) => {
+                setUpdateMode(e.target.value as typeof updateMode);
+                setRunRes(null);
+              }}
             >
               <option value="refresh_meta_keep_confirmed">刷新院内名称/规格/内码/甲乙丙，保留人工已确认对码（推荐）</option>
               <option value="skip_existing">跳过已存在编码（仅追加新增项）</option>
@@ -433,6 +669,10 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
               <span>后台异步执行并实时显示进度（防 HTTP 超时，支持取消）</span>
             </label>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 7, cursor: "pointer" }}>
+              <input type="checkbox" checked={autoContinue} onChange={(e) => setAutoContinue(e.target.checked)} />
+              <span>超限时自动分段续传直至全量完成（每段入库，支持随时取消）</span>
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 7, cursor: "pointer" }}>
               <input type="checkbox" checked={autoConfirmL1} onChange={(e) => setAutoConfirmL1(e.target.checked)} />
               <span>L1 国家医保码 / 标准码精确命中自动确认贯通</span>
             </label>
@@ -442,8 +682,29 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
             </label>
           </div>
 
-          {/* Live Async Task Progress */}
-          {activeTask && (activeTask.status === "running" || activeTask.status === "cancelling") && (
+          {/* Inline Error Banner */}
+          {localError && (
+            <div
+              style={{
+                border: "1px solid #FECACA",
+                background: "#FEF2F2",
+                color: "#991B1B",
+                borderRadius: 10,
+                padding: 12,
+                fontSize: 12,
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                lineHeight: 1.55
+              }}
+            >
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{localError}</span>
+            </div>
+          )}
+
+          {/* Live Async / Segmented Progress */}
+          {syncLoading && (
             <div
               style={{
                 border: "1px solid #BFDBFE",
@@ -459,18 +720,30 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                 <strong style={{ color: "#1E40AF" }}>
-                  {activeTask.status === "cancelling" ? "正在取消..." : STAGE_LABEL[activeTask.stage] || activeTask.stage}
+                  {activeTask?.status === "cancelling"
+                    ? "正在取消..."
+                    : segmentIndex > 1 || committedTotal > 0
+                      ? `第 ${segmentIndex} 段自动续传 · ${activeTask ? STAGE_LABEL[activeTask.stage] || activeTask.stage : "拉取并入库中"}`
+                      : activeTask
+                        ? STAGE_LABEL[activeTask.stage] || activeTask.stage
+                        : "正在拉取并入库..."}
                 </strong>
                 <span className="tabular" style={{ color: "#334155" }}>
-                  第 {activeTask.batches_fetched} 批 · 已拉取 {activeTask.fetched_total.toLocaleString()} 条
-                  {activeTask.total > 0 ? ` · 待匹配 ${activeTask.total.toLocaleString()} 条` : ""}
+                  {committedTotal > 0 ? `累计已入库 ${committedTotal.toLocaleString()} 条` : ""}
+                  {activeTask
+                    ? `${committedTotal > 0 ? " · 本段" : ""}第 ${activeTask.batches_fetched} 批 · 已拉取 ${activeTask.fetched_total.toLocaleString()} 条${
+                        activeTask.total > 0 ? ` · 待匹配 ${activeTask.total.toLocaleString()} 条` : ""
+                      }`
+                    : committedTotal > 0
+                      ? " · 正在执行当前段..."
+                      : "正在执行当前段同步..."}
                 </span>
               </div>
               <button
                 type="button"
                 className="btn btn-sm"
                 style={{ color: "#DC2626", borderColor: "#FECACA" }}
-                disabled={activeTask.status === "cancelling"}
+                disabled={activeTask?.status === "cancelling"}
                 onClick={() => void handleCancelTask()}
               >
                 <Square size={12} /> 取消任务
@@ -703,27 +976,93 @@ export const HisSyncDrawer: React.FC<HisSyncDrawerProps> = ({
             background: "#F8FAFC"
           }}
         >
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={previewLoading || syncLoading || !syncStatus?.configured}
-            onClick={() => void handlePreview()}
-          >
-            <Eye size={13} /> {previewLoading ? "试拉中..." : "试拉 10 条预览"}
-          </button>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn btn-sm" onClick={onClose}>
-              关闭
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={syncLoading || previewLoading || !syncStatus?.configured}
-              onClick={() => void handleRunSync()}
-            >
-              <Play size={13} /> {syncLoading ? "同步执行中..." : "开始一键同步"}
-            </button>
-          </div>
+          {isSyncDone ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={syncLoading || previewLoading}
+                onClick={() => void handleRunSync()}
+              >
+                <RefreshCw size={13} /> 重新拉取
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+                <CheckCircle2 size={13} /> 完成并关闭
+              </button>
+            </>
+          ) : isSyncTruncated ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={previewLoading || syncLoading}
+                onClick={() => void handlePreview()}
+              >
+                <Eye size={13} /> {previewLoading ? "试拉中..." : "试拉 10 条预览"}
+              </button>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="btn btn-sm" onClick={onClose}>
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={syncLoading || previewLoading}
+                  onClick={() => void handleRunSync(runRes!.next_cursor)}
+                >
+                  <RefreshCw size={13} /> {syncLoading ? "拉取中..." : "继续拉取剩余项"}
+                </button>
+              </div>
+            </>
+          ) : isSyncFailed ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={previewLoading || syncLoading}
+                onClick={() => void handlePreview()}
+              >
+                <Eye size={13} /> {previewLoading ? "试拉中..." : "试拉 10 条预览"}
+              </button>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="btn btn-sm" onClick={onClose}>
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={syncLoading || previewLoading}
+                  onClick={() => void handleRunSync()}
+                >
+                  <RefreshCw size={13} /> {syncLoading ? "同步执行中..." : "重试拉取"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={previewLoading || syncLoading}
+                onClick={() => void handlePreview()}
+              >
+                <Eye size={13} /> {previewLoading ? "试拉中..." : "试拉 10 条预览"}
+              </button>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="btn btn-sm" onClick={onClose}>
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={syncLoading || previewLoading}
+                  onClick={() => void handleRunSync()}
+                >
+                  <Play size={13} /> {syncLoading ? "同步执行中..." : "开始一键同步"}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </aside>
     </>

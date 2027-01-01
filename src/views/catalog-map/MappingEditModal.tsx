@@ -179,7 +179,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
   const handleSubmit = async () => {
     if (submitLockRef.current) return;
     if (!hisCode.trim() || !hisName.trim()) {
-      onError("请填写对接系统编码和院内名称");
+      onError("请填写院内 HIS 编码和院内名称");
       return;
     }
     submitLockRef.current = true;
@@ -233,7 +233,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
       onSaved(saved);
       onClose();
     } catch (e) {
-      onError(e instanceof Error ? e.message : "保存对接系统编码失败");
+      onError(e instanceof Error ? e.message : "保存院内 HIS 编码失败");
     } finally {
       submitLockRef.current = false;
       setBusy(false);
@@ -255,10 +255,10 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <div>
             <strong style={{ fontSize: 15 }}>
-              {editingItem?.id ? `编辑对接系统编码 #${editingItem.id}` : "新增对接系统编码"}
+              {editingItem?.id ? `编辑院内 HIS 编码 #${editingItem.id}` : "新增院内 HIS 编码"}
             </strong>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-              选定「① 系统编码」后将自动带出内置「③ 国家编码」；留空则进入待对码队列
+              选定目标「国家编码」后将自动关联规则归并码与分类；留空则进入待对码队列
             </div>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose}>
@@ -294,7 +294,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
           </label>
 
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-            <span style={{ fontWeight: 600 }}>② 对接系统编码（院内码）*</span>
+            <span style={{ fontWeight: 600 }}>院内 HIS 编码 *</span>
             <input
               className="input"
               style={{ fontFamily: "monospace" }}
@@ -370,7 +370,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <strong style={{ fontSize: 12 }}>绑定 ① 系统编码（自动带出 ③ 国家编码）</strong>
+              <strong style={{ fontSize: 12 }}>绑定目标国家编码（自动关联规则归并码）</strong>
               {stdCode && (
                 <button
                   type="button"
@@ -392,7 +392,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
               style={{ fontSize: 12 }}
               value={sysSearch}
               onChange={(e) => setSysSearch(e.target.value)}
-              placeholder="搜索系统编码 / 标准名称 / 国家编码快速选定..."
+              placeholder="搜索国家编码 / 标准名称 / 归并码快速选定..."
             />
             {sysHits.length > 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 160, overflowY: "auto" }}>
@@ -420,7 +420,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
             )}
             <div className="tricode-form-grid">
               <div style={{ fontSize: 12 }}>
-                <div style={{ color: "var(--text-muted)", fontSize: 11 }}>已选 ① 系统编码</div>
+                <div style={{ color: "var(--text-muted)", fontSize: 11 }}>规则归并码</div>
                 <input
                   className="input"
                   style={{ width: "100%", fontFamily: "monospace", marginTop: 2 }}
@@ -430,7 +430,7 @@ export const MappingEditModal: React.FC<MappingEditModalProps> = ({
                 />
               </div>
               <div style={{ fontSize: 12 }}>
-                <div style={{ color: "var(--text-muted)", fontSize: 11 }}>自动带出 ③ 国家编码</div>
+                <div style={{ color: "var(--text-muted)", fontSize: 11 }}>目标国家编码</div>
                 <input
                   className="input"
                   style={{ width: "100%", fontFamily: "monospace", marginTop: 2 }}

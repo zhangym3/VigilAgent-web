@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { NavTarget } from "../../shell/moduleRegistry";
+import { useModules } from "../../shell/ModuleContext";
 import { ItemGroupManager } from "../../views/catalog-map/ItemGroupManager";
 import { RegionPacksManagerView } from "../../views/rule-studio/RegionPacksManagerView";
 import { RuleStudio } from "../../views/rule-studio/RuleStudio";
@@ -9,8 +10,21 @@ export const RuleStudioModule: React.FC<{
   nav: NavTarget;
   onNavigate: (target: NavTarget) => void;
 }> = ({ subTab, nav, onNavigate }) => {
+  const { isDelegatedSpoke } = useModules();
   const [groupTick, setGroupTick] = useState(0);
   const [msg, setMsg] = useState("");
+
+  if (isDelegatedSpoke) {
+    return (
+      <RuleStudio
+        focusRuleId={nav.entityId}
+        initialTab="editor"
+        readOnly={true}
+        onNavigate={onNavigate}
+        onOpenModuleHub={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
+      />
+    );
+  }
 
   if (subTab === "region_packs") {
     return (
@@ -55,6 +69,7 @@ export const RuleStudioModule: React.FC<{
       focusRuleId={nav.entityId}
       focusWikiPageId={nav.wikiPageId}
       initialTab={mappedTab}
+      onNavigate={onNavigate}
       onSubTabChange={(nextTab) => onNavigate({ tab: "rules", subTab: nextTab })}
       onOpenWiki={(pageId) => onNavigate({ tab: "wiki", subTab: "pages", entityId: pageId })}
       onOpenModuleHub={() => onNavigate({ tab: "module_hub", subTab: "overview" })}

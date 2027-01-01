@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   History,
+  Lock,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -33,6 +34,8 @@ interface RuleMetaHeaderProps {
   visitScopeOptions?: ScopeOption[];
   patientScopeOptions?: ScopeOption[];
   busy: string;
+  readOnly?: boolean;
+  federationRole?: "standalone" | "hub" | "spoke";
   activeStep?: "scope" | "logic" | "verify";
   snapshotVersion?: number | null;
   onStepChange?: (step: "scope" | "logic" | "verify") => void;
@@ -61,6 +64,8 @@ interface RuleMetaHeaderProps {
 export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
   ruleForm,
   busy,
+  readOnly = false,
+  federationRole,
   snapshotVersion,
   onReloadEngine,
   onChange,
@@ -115,8 +120,16 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
   const tierMeta = RULE_TIER_META[ruleTier];
   const packCode = ruleForm.region_pack || ruleForm.action_config?.region_config?.region_pack || null;
   const packLabel = ruleForm.region_pack_name || packCode;
+  const hubGov = ruleForm.action_config?.hub_governance;
+  const isHubManaged = hubGov?.origin === "hub_managed";
+  const isHubHardLock = isHubManaged && hubGov?.lock_mode === "hard_lock";
+  const isSpokeHardLocked = federationRole === "spoke" && isHubHardLock;
+  const isLocked = Boolean(readOnly || ruleForm.is_inherited);
+  const spokeLockTip = readOnly
+    ? "总院托管规则只读查看，不可本地修改"
+    : "总院红线锁定规则，分院不可直接编辑、停用或删除";
 
-  const hasMoreItems = Boolean(
+  const hasMoreItems = !readOnly && Boolean(
     onOpenReplay ||
       onReloadEngine ||
       onOpenRegionPacks ||
@@ -149,6 +162,8 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
         </span>
         <input
           value={ruleForm.rule_name}
+          disabled={isLocked || isSpokeHardLocked}
+          title={isLocked || isSpokeHardLocked ? spokeLockTip : undefined}
           onChange={(e) => onChange({ ...ruleForm, rule_name: e.target.value })}
           placeholder="请输入规则名称..."
           style={{
@@ -171,6 +186,8 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
         </span>
         <select
           value={ruleForm.severity}
+          disabled={isLocked || isSpokeHardLocked}
+          title={isLocked || isSpokeHardLocked ? spokeLockTip : undefined}
           onChange={(e) => onChange({ ...ruleForm, severity: e.target.value as RuleSeverity })}
           aria-label="规则严重级别"
           style={{
@@ -193,7 +210,7 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
         </select>
         <select
           value={unknownPolicy}
-          disabled={Boolean(ruleForm.is_inherited)}
+          disabled={isLocked}
           aria-label="证据缺失处理策略"
           title={unknownPolicyMeta.desc}
           onChange={(e) => {
@@ -214,7 +231,7 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
             padding: "2px 7px",
             fontSize: 10.5,
             fontWeight: 600,
-            cursor: ruleForm.is_inherited ? "not-allowed" : "pointer",
+            cursor: isLocked ? "not-allowed" : "pointer",
             flexShrink: 0
           }}
         >
@@ -231,7 +248,7 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
             ariaLabel="修改规则归属包"
             value={{ rule_tier: ruleTier, region_pack: packCode, region_pack_name: packLabel }}
             packs={regionPacks}
-            disabled={Boolean(ruleForm.is_inherited) || busy === "tier_assign"}
+            disabled={isLocked || busy === "tier_assign"}
             onChange={onChangeRegionPack}
           />
         ) : (
@@ -263,6 +280,23 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
             灰度观察
           </span>
         )}
+        {isHubHardLock ? (
+          <span
+            className="va-pill va-pill-red"
+            style={{ fontSize: 10.5, padding: "2px 7px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}
+            title={`总院红线·锁定${hubGov?.hub_release_tag ? ` · 基线版本 ${hubGov.hub_release_tag}` : ""}`}
+          >
+            <Lock size={10} /> 总院红线·锁定
+          </span>
+        ) : isHubManaged ? (
+          <span
+            className="va-pill va-pill-indigo"
+            style={{ fontSize: 10.5, padding: "2px 7px", flexShrink: 0 }}
+            title={`总院托管规则${hubGov?.hub_release_tag ? ` · 基线版本 ${hubGov.hub_release_tag}` : ""}`}
+          >
+            总院托管
+          </span>
+        ) : null}
         {ruleForm.is_inherited && (
           <span
             className={`va-pill ${
@@ -299,35 +333,54 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
         )}
       </div>
 
-      {/* Right: 3 Primary Actions + Overflow "More" Popover */}
+      {/* Right: 3 Primary Actions + Overflow "More" Popover (or read-only badge) */}
       <div className="rs-meta-actions-v2" ref={moreRef}>
-        {!ruleForm.is_inherited && (
-          <button type="button" className="va-btn va-btn-sm" onClick={onSave} disabled={busy === "save"}>
-            <Save size={12} /> {busy === "save" ? "保存中..." : "保存草稿"}
-          </button>
-        )}
-        <button type="button" className="va-btn va-btn-sm va-btn-soft" onClick={onOpenDrawer}>
-          <Play size={12} /> 沙箱试跑
-        </button>
-        {ruleForm.is_inherited ? null : ruleForm.status !== "verified" ? (
-          <button
-            type="button"
-            className="va-btn va-btn-sm va-btn-accent"
-            onClick={() => onChangeStatus("verified")}
-            disabled={busy === "status"}
+        {readOnly ? (
+          <span
+            className="va-pill va-pill-indigo"
+            style={{ fontSize: 11, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
           >
-            发布上线 · Diff
-          </button>
+            <Lock size={11} /> 总院托管 · 只读
+          </span>
         ) : (
-          <button
-            type="button"
-            className="va-btn va-btn-sm"
-            style={{ background: "#FFFBEB", borderColor: "#FCD34D", color: "#B45309" }}
-            onClick={() => onChangeStatus("disabled")}
-            disabled={busy === "status"}
-          >
-            停用
-          </button>
+          <>
+            {!ruleForm.is_inherited && (
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                onClick={onSave}
+                disabled={busy === "save" || isSpokeHardLocked}
+                title={isSpokeHardLocked ? spokeLockTip : undefined}
+              >
+                <Save size={12} /> {busy === "save" ? "保存中..." : "保存草稿"}
+              </button>
+            )}
+            <button type="button" className="va-btn va-btn-sm va-btn-soft" onClick={onOpenDrawer}>
+              <Play size={12} /> 沙箱试跑
+            </button>
+            {ruleForm.is_inherited ? null : ruleForm.status !== "verified" ? (
+              <button
+                type="button"
+                className="va-btn va-btn-sm va-btn-accent"
+                onClick={() => onChangeStatus("verified")}
+                disabled={busy === "status" || isSpokeHardLocked}
+                title={isSpokeHardLocked ? spokeLockTip : undefined}
+              >
+                发布上线 · Diff
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                style={{ background: "#FFFBEB", borderColor: "#FCD34D", color: "#B45309" }}
+                onClick={() => onChangeStatus("disabled")}
+                disabled={busy === "status" || isSpokeHardLocked}
+                title={isSpokeHardLocked ? spokeLockTip : undefined}
+              >
+                停用
+              </button>
+            )}
+          </>
         )}
 
         {hasMoreItems && (
@@ -434,7 +487,8 @@ export const RuleMetaHeader: React.FC<RuleMetaHeaderProps> = ({
                   type="button"
                   className="rs-more-item danger"
                   role="menuitem"
-                  disabled={busy === "delete"}
+                  disabled={busy === "delete" || isSpokeHardLocked}
+                  title={isSpokeHardLocked ? spokeLockTip : undefined}
                   onClick={() => {
                     setMoreOpen(false);
                     onDelete();

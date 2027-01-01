@@ -102,6 +102,8 @@ interface AuthContextValue {
   mustChangePwd: boolean;
   authenticated: boolean;
   loading: boolean;
+  ssoError: string;
+  clearSsoError: () => void;
   login: (tenantOrgId: string, username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   enterDevBypass: () => Promise<void>;
@@ -132,6 +134,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [mustChangePwd, setMustChangePwd] = useState<boolean>(false);
   const [authenticated, setAuthenticated] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [ssoError, setSsoError] = useState<string>("");
+
+  const clearSsoError = useCallback(() => setSsoError(""), []);
 
   const resetAuthState = useCallback(() => {
     clearActiveOrgId();
@@ -204,6 +209,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const init = async () => {
       setLoading(true);
       try {
+        // Mode B: Check `#/his-sso?...` callback hash before standard session probe
+        const rawHash = typeof window !== "undefined" ? window.location.hash || "" : "";
+        if (rawHash.startsWith("#/his-sso?") || rawHash.startsWith("#his-sso?")) {
+          const qIdx = rawHash.indexOf("?");
+          const params = new URLSearchParams(qIdx >= 0 ? rawHash.slice(qIdx + 1) : "");
+          const redirectHash = params.get("redirect") || "";
+          try {
+            const ssoRes = await apiFetch<LoginResponse>("/api/v1/auth/his-sso", {
+              method: "POST",
+              body: JSON.stringify({
+                tenant_org_id: params.get("tenant_org_id") || "DEFAULT",
+                staff_id: params.get("staff_id") || "",
+                staff_code: params.get("staff_code") || "",
+                staff_name: params.get("staff_name") || "",
+                dept_id: params.get("dept_id") || "",
+                timestamp: Number(params.get("timestamp") || "0"),
+                nonce: params.get("nonce") || "",
+                signature: params.get("signature") || ""
+              })
+            });
+            localStorage.removeItem(DEV_BYPASS_KEY);
+            clearActiveOrgId();
+            setAuthTokens(ssoRes.access_token, ssoRes.refresh_token);
+            if (ssoRes.user?.tenant_org_id) {
+              localStorage.setItem("vigil_tenant", ssoRes.user.tenant_org_id);
+            }
+            window.history.replaceState(null, "", redirectHash || window.location.pathname);
+            const me = await apiFetch<MeResponse>("/api/v1/auth/me");
+            if (active) {
+              setSsoError("");
+              applyMe(me);
+            }
+            return;
+          } catch (e) {
+            clearAuthTokens();
+            window.history.replaceState(null, "", window.location.pathname);
+            if (active) {
+              setSsoError(e instanceof Error ? e.message : "HIS 免密单点登录校验失败");
+              resetAuthState();
+            }
+            return;
+          }
+        }
+
         const hasToken = Boolean(getAccessToken());
         const devBypass = localStorage.getItem(DEV_BYPASS_KEY) === "1";
         if (hasToken) {
@@ -351,6 +400,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         mustChangePwd,
         authenticated,
         loading,
+        ssoError,
+        clearSsoError,
         login,
         logout,
         enterDevBypass,

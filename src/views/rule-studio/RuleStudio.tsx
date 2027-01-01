@@ -12,12 +12,16 @@ import {
   PinOff,
   Plus,
   SlidersHorizontal,
+  Stethoscope,
   Upload,
   X
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { useModules } from "../../shell/ModuleContext";
+import { NavTarget } from "../../shell/moduleRegistry";
 import { WikiCitationDrawer } from "../../components/WikiCitationDrawer";
+import { RuleBatchSelfCheckModal } from "./RuleBatchSelfCheckModal";
+import { RuleSelfCheckBanner, RuleSelfCheckResult } from "./RuleSelfCheckBanner";
 import { AiRuleAuthoringPanel } from "./AiRuleAuthoringPanel";
 import { AstTreeCanvas } from "./AstTreeCanvas";
 import { IndicatorDictionaryView, IndicatorManagerModal } from "./IndicatorManagerModal";
@@ -98,15 +102,21 @@ export const RuleStudio: React.FC<{
   focusRuleId?: number;
   focusWikiPageId?: number;
   initialTab?: StudioTab;
+  readOnly?: boolean;
+  onNavigate?: (target: NavTarget) => void;
   onSubTabChange?: (tab: StudioTab) => void;
   onOpenWiki?: (pageId: number) => void;
   onOpenModuleHub?: () => void;
   onOpenSettings?: (subMode: "audit_policy") => void;
   onOpenRegionPacks?: () => void;
-}> = ({ focusRuleId, focusWikiPageId, initialTab, onSubTabChange, onOpenWiki, onOpenRegionPacks }) => {
-  const { isEnabled } = useModules();
-  const wikiEnabled = isEnabled("wiki");
+}> = ({ focusRuleId, focusWikiPageId, initialTab, readOnly = false, onNavigate, onSubTabChange, onOpenWiki, onOpenRegionPacks }) => {
+  const { isEnabled, federation, isDelegatedSpoke, delegatedTarget } = useModules();
+  const isReadOnly = Boolean(readOnly || isDelegatedSpoke);
+  const isDelegatedRemote = Boolean(delegatedTarget);
+  const wikiEnabled = !isReadOnly && isEnabled("wiki");
   const [wikiDrawerPageId, setWikiDrawerPageId] = useState<number | null>(null);
+  const [batchSelfCheckOpen, setBatchSelfCheckOpen] = useState(false);
+  const [selfCheckRes, setSelfCheckRes] = useState<RuleSelfCheckResult | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab || "editor");
   const hasAutoSelectedRef = useRef(false);
   const switchTab = useCallback(
@@ -269,6 +279,15 @@ export const RuleStudio: React.FC<{
 
   // Editor state
   const [ruleForm, setRuleForm] = useState<RuleDetail>(() => makeBlankRule({ rule_tier: "hospital" }));
+  const [isDraftSession, setIsDraftSession] = useState(false);
+  const isDraftSessionRef = useRef<boolean>(isDraftSession);
+  isDraftSessionRef.current = isDraftSession;
+  const selectedRuleIdRef = useRef<number | undefined>(ruleForm.id);
+  selectedRuleIdRef.current = ruleForm.id;
+  const hasActiveRuleFilters = Boolean(
+    keyword.trim() || statusFilter || categoryFilter || bindingTypeFilter || missingOnly
+  );
+  const showEmptyWorkspace = !ruleForm.id && (isReadOnly || !isDraftSession);
   const [viewMode, setViewMode] = useState<"visual" | "json">("visual");
   const [jsonText, setJsonText] = useState(() =>
     JSON.stringify(makeBlankRule({ rule_tier: "hospital" }).ast_payload, null, 2)
@@ -447,16 +466,29 @@ export const RuleStudio: React.FC<{
       if (bindingTypeFilter) qs.set("binding_type", bindingTypeFilter);
       if (missingOnly) qs.set("has_missing_terms", "true");
       const res = await apiFetch<{ total: number; items: RuleSummary[] }>(`/api/v1/rules?${qs.toString()}`);
-      setRules(res.items || []);
-      setRulesTotal(res.total || 0);
-      return res.items || [];
+      const nextItems = res.items || [];
+      const nextTotal = res.total || 0;
+      setRules(nextItems);
+      setRulesTotal(nextTotal);
+      if (!hasActiveRuleFilters && nextTotal === 0 && selectedRuleIdRef.current) {
+        hasAutoSelectedRef.current = false;
+        setIsDraftSession(false);
+        const blank = makeBlankRule({ rule_tier: "hospital" });
+        setRuleForm(blank);
+        setJsonText(JSON.stringify(blank.ast_payload, null, 2));
+        setSandboxOut(null);
+        setScopeDrawerOpen(false);
+        setLineageDrawerOpen(false);
+        setDrawerOpen(false);
+      }
+      return nextItems;
     } catch (e) {
       notify(e instanceof Error ? e.message : "加载规则列表失败", true);
       return [];
     } finally {
       setLoadingRules(false);
     }
-  }, [page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly, notify]);
+  }, [page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly, hasActiveRuleFilters, notify]);
 
   const selectRuleById = useCallback(
     async (id: number, shouldSwitchToEditor = true, locateInSidebar = false) => {
@@ -472,6 +504,7 @@ export const RuleStudio: React.FC<{
           bindings: detail.bindings || []
         };
         hasAutoSelectedRef.current = true;
+        setIsDraftSession(false);
         setRuleForm(normalized);
         setJsonText(JSON.stringify(normalized.ast_payload, null, 2));
         setSandboxOut(null);
@@ -518,9 +551,9 @@ export const RuleStudio: React.FC<{
     }
     const targetTab: StudioTab = initialTab || "editor";
     setActiveTab(targetTab);
-    if (targetTab === "editor" && !hasAutoSelectedRef.current && !ruleForm.id && !ruleForm.rule_name && !ruleForm.rule_code) {
+    if (targetTab === "editor" && !hasAutoSelectedRef.current && !ruleForm.id) {
       void loadRulesPage().then((items) => {
-        if (items.length > 0 && !hasAutoSelectedRef.current) {
+        if (items.length > 0 && !hasAutoSelectedRef.current && !selectedRuleIdRef.current && !isDraftSessionRef.current) {
           void selectRuleById(items[0].id, false);
         }
       });
@@ -530,10 +563,14 @@ export const RuleStudio: React.FC<{
   useEffect(() => {
     if (activeTab !== "editor") return;
     const t = window.setTimeout(() => {
-      void loadRulesPage();
+      void loadRulesPage().then((items) => {
+        if (items.length > 0 && !hasAutoSelectedRef.current && !selectedRuleIdRef.current && !isDraftSessionRef.current) {
+          void selectRuleById(items[0].id, false);
+        }
+      });
     }, 180);
     return () => window.clearTimeout(t);
-  }, [activeTab, page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTab, page, keyword, statusFilter, categoryFilter, bindingTypeFilter, missingOnly, isReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const syncJsonToForm = (): RuleDetail | null => {
     if (viewMode === "visual") return ruleForm;
@@ -561,6 +598,15 @@ export const RuleStudio: React.FC<{
     overrideStatus?: "draft" | "verified" | "disabled",
     options?: { syncToLatestWikiVersion?: boolean }
   ) => {
+    const hubGov = ruleForm.action_config?.hub_governance;
+    if (
+      federation.role === "spoke" &&
+      hubGov?.origin === "hub_managed" &&
+      hubGov?.lock_mode === "hard_lock"
+    ) {
+      notify("总院红线锁定规则，分院不可直接修改、停用或删除", true);
+      return;
+    }
     const synced = syncJsonToForm();
     if (!synced) return;
     setBusy("save");
@@ -601,6 +647,7 @@ export const RuleStudio: React.FC<{
             body: JSON.stringify(payload)
           });
       setRuleForm(saved);
+      setIsDraftSession(false);
       setJsonText(JSON.stringify(saved.ast_payload, null, 2));
       setLineageRefreshKey((k) => k + 1);
       if (saved.snapshot_version) setSnapshotVersion(saved.snapshot_version);
@@ -653,19 +700,33 @@ export const RuleStudio: React.FC<{
   );
 
   const changeStatus = async (status: "draft" | "verified" | "disabled") => {
+    const hubGov = ruleForm.action_config?.hub_governance;
+    if (
+      federation.role === "spoke" &&
+      hubGov?.origin === "hub_managed" &&
+      hubGov?.lock_mode === "hard_lock"
+    ) {
+      notify("总院红线锁定规则，分院不可直接修改、停用或删除", true);
+      return;
+    }
     if (!ruleForm.id) {
       await saveRule(status);
       return;
     }
     setBusy("status");
     try {
-      const res = await apiFetch<{ status: string; snapshot_version: number }>(
+      const res = await apiFetch<{ status: string; rule_version?: string; snapshot_version: number }>(
         `/api/v1/rules/${ruleForm.id}/status`,
         { method: "POST", body: JSON.stringify({ status }) }
       );
-      setRuleForm((prev) => ({ ...prev, status: res.status as RuleDetail["status"] }));
+      setRuleForm((prev) => ({
+        ...prev,
+        status: res.status as RuleDetail["status"],
+        rule_version: res.rule_version ?? prev.rule_version
+      }));
       setSnapshotVersion(res.snapshot_version);
-      const baseMsg = `规则已切换为「${status === "verified" ? "生效" : status === "disabled" ? "停用" : "草稿"}」(v${res.snapshot_version})`;
+      const verSuffix = res.rule_version ? ` · v${res.rule_version}` : "";
+      const baseMsg = `规则已切换为「${status === "verified" ? "生效" : status === "disabled" ? "停用" : "草稿"}」${verSuffix} (快照#${res.snapshot_version})`;
       if (status === "verified") {
         const uncfg = collectUnconfiguredIndicators(ruleForm.ast_payload);
         if (uncfg.length > 0) {
@@ -804,6 +865,7 @@ export const RuleStudio: React.FC<{
       );
       const updated = { ...saved, status: res.status as RuleDetail["status"] };
       setRuleForm(updated);
+      setIsDraftSession(false);
       setJsonText(JSON.stringify(updated.ast_payload, null, 2));
       setSnapshotVersion(res.snapshot_version);
       setLineageRefreshKey((k) => k + 1);
@@ -838,6 +900,7 @@ export const RuleStudio: React.FC<{
         { method: "POST" }
       );
       setRuleForm(cloned);
+      setIsDraftSession(false);
       setJsonText(JSON.stringify(cloned.ast_payload, null, 2));
       if (cloned.snapshot_version) setSnapshotVersion(cloned.snapshot_version);
       setSandboxOut(null);
@@ -864,6 +927,7 @@ export const RuleStudio: React.FC<{
         { method: "POST" }
       );
       setRuleForm(cloned);
+      setIsDraftSession(false);
       setJsonText(JSON.stringify(cloned.ast_payload, null, 2));
       if (cloned.snapshot_version) setSnapshotVersion(cloned.snapshot_version);
       notify(`已复制生成草稿 [${cloned.rule_code}]`);
@@ -877,15 +941,32 @@ export const RuleStudio: React.FC<{
 
   const deleteCurrentRule = async () => {
     if (!ruleForm.id) return;
+    const hubGov = ruleForm.action_config?.hub_governance;
+    if (
+      federation.role === "spoke" &&
+      hubGov?.origin === "hub_managed" &&
+      hubGov?.lock_mode === "hard_lock"
+    ) {
+      notify("总院红线锁定规则，分院不可直接修改、停用或删除", true);
+      return;
+    }
     setBusy("delete");
     try {
       await apiFetch(`/api/v1/rules/${ruleForm.id}`, { method: "DELETE" });
+      hasAutoSelectedRef.current = false;
+      setIsDraftSession(false);
       const blank = makeBlankRule({ rule_tier: "hospital" });
       setRuleForm(blank);
       setJsonText(JSON.stringify(blank.ast_payload, null, 2));
       setSandboxOut(null);
+      setScopeDrawerOpen(false);
+      setLineageDrawerOpen(false);
+      setDrawerOpen(false);
       notify("已删除草稿/停用规则");
-      await Promise.all([loadRulesPage(), loadMetadata()]);
+      const [remaining] = await Promise.all([loadRulesPage(), loadMetadata()]);
+      if (remaining.length > 0) {
+        await selectRuleById(remaining[0].id, false);
+      }
     } catch (e) {
       notify(e instanceof Error ? e.message : "删除失败", true);
     } finally {
@@ -1029,40 +1110,71 @@ export const RuleStudio: React.FC<{
       {/* Tab 1: Full-Width Meta Header + 3-Column v5 Rule Studio */}
       {activeTab === "editor" && (
         <>
-          <RuleMetaHeader
-            ruleForm={ruleForm}
-            categories={categories}
-            visitScopeOptions={visitScopeOptions}
-            patientScopeOptions={patientScopeOptions}
-            busy={busy}
-            snapshotVersion={snapshotVersion}
-            onReloadEngine={() => void reloadEngine()}
-            onChange={setRuleForm}
-            onSave={() => void saveRule()}
-            onChangeStatus={(st) => {
-              if (st === "verified") {
-                if (!syncJsonToForm()) return;
-                setPublishGuardOpen(true);
-              } else {
-                void changeStatus(st);
-              }
-            }}
-            onClone={() => void cloneCurrentRule()}
-            onDelete={() => void deleteCurrentRule()}
-            onOpenDrawer={() => {
-              setDrawerOpen(true);
-              void runSandbox();
-            }}
-            onOpenReplay={() => setReplayOpen(true)}
-            onJumpToScope={focusScopeBindings}
-            onOpenWikiDrawer={(pid) => setWikiDrawerPageId(pid)}
-            onSyncWikiVersion={() => void saveRule(undefined, { syncToLatestWikiVersion: true })}
-            onOpenOrgGovernance={() => setOrgGovOpen(true)}
-            onExportRule={() => setSingleExportOpen(true)}
-            onOpenRegionPacks={onOpenRegionPacks}
-            regionPacks={regionPacks}
-            onChangeRegionPack={(n) => void changeRuleRegionPack(n)}
-          />
+          {isReadOnly && (
+            <div
+              style={{
+                padding: "7px 14px",
+                borderRadius: 9,
+                background: "#EEF2FF",
+                border: "1px solid #C7D2FE",
+                color: "#3730A3",
+                fontSize: 12,
+                fontWeight: 600,
+                flexShrink: 0
+              }}
+            >
+              总院托管只读视图 · 仅展示牵头总院已下发至本院的规则明细、条件逻辑、编码绑定与适用范围（如需调整请联系牵头总院统一下发）
+            </div>
+          )}
+          {!showEmptyWorkspace && (
+            <>
+              <RuleMetaHeader
+                ruleForm={ruleForm}
+                categories={categories}
+                visitScopeOptions={visitScopeOptions}
+                patientScopeOptions={patientScopeOptions}
+                busy={busy}
+                readOnly={isReadOnly}
+                federationRole={federation.role}
+                snapshotVersion={snapshotVersion}
+                onReloadEngine={isReadOnly ? undefined : () => void reloadEngine()}
+                onChange={setRuleForm}
+                onSave={() => void saveRule()}
+                onChangeStatus={(st) => {
+                  if (st === "verified") {
+                    if (!syncJsonToForm()) return;
+                    setPublishGuardOpen(true);
+                  } else {
+                    void changeStatus(st);
+                  }
+                }}
+                onClone={() => void cloneCurrentRule()}
+                onDelete={() => void deleteCurrentRule()}
+                onOpenDrawer={() => {
+                  setDrawerOpen(true);
+                  void runSandbox();
+                }}
+                onOpenReplay={isReadOnly ? undefined : () => setReplayOpen(true)}
+                onJumpToScope={focusScopeBindings}
+                onOpenWikiDrawer={isReadOnly ? undefined : (pid) => setWikiDrawerPageId(pid)}
+                onSyncWikiVersion={isReadOnly ? undefined : () => void saveRule(undefined, { syncToLatestWikiVersion: true })}
+                onOpenOrgGovernance={isReadOnly ? undefined : () => setOrgGovOpen(true)}
+                onExportRule={isReadOnly ? undefined : () => setSingleExportOpen(true)}
+                onOpenRegionPacks={isReadOnly ? undefined : onOpenRegionPacks}
+                regionPacks={regionPacks}
+                onChangeRegionPack={isReadOnly ? undefined : (n) => void changeRuleRegionPack(n)}
+              />
+
+              <RuleSelfCheckBanner
+                ruleId={ruleForm.id}
+                refreshKey={lineageRefreshKey}
+                isDelegatedSpoke={isDelegatedSpoke}
+                onNavigate={onNavigate}
+                onOpenBatchCheck={() => setBatchSelfCheckOpen(true)}
+                onStatusLoaded={setSelfCheckRes}
+              />
+            </>
+          )}
 
           <div className={sidebarCollapsed ? "va-rs-layout sidebar-collapsed" : "va-rs-layout"}>
             {/* Col 1: Collapsible Rule Sidebar */}
@@ -1078,16 +1190,18 @@ export const RuleStudio: React.FC<{
                 >
                   <PanelLeftOpen size={15} />
                 </button>
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm va-btn-soft"
-                  style={{ width: 32, height: 30, padding: 0 }}
-                  onClick={() => setWizardOpen(true)}
-                  title="新建规则向导"
-                  aria-label="新建规则向导"
-                >
-                  <Plus size={15} />
-                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm va-btn-soft"
+                    style={{ width: 32, height: 30, padding: 0 }}
+                    onClick={() => setWizardOpen(true)}
+                    title="新建规则向导"
+                    aria-label="新建规则向导"
+                  >
+                    <Plus size={15} />
+                  </button>
+                )}
                 <span className="va-rs-rail-label">规则列表</span>
                 <span className="va-pill va-pill-slate tabular" style={{ fontSize: 10, padding: "1px 5px" }}>
                   {rulesTotal}
@@ -1114,24 +1228,32 @@ export const RuleStudio: React.FC<{
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0, height: "100%", minHeight: 0, overflow: "hidden" }}>
-                <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
-                  <button
-                    type="button"
-                    className="va-btn va-btn-soft"
-                    style={{ flex: 1, height: 32, borderRadius: 9, minWidth: 0, padding: "0 8px", fontSize: 12 }}
-                    onClick={() => setWizardOpen(true)}
-                  >
-                    <Plus size={14} /> 新建向导
-                  </button>
-                  <button
-                    type="button"
-                    className="va-btn"
-                    style={{ height: 32, borderRadius: 9, padding: "0 8px", fontSize: 12 }}
-                    onClick={() => setSingleImportOpen(true)}
-                    title="导入单条规则 (.vrule.json / .vpkg.zip)"
-                  >
-                    <Upload size={13} /> 导入
-                  </button>
+                <div style={{ display: "flex", gap: 5, flexShrink: 0, justifyContent: isReadOnly ? "space-between" : "flex-start", alignItems: "center" }}>
+                  {isReadOnly ? (
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "#475569", paddingLeft: 4 }}>
+                      已下发规则 ({rulesTotal})
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="va-btn va-btn-soft"
+                        style={{ flex: 1, height: 32, borderRadius: 9, minWidth: 0, padding: "0 8px", fontSize: 12 }}
+                        onClick={() => setWizardOpen(true)}
+                      >
+                        <Plus size={14} /> 新建向导
+                      </button>
+                      <button
+                        type="button"
+                        className="va-btn"
+                        style={{ height: 32, borderRadius: 9, padding: "0 8px", fontSize: 12 }}
+                        onClick={() => setSingleImportOpen(true)}
+                        title="导入单条规则 (.vrule.json / .vpkg.zip)"
+                      >
+                        <Upload size={13} /> 导入
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="va-btn"
@@ -1161,6 +1283,7 @@ export const RuleStudio: React.FC<{
                   </button>
                 )}
                 <RuleSidebar
+                  readOnly={isReadOnly}
                   rules={rules}
                   total={rulesTotal}
                   page={page}
@@ -1205,6 +1328,137 @@ export const RuleStudio: React.FC<{
 
             {/* Right Main Area: Trigger Strip + Zen AST Canvas (or optional 2K Split Dock) */}
             <div className="va-rs-right-col">
+              {showEmptyWorkspace ? (
+                <div
+                  className="va-card"
+                  style={{
+                    flex: 1,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    padding: "48px 24px",
+                    textAlign: "center",
+                    gap: 12,
+                    minHeight: 320
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 12,
+                      background: "#F1F5F9",
+                      border: "1px solid #E2E8F0",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#64748B"
+                    }}
+                  >
+                    <Layers size={22} />
+                  </div>
+                  {loadingRules ? (
+                    <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+                      {isReadOnly ? "正在加载已下发规则..." : "正在加载规则列表..."}
+                    </div>
+                  ) : totalAllRules === 0 && rulesTotal === 0 && !hasActiveRuleFilters ? (
+                    isReadOnly ? (
+                      <>
+                        <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+                          暂无总院已下发规则
+                        </div>
+                        <div style={{ fontSize: 13, color: "#64748B", maxWidth: 460, lineHeight: 1.6 }}>
+                          牵头总院尚未向本院下发规则，或此前已下发的规则已全部撤销。如需启用审核规则，请联系牵头总院在「规则下发」中统一下发。
+                        </div>
+                      </>
+                    ) : isDelegatedRemote ? (
+                      <>
+                        <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+                          当前代管分院暂无规则
+                        </div>
+                        <div style={{ fontSize: 13, color: "#64748B", maxWidth: 480, lineHeight: 1.6 }}>
+                          「{delegatedTarget?.nodeName || "该分院"}」当前尚未配置或下发任何规则。共性规则建议优先通过「规则下发与日志」统一下发，如需维护该分院个性化规则可点击下方按钮创建或导入。
+                        </div>
+                        <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="va-btn va-btn-soft"
+                            onClick={() => setWizardOpen(true)}
+                          >
+                            <Plus size={14} /> 新建向导
+                          </button>
+                          <button
+                            type="button"
+                            className="va-btn"
+                            onClick={() => setSingleImportOpen(true)}
+                          >
+                            <Upload size={13} /> 导入规则
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+                          暂无规则
+                        </div>
+                        <div style={{ fontSize: 13, color: "#64748B", maxWidth: 460, lineHeight: 1.6 }}>
+                          当前尚未创建任何合规审核规则，可通过新建向导快速创建，或从外部导入规则包。
+                        </div>
+                        <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="va-btn va-btn-soft"
+                            onClick={() => setWizardOpen(true)}
+                          >
+                            <Plus size={14} /> 新建向导
+                          </button>
+                          <button
+                            type="button"
+                            className="va-btn"
+                            onClick={() => setSingleImportOpen(true)}
+                          >
+                            <Upload size={13} /> 导入规则
+                          </button>
+                        </div>
+                      </>
+                    )
+                  ) : rulesTotal === 0 ? (
+                    <>
+                      <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+                        {isReadOnly ? "当前筛选条件下暂无已下发规则" : "当前筛选条件下暂无匹配规则"}
+                      </div>
+                      <div style={{ fontSize: 13, color: "#64748B", maxWidth: 420, lineHeight: 1.6 }}>
+                        可点击下方按钮或左侧「显示全部」重置筛选条件。
+                      </div>
+                      <button
+                        type="button"
+                        className="va-btn va-btn-sm"
+                        onClick={() => {
+                          setKeyword("");
+                          setStatusFilter("");
+                          setCategoryFilter("");
+                          setBindingTypeFilter("");
+                          setMissingOnly(false);
+                          setPage(1);
+                        }}
+                      >
+                        重置筛选条件
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+                        {isReadOnly ? "请在左侧选择一条已下发规则查看" : "请在左侧选择一条规则查看或编辑"}
+                      </div>
+                      <div style={{ fontSize: 13, color: "#64748B", maxWidth: 420, lineHeight: 1.6 }}>
+                        点击左侧列表中的任意规则，即可查看其条件逻辑、编码绑定、适用范围与数据源血缘。
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
               {/* Slim Trigger Strip (non-essential panels open on demand) */}
               {(() => {
                 const ifaceCodes =
@@ -1276,6 +1530,29 @@ export const RuleStudio: React.FC<{
                         <span>血缘与数据源</span>
                       </button>
 
+                      <button
+                        type="button"
+                        className="va-rs-trigger-btn"
+                        onClick={() => setBatchSelfCheckOpen(true)}
+                        title="打开全院规则可用性自检报告"
+                        style={
+                          selfCheckRes?.usability_status === "blocked"
+                            ? { background: "#FEF2F2", borderColor: "#FECACA", color: "#B91C1C", fontWeight: 700 }
+                            : selfCheckRes?.usability_status === "degraded"
+                            ? { background: "#FFFBEB", borderColor: "#FCD34D", color: "#B45309", fontWeight: 700 }
+                            : undefined
+                        }
+                      >
+                        <Stethoscope size={12} />
+                        <span>
+                          {selfCheckRes?.usability_status === "blocked"
+                            ? `自检不可用(${selfCheckRes.blocking_count})`
+                            : selfCheckRes?.usability_status === "degraded"
+                            ? `自检预警(${selfCheckRes.warning_count})`
+                            : "规则自检"}
+                        </span>
+                      </button>
+
                       {wikiEnabled && (
                         ruleForm.source_wiki_page_id ? (
                           <button
@@ -1309,6 +1586,15 @@ export const RuleStudio: React.FC<{
                       {missCnt > 0 && (
                         <span className="va-pill va-pill-red" style={{ fontSize: 10.5, padding: "1px 7px" }}>
                           断链 {missCnt}
+                        </span>
+                      )}
+                      {ruleForm.rule_version && (
+                        <span
+                          className="va-pill va-pill-indigo tabular"
+                          style={{ fontSize: 10.5, padding: "1px 7px", fontFamily: "ui-monospace, monospace" }}
+                          title="规则语义版本号（草稿为空，首次发布定版 1.0）"
+                        >
+                          v{ruleForm.rule_version}
                         </span>
                       )}
                       <span style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>
@@ -1353,6 +1639,7 @@ export const RuleStudio: React.FC<{
                     jsonText={jsonText}
                     traceRoot={sandboxOut?.trace}
                     busyNl={busy === "nl"}
+                    readOnly={isReadOnly}
                     onAstChange={handleAstChange}
                     onActionConfigChange={(ac) => setRuleForm((prev) => ({ ...prev, action_config: ac }))}
                     onViewModeChange={(mode) => {
@@ -1424,6 +1711,7 @@ export const RuleStudio: React.FC<{
                         visitScopeOptions={visitScopeOptions}
                         patientScopeOptions={patientScopeOptions}
                         sectionMode={scopeDrawerTab}
+                        readOnly={isReadOnly}
                         onRuleChange={setRuleForm}
                         onNotify={notify}
                         onCountsChanged={handleBindingCountsChanged}
@@ -1432,11 +1720,13 @@ export const RuleStudio: React.FC<{
                   </>
                 )}
               </div>
+                </>
+              )}
             </div>
           </div>
 
           {/* Slide-over Drawer: Scope & Bindings (triggered on demand) */}
-          {!isDockedSplit && scopeDrawerOpen && (
+          {!showEmptyWorkspace && !isDockedSplit && scopeDrawerOpen && (
             <>
               <div className="rs-drawer-backdrop" onClick={() => setScopeDrawerOpen(false)} />
               <aside
@@ -1496,6 +1786,7 @@ export const RuleStudio: React.FC<{
                     visitScopeOptions={visitScopeOptions}
                     patientScopeOptions={patientScopeOptions}
                     sectionMode={scopeDrawerTab}
+                    readOnly={isReadOnly}
                     onRuleChange={setRuleForm}
                     onNotify={notify}
                     onCountsChanged={handleBindingCountsChanged}
@@ -1506,7 +1797,7 @@ export const RuleStudio: React.FC<{
           )}
 
           {/* Slide-over Drawer: Rule Lineage & Data Sources (triggered on demand) */}
-          {lineageDrawerOpen && (
+          {!showEmptyWorkspace && lineageDrawerOpen && (
             <>
               <div className="rs-drawer-backdrop" onClick={() => setLineageDrawerOpen(false)} />
               <aside
@@ -1572,6 +1863,7 @@ export const RuleStudio: React.FC<{
           initialWikiPageId={focusWikiPageId}
           onApplyDraft={(draft) => {
             setRuleForm(draft);
+            setIsDraftSession(!draft.id);
             setJsonText(JSON.stringify(draft.ast_payload, null, 2));
             setSandboxOut(null);
             hasAutoSelectedRef.current = true;
@@ -1693,6 +1985,16 @@ export const RuleStudio: React.FC<{
         onNotify={notify}
       />
 
+      <RuleBatchSelfCheckModal
+        open={batchSelfCheckOpen}
+        isDelegatedSpoke={isDelegatedSpoke}
+        onClose={() => setBatchSelfCheckOpen(false)}
+        onSelectRule={(id) => {
+          setBatchSelfCheckOpen(false);
+          void selectRuleById(id);
+        }}
+      />
+
       <WikiCitationDrawer
         open={wikiDrawerPageId !== null}
         pageId={wikiDrawerPageId}
@@ -1712,6 +2014,7 @@ export const RuleStudio: React.FC<{
         onClose={() => setWizardOpen(false)}
         onRuleCreated={(created) => {
           setRuleForm(created);
+          setIsDraftSession(false);
           setJsonText(JSON.stringify(created.ast_payload, null, 2));
           if (created.snapshot_version) setSnapshotVersion(created.snapshot_version);
           setSandboxOut(null);
@@ -1722,6 +2025,7 @@ export const RuleStudio: React.FC<{
         }}
         onRuleCreatedAndPublish={(created) => {
           setRuleForm(created);
+          setIsDraftSession(false);
           setJsonText(JSON.stringify(created.ast_payload, null, 2));
           if (created.snapshot_version) setSnapshotVersion(created.snapshot_version);
           setSandboxOut(null);
@@ -1735,6 +2039,7 @@ export const RuleStudio: React.FC<{
         onCreateBlankExpert={(rc) => {
           const blank = makeBlankRule(rc || { rule_tier: "hospital" });
           setRuleForm(blank);
+          setIsDraftSession(true);
           setJsonText(JSON.stringify(blank.ast_payload, null, 2));
           setSandboxOut(null);
           hasAutoSelectedRef.current = true;

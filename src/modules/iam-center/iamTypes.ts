@@ -6,6 +6,8 @@ export interface DeptNode {
   dept_name: string;
   dept_type: "hospital" | "campus" | "admin" | "clinical" | "nursing";
   his_dept_code: string;
+  source_type?: "local" | "his";
+  external_synced_at?: string | null;
   leader_user_id: number | null;
   sort_order: number;
   status: "active" | "disabled";
@@ -38,6 +40,14 @@ export interface UserPostRef {
   is_primary: boolean;
 }
 
+export interface UserDeptRef {
+  id: number;
+  dept_code: string;
+  dept_name: string;
+  his_dept_code: string;
+  is_primary: boolean;
+}
+
 export interface UserItem {
   id: number;
   username: string;
@@ -45,16 +55,121 @@ export interface UserItem {
   phone_masked: string;
   email: string;
   dept_id: number | null;
+  dept_ids?: number[];
+  depts?: UserDeptRef[];
   dept_name: string;
   dept_code: string;
   his_doctor_code: string;
-  status: "active" | "disabled" | "locked";
+  his_staff_code?: string;
+  source_type?: "local" | "his";
+  external_synced_at?: string | null;
+  status: "active" | "disabled" | "locked" | "pending";
   failed_login_count: number;
   must_change_pwd: boolean;
   is_builtin: boolean;
   last_login_at: string | null;
   roles: UserRoleRef[];
   posts: UserPostRef[];
+}
+
+export interface HisSsoConfigRes {
+  sso_enabled: boolean;
+  sso_secret_configured: boolean;
+  sso_secret_masked: string;
+  sso_ticket_ttl_sec: number;
+  sso_auto_activate_pending: boolean;
+  sso_jit_create: boolean;
+  default_post_code: string;
+  default_role_code: string;
+  sso_secret_plaintext?: string;
+  sign_spec?: string;
+}
+
+export interface HisOrgSyncStatusRes {
+  org_dept: {
+    configured: boolean;
+    ds_code: string;
+    source_table: string;
+    local_count: number;
+    his_count: number;
+    last_sync: { created_at: string | null; detail: string } | null;
+  };
+  org_staff: {
+    configured: boolean;
+    ds_code: string;
+    source_table: string;
+    local_count: number;
+    his_count: number;
+    pending_count: number;
+    last_sync: { created_at: string | null; detail: string } | null;
+  };
+  sso: HisSsoConfigRes;
+}
+
+export interface HisDeptSyncPreviewRes {
+  ok: boolean;
+  configured: boolean;
+  ds_code?: string;
+  source_table?: string;
+  total: number;
+  inactive_count?: number;
+  has_parent_count?: number;
+  detail?: string;
+  sample_items: Array<{
+    dept_id: string;
+    dept_code: string;
+    dept_name: string;
+    dept_type: string;
+    parent_dept_id: string;
+    is_inactive: boolean;
+  }>;
+}
+
+export interface HisDeptSyncRunRes {
+  ok: boolean;
+  configured: boolean;
+  ds_code?: string;
+  source_table?: string;
+  created: number;
+  updated: number;
+  disabled: number;
+  skipped_local?: number;
+  total: number;
+  detail: string;
+}
+
+export interface HisStaffSyncPreviewRes {
+  ok: boolean;
+  configured: boolean;
+  ds_code?: string;
+  source_table?: string;
+  raw_row_count?: number;
+  total: number;
+  multi_dept_count?: number;
+  inactive_count?: number;
+  detail?: string;
+  sample_items: Array<{
+    staff_id: string;
+    staff_code: string;
+    staff_name: string;
+    dept_ids: string[];
+    dept_names: string[];
+    is_inactive: boolean;
+  }>;
+}
+
+export interface HisStaffSyncRunRes {
+  ok: boolean;
+  configured: boolean;
+  ds_code?: string;
+  source_table?: string;
+  created: number;
+  updated: number;
+  disabled: number;
+  skipped_local?: number;
+  total: number;
+  default_status?: string;
+  detail: string;
 }
 
 export interface OrgItem {

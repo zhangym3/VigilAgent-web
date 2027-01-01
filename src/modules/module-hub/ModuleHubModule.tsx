@@ -9,6 +9,7 @@ import {
   Network,
   Plug,
   Settings2,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -17,9 +18,12 @@ import {
   Wallet
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import { resolveDisplayVersion } from "../../lib/version";
 import { useAuth } from "../../shell/AuthContext";
 import { ModuleSummaryApi, useModules } from "../../shell/ModuleContext";
 import { BUSINESS_MODULE_IDS, BusinessModuleId, MODULE_DEFS, NavTarget } from "../../shell/moduleRegistry";
+import { OrgItem } from "../iam-center/iamTypes";
+import { OrgModulesDrawer } from "../iam-center/OrgModulesDrawer";
 
 interface LiveRoleItem {
   id: number;
@@ -68,12 +72,35 @@ export const ModuleHubModule: React.FC<{
   subTab: string;
   onNavigate: (target: NavTarget) => void;
 }> = ({ subTab, onNavigate }) => {
-  const { overview, enabled } = useModules();
+  const { overview, enabled, federation, isDelegatedSpoke, isModuleAllowedByHub, hasDelegatedWriteScope, refreshAll } = useModules();
   const { hasPerm, homeOrgId, accessibleOrgs } = useAuth();
   const canViewRoles = hasPerm("iam:role:view");
   const homeObj = accessibleOrgs.find((o) => o.org_code === homeOrgId);
   const isPrimaryUser = homeObj ? homeObj.org_role === "primary" : homeOrgId === "DEFAULT";
   const isPrimaryAdmin = isPrimaryUser && hasPerm("iam:org:edit");
+  const [configOrg, setConfigOrg] = useState<OrgItem | null>(null);
+
+  const openLocalModuleConfig = () => {
+    setConfigOrg({
+      id: 0,
+      org_code: homeObj?.org_code || homeOrgId || "DEFAULT",
+      org_name: homeObj?.org_name || "本院",
+      short_name: homeObj?.short_name || homeObj?.org_name || "本院",
+      consortium_code: "DEFAULT_CONSORTIUM",
+      org_role: homeObj?.org_role === "member" ? "member" : "primary",
+      org_role_label: homeObj?.org_role === "member" ? "成员分院" : "牵头总院",
+      parent_org_code: null,
+      org_level: homeObj?.org_level || "grade_3a",
+      org_level_label: homeObj?.org_level_label || "三级甲等",
+      org_category: "general",
+      org_category_label: "综合医院",
+      fixmedins_code: "",
+      his_org_codes: [],
+      region_tag: "",
+      budget_share_ratio: "0",
+      status: "active"
+    });
+  };
 
   const [iamRoles, setIamRoles] = useState<LiveRoleItem[]>([]);
   const [iamMenus, setIamMenus] = useState<LiveMenuFlatItem[]>([]);
@@ -156,7 +183,9 @@ export const ModuleHubModule: React.FC<{
           };
         });
 
-  const enabledModules = modules.filter((m) => m.enabled);
+  const enabledModules = modules.filter(
+    (m) => m.enabled && isModuleAllowedByHub(m.module_id)
+  );
   const byDomain = (d: "biz" | "knowledge" | "infra") =>
     enabledModules.filter((m) => {
       if (m.domain !== d) return false;
@@ -164,7 +193,29 @@ export const ModuleHubModule: React.FC<{
       return !pc || hasPerm(pc);
     });
 
-  const renderCard = (m: ModuleSummaryApi) => (
+  const renderCard = (m: ModuleSummaryApi) => {
+    const isDelegatedRules = isDelegatedSpoke && m.module_id === "rules";
+    let cardBadge = m.badge;
+    if (isDelegatedSpoke) {
+      if (m.module_id === "rules") {
+        cardBadge = "总院托管 · 只读";
+      } else if (
+        m.module_id === "wiki" ||
+        m.module_id === "catalog" ||
+        m.module_id === "data_hub" ||
+        m.module_id === "api_center" ||
+        m.module_id === "ai_hub"
+      ) {
+        cardBadge = hasDelegatedWriteScope(m.module_id) ? "半托管 · 可维护" : "总院托管 · 只读";
+      } else if (m.module_id === "insur") {
+        cardBadge = hasDelegatedWriteScope("insur") ? "半托管 · 含配置" : "业务可用 · 配置只读";
+      }
+    }
+    const cardDesc = isDelegatedRules
+      ? "查看牵头总院下发至本院的合规规则、条件逻辑与编码绑定（只读）"
+      : m.short_desc;
+    const cardCta = isDelegatedRules ? "查看规则" : "进入工作区";
+    return (
     <div
       key={m.module_id}
       className="va-mod-card"
@@ -203,10 +254,10 @@ export const ModuleHubModule: React.FC<{
                   padding: "1px 7px"
                 }}
               >
-                {m.badge}
+                {cardBadge}
               </span>
             </div>
-            <div style={{ fontSize: 12, color: "#64748B", marginTop: 3 }}>{m.short_desc}</div>
+            <div style={{ fontSize: 12, color: "#64748B", marginTop: 3 }}>{cardDesc}</div>
           </div>
         </div>
       </div>
@@ -240,7 +291,7 @@ export const ModuleHubModule: React.FC<{
             gap: 4
           }}
         >
-          进入工作区
+          {cardCta}
           <ArrowRight size={13} />
         </span>
         <span style={{ color: "#64748B" }}>
@@ -248,9 +299,10 @@ export const ModuleHubModule: React.FC<{
         </span>
       </div>
     </div>
-  );
+    );
+  };
 
-  if (subTab === "topology") {
+  if (subTab === "topology" && !isDelegatedSpoke) {
     const slots = overview?.extension_slots || [];
     const activeSlots = slots.filter((s) => enabled[s.host_module] && enabled[s.provider_module]);
     return (
@@ -454,6 +506,7 @@ export const ModuleHubModule: React.FC<{
   const knowledgeCards = byDomain("knowledge");
   const infraCards = byDomain("infra");
   const totalVisibleEnabled = bizCards.length + knowledgeCards.length + infraCards.length;
+  const ver = resolveDisplayVersion(federation.app_version);
 
   return (
     <div className="va-hub">
@@ -461,11 +514,18 @@ export const ModuleHubModule: React.FC<{
       <div className="va-hub-hero">
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
           <div>
-            <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-0.3px", color: "#0F172A" }}>
-              模块管理中心
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-0.3px", color: "#0F172A" }}>
+                模块管理中心
+              </span>
+              <span className="va-ver-badge" title={ver.title}>
+                {ver.display}
+              </span>
             </div>
             <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 2 }}>
-              当前医院已开通功能工作区 · 按院区独立配置 · 跨模块插槽自动协同
+              {isDelegatedSpoke
+                ? "当前医院由牵头总院统一托管 · 仅展示本院核心业务与账号管理工作区"
+                : "当前医院已开通功能工作区 · 按院区独立配置 · 跨模块插槽自动协同"}
             </div>
           </div>
           <div style={{ height: 28, width: 1, background: "#E6EAF2" }} />
@@ -490,34 +550,49 @@ export const ModuleHubModule: React.FC<{
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <div className="va-dep-strip">
-            <span style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>运行依赖链</span>
-            <span className="pill pill-gray" style={{ fontSize: 11, padding: "2px 8px" }}>数据枢纽</span>
-            <span style={{ color: "#94A3B8" }}>→</span>
-            <span className="pill pill-purple" style={{ fontSize: 11, padding: "2px 8px" }}>贯标 · 规则 · Wiki</span>
-            <span style={{ color: "#94A3B8" }}>→</span>
-            <span className="pill pill-blue" style={{ fontSize: 11, padding: "2px 8px" }}>合规智审</span>
-            <span style={{ color: "#94A3B8" }}>→</span>
-            <span className="pill" style={{ fontSize: 11, padding: "2px 8px", background: "#F0F9FF", color: "#0369A1" }}>
-              态势飞检
+          {isDelegatedSpoke ? (
+            <span
+              className="pill"
+              style={{
+                background: "#EEF2FF",
+                color: "#4338CA",
+                border: "1px solid #C7D2FE",
+                fontSize: 12,
+                padding: "5px 12px"
+              }}
+            >
+              医共体托管模式 · 规则与数据底座由牵头总院统一维护
             </span>
-            {enabled.ai_hub && (
-              <>
-                <span style={{ width: 1, height: 14, background: "#CBD5E1" }} />
-                <span className="pill pill-amber" style={{ fontSize: 11, padding: "2px 8px" }}>
-                  <Plug size={10} /> AI 全站插槽
-                </span>
-              </>
-            )}
-          </div>
-          {isPrimaryAdmin && (
+          ) : (
+            <div className="va-dep-strip">
+              <span style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>运行依赖链</span>
+              <span className="pill pill-gray" style={{ fontSize: 11, padding: "2px 8px" }}>数据枢纽</span>
+              <span style={{ color: "#94A3B8" }}>→</span>
+              <span className="pill pill-purple" style={{ fontSize: 11, padding: "2px 8px" }}>贯标 · 规则 · Wiki</span>
+              <span style={{ color: "#94A3B8" }}>→</span>
+              <span className="pill pill-blue" style={{ fontSize: 11, padding: "2px 8px" }}>合规智审</span>
+              <span style={{ color: "#94A3B8" }}>→</span>
+              <span className="pill" style={{ fontSize: 11, padding: "2px 8px", background: "#F0F9FF", color: "#0369A1" }}>
+                态势飞检
+              </span>
+              {enabled.ai_hub && (
+                <>
+                  <span style={{ width: 1, height: 14, background: "#CBD5E1" }} />
+                  <span className="pill pill-amber" style={{ fontSize: 11, padding: "2px 8px" }}>
+                    <Plug size={10} /> AI 全站插槽
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+          {isPrimaryAdmin && !isDelegatedSpoke && (
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => onNavigate({ tab: "iam", subTab: "orgs" })}
-              title="前往权限与组织中心，按医院单独配置已开通功能"
+              onClick={openLocalModuleConfig}
+              title="配置本院已开通的功能模块"
             >
-              <Settings2 size={13} /> 配置各院功能
+              <Settings2 size={13} /> 配置本院功能
             </button>
           )}
         </div>
@@ -525,7 +600,109 @@ export const ModuleHubModule: React.FC<{
 
       {totalVisibleEnabled === 0 && (
         <div className="card" style={{ padding: 48, textAlign: "center", color: "#64748B", fontSize: 13.5 }}>
-          当前医院暂未开通可访问的功能模块，请联系牵头总院管理员在「权限与组织中心 → 医共体医院」中进行配置。
+          当前医院暂未开通可访问的功能模块，请联系管理员在「模块管理中心 → 配置本院功能」中进行配置。
+        </div>
+      )}
+
+      {federation.role !== "standalone" && (
+        <div
+          className="card"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 16,
+            padding: "14px 18px",
+            background: federation.role === "hub" ? "linear-gradient(90deg, #EFF6FF, #F8FAFC)" : "linear-gradient(90deg, #F0FDFA, #F8FAFC)",
+            border: `1px solid ${federation.role === "hub" ? "#BFDBFE" : "#99F6E4"}`,
+            cursor: "pointer"
+          }}
+          onClick={() =>
+            onNavigate({
+              tab: "federation",
+              subTab: federation.role === "hub" ? "cockpit" : isDelegatedSpoke ? "health" : "sync"
+            })
+          }
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 10,
+                background: federation.role === "hub" ? "#1D4ED8" : isDelegatedSpoke ? "#4338CA" : "#0F766E",
+                color: "#FFFFFF",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              <Share2 size={18} />
+            </div>
+            <div>
+              <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0F172A", display: "flex", alignItems: "center", gap: 8 }}>
+                <span>
+                  {federation.role === "hub"
+                    ? "医共体统一治理中心（总院控制面）"
+                    : isDelegatedSpoke
+                    ? "托管运行状态（总院代管中）"
+                    : "总院同步（分院独立节点）"}
+                </span>
+                <span
+                  className="pill"
+                  style={{
+                    background:
+                      federation.role === "hub"
+                        ? "#DBEAFE"
+                        : isDelegatedSpoke
+                        ? "#E0E7FF"
+                        : "#CCFBF1",
+                    color:
+                      federation.role === "hub"
+                        ? "#1E40AF"
+                        : isDelegatedSpoke
+                        ? "#4338CA"
+                        : "#0F766E",
+                    fontSize: 10.5,
+                    padding: "1px 8px"
+                  }}
+                >
+                  {federation.role === "hub" ? "HUB" : isDelegatedSpoke ? "托管中" : "SPOKE"}
+                </span>
+              </div>
+              <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                {federation.role === "hub"
+                  ? "管理成员医院入网、下发签名基线规则包、灰度转正/紧急撤回与零隐私脱敏监管大屏"
+                  : isDelegatedSpoke
+                  ? "本院规则引擎、数据枢纽、贯标目录与智算底座由牵头总院统一托管维护，点击查看入网状态、版本与规则同步健康"
+                  : "连接总院拉取基线规则包、审批待生效版本、离线导入、回滚与本院微调红线审计"}
+              </div>
+            </div>
+          </div>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              fontSize: 12.5,
+              fontWeight: 700,
+              color:
+                federation.role === "hub"
+                  ? "#1D4ED8"
+                  : isDelegatedSpoke
+                  ? "#4338CA"
+                  : "#0F766E",
+              flexShrink: 0
+            }}
+          >
+            {federation.role === "hub"
+              ? "进入联邦治理"
+              : isDelegatedSpoke
+              ? "查看托管状态"
+              : "进入总院同步"}
+            <ArrowRight size={14} />
+          </span>
         </div>
       )}
 
@@ -557,6 +734,14 @@ export const ModuleHubModule: React.FC<{
           </div>
           <div className="va-hub-grid-2">{infraCards.map(renderCard)}</div>
         </section>
+      )}
+
+      {configOrg && (
+        <OrgModulesDrawer
+          org={configOrg}
+          onClose={() => setConfigOrg(null)}
+          onChanged={() => void refreshAll()}
+        />
       )}
     </div>
   );

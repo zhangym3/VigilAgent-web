@@ -1,6 +1,7 @@
-import React, { useState } from "react";
-import { AlertCircle, Eye, EyeOff, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertCircle, Check, Copy, Eye, EyeOff, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
 import { ApiError } from "../../lib/api";
+import { WEB_APP_VERSION, formatVersion } from "../../lib/version";
 import { useAuth } from "../../shell/AuthContext";
 
 export const ChangePasswordModal: React.FC<{
@@ -160,6 +161,70 @@ export const LoginPage: React.FC = () => {
   const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [serverVersion, setServerVersion] = useState("");
+  const [bootstrapHint, setBootstrapHint] = useState<{
+    username: string;
+    initial_password: string;
+    must_change_pwd?: boolean;
+  } | null>(null);
+  const [copiedPwd, setCopiedPwd] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/health", { method: "GET" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { version?: string } | null) => {
+        if (active && data?.version) {
+          setServerVersion(String(data.version).trim());
+        }
+      })
+      .catch(() => {
+        // Silently fall back to build-time WEB_APP_VERSION
+      });
+    fetch("/api/v1/auth/bootstrap-hint", { method: "GET" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            show_initial_credentials?: boolean;
+            username?: string;
+            initial_password?: string;
+            must_change_pwd?: boolean;
+          } | null
+        ) => {
+          if (active && data?.show_initial_credentials && data.username && data.initial_password) {
+            setBootstrapHint({
+              username: data.username,
+              initial_password: data.initial_password,
+              must_change_pwd: Boolean(data.must_change_pwd)
+            });
+          } else if (active) {
+            setBootstrapHint(null);
+          }
+        }
+      )
+      .catch(() => {
+        // Silently ignore if backend hint endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCopyInitialPwd = async () => {
+    if (!bootstrapHint?.initial_password) return;
+    try {
+      await navigator.clipboard.writeText(bootstrapHint.initial_password);
+      setCopiedPwd(true);
+      window.setTimeout(() => setCopiedPwd(false), 2000);
+    } catch {
+      // Fallback: fill directly if clipboard permission denied on HTTP
+      setUsername(bootstrapHint.username);
+      setPassword(bootstrapHint.initial_password);
+    }
+  };
+
+  const displayVersion = formatVersion(serverVersion || WEB_APP_VERSION);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,14 +283,84 @@ export const LoginPage: React.FC = () => {
             <ShieldCheck size={24} />
           </div>
           <div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: "#0F172A", letterSpacing: "-0.3px" }}>
-              守鉴 · VigilAgent
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 20, fontWeight: 800, color: "#0F172A", letterSpacing: "-0.3px" }}>
+                守鉴 · VigilAgent
+              </span>
+              <span className="va-ver-badge">{displayVersion}</span>
             </div>
             <div style={{ fontSize: 12, color: "#64748B", marginTop: 1 }}>
               临床合规与医保费用智审底座 · 统一身份认证
             </div>
           </div>
         </div>
+
+        {bootstrapHint && (
+          <div
+            style={{
+              marginBottom: 16,
+              padding: "11px 13px",
+              borderRadius: 11,
+              background: "#FFFBEB",
+              border: "1px solid #FDE68A",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: "#92400E" }}>
+                <KeyRound size={13} /> 首次登录初始密码
+              </span>
+              <span style={{ fontSize: 10.5, color: "#B45309" }}>登录后自动隐藏</span>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                fontSize: 12,
+                color: "#78350F",
+                fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, monospace"
+              }}
+            >
+              <div>
+                <span style={{ color: "#A16207", fontFamily: "inherit" }}>默认账号：</span>
+                <strong style={{ userSelect: "all" }}>{bootstrapHint.username}</strong>
+              </div>
+              <div>
+                <span style={{ color: "#A16207", fontFamily: "inherit" }}>初始密码：</span>
+                <strong style={{ userSelect: "all" }}>{bootstrapHint.initial_password}</strong>
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ fontSize: 11, color: "#A16207" }}>登录后请立即修改密码</span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 26, padding: "0 9px", fontSize: 11.5, background: "#FFFFFF", borderColor: "#FCD34D", color: "#92400E" }}
+                  onClick={() => void handleCopyInitialPwd()}
+                >
+                  {copiedPwd ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{copiedPwd ? "已复制" : "复制密码"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 26, padding: "0 9px", fontSize: 11.5, background: "#4338CA", borderColor: "#4338CA", color: "#FFFFFF" }}
+                  onClick={() => {
+                    setUsername(bootstrapHint.username);
+                    setPassword(bootstrapHint.initial_password);
+                    setError("");
+                  }}
+                >
+                  一键填入
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <form onSubmit={(e) => void handleSubmit(e)} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div>
@@ -325,6 +460,20 @@ export const LoginPage: React.FC = () => {
             {busy ? "正在验证身份..." : "安全登录"}
           </button>
         </form>
+
+        <div
+          className="tabular"
+          style={{
+            marginTop: 18,
+            paddingTop: 12,
+            borderTop: "1px solid #F1F5F9",
+            textAlign: "center",
+            fontSize: 11,
+            color: "#94A3B8"
+          }}
+        >
+          守鉴 VigilAgent · {displayVersion}
+        </div>
       </div>
     </div>
   );

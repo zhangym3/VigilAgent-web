@@ -14,6 +14,7 @@ import {
   Network,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -22,11 +23,12 @@ import {
   Wallet
 } from "lucide-react";
 import { apiFetch, getHostContext } from "../lib/api";
+import { WEB_APP_VERSION, formatVersion, resolveDisplayVersion } from "../lib/version";
 import { ChangePasswordModal } from "../views/auth/LoginPage";
 import { useAuth } from "./AuthContext";
 import { GlobalSearchModal } from "./GlobalSearchModal";
 import { useModules } from "./ModuleContext";
-import { MODULE_DEFS, ModuleId, NavTarget } from "./moduleRegistry";
+import { MODULE_DEFS, ModuleId, ModuleTabDef, NavTarget } from "./moduleRegistry";
 
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   module_hub: <ShieldCheck size={16} />,
@@ -40,7 +42,8 @@ const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   iam: <Users size={16} />,
   ai_hub: <Sparkles size={16} />,
   drg: <Layers size={16} />,
-  insur: <Wallet size={16} />
+  insur: <Wallet size={16} />,
+  federation: <Share2 size={16} />
 };
 
 const DATA_SCOPE_SHORT: Record<number, string> = {
@@ -59,7 +62,7 @@ export const TopCommandBar: React.FC<{
   onNavigate: (target: NavTarget) => void;
   onContextSwitch: () => void;
 }> = ({ activeModule, activeSubTab, onNavigate, onContextSwitch }) => {
-  const { alerts, isEnabled, refreshAll } = useModules();
+  const { alerts, isEnabled, refreshAll, federation, isDelegatedSpoke } = useModules();
   const {
     user,
     dataScope,
@@ -72,7 +75,6 @@ export const TopCommandBar: React.FC<{
     isConsortiumAggregate,
     accessibleOrgs,
     canViewAll,
-    canSwitchOrg,
     switchActiveOrg
   } = useAuth();
   const [ctx, setCtx] = useState(() => getHostContext());
@@ -88,7 +90,7 @@ export const TopCommandBar: React.FC<{
   const activeOrgLabel = isConsortiumAggregate
     ? "医共体总览"
     : activeOrgObj?.short_name || activeOrgObj?.org_name || (activeOrgId === "DEFAULT" ? "牵头总院" : activeOrgId);
-  const showOrgSwitcher = canSwitchOrg || accessibleOrgs.length > 1;
+  const showOrgSwitcher = accessibleOrgs.length > 1;
   const isCrossOrgViewing = isConsortiumAggregate || (Boolean(activeOrgId) && activeOrgId !== homeOrgId);
 
   const handleSwitchOrg = async (orgCode: string) => {
@@ -149,9 +151,38 @@ export const TopCommandBar: React.FC<{
 
   const def = MODULE_DEFS[activeModule];
   const isHub = activeModule === "module_hub";
-  const visibleTabs = def.tabs.filter(
-    (t) => (!t.slotProvider || isEnabled(t.slotProvider)) && (!t.permCode || hasPerm(t.permCode))
-  );
+  const isFederation = activeModule === "federation";
+  const ver = resolveDisplayVersion(federation.app_version);
+  const roleLabel =
+    federation.role === "hub" ? "牵头总院" : federation.role === "spoke" ? "成员分院" : "单院独立";
+  const fedTitle = federation.role === "hub" ? "医共体治理中心" : isDelegatedSpoke ? "托管运行状态" : "总院同步";
+  const fedTabs: ModuleTabDef[] =
+    federation.role === "spoke"
+      ? isDelegatedSpoke
+        ? [{ id: "health", label: "托管运行状态" }]
+        : [
+            { id: "sync", label: "总院同步与版本" },
+            { id: "foundations", label: "基础信息适配" },
+            { id: "overrides", label: "本院微调与红线审计" }
+          ]
+      : [
+          { id: "cockpit", label: "全局指挥舱" },
+          { id: "nodes", label: "成员医院台账" },
+          { id: "dispatches", label: "规则下发与日志" },
+          { id: "delegated", label: "远程代管工作台" },
+          { id: "monitor", label: "脱敏监控与审计" },
+          { id: "topology", label: "双模式架构" }
+        ];
+  const visibleTabs = isFederation
+    ? fedTabs
+    : activeModule === "rules" && isDelegatedSpoke
+    ? def.tabs.filter((t) => t.id === "editor").map((t) => ({ ...t, label: "规则只读查看" }))
+    : def.tabs.filter(
+        (t) =>
+          !(isHub && isDelegatedSpoke && t.id === "topology") &&
+          (!t.slotProvider || isEnabled(t.slotProvider)) &&
+          (!t.permCode || hasPerm(t.permCode))
+      );
 
   return (
     <>
@@ -176,8 +207,11 @@ export const TopCommandBar: React.FC<{
             >
               {MODULE_ICONS[activeModule]}
             </div>
-            <span className="va-mod-title">{isHub ? "守鉴" : def.name}</span>
+            <span className="va-mod-title">{isHub ? "守鉴" : isFederation ? fedTitle : def.name}</span>
             {isHub && <span className="va-mod-en">VigilAgent</span>}
+            <span className="va-ver-badge" title={ver.title}>
+              {ver.display}
+            </span>
           </div>
 
           <nav className="va-tabs" aria-label={`${def.name} 子导航`}>
@@ -217,6 +251,28 @@ export const TopCommandBar: React.FC<{
             />
             {pingOk ? `快通道 ${pingMs ?? "--"}ms` : "快通道离线"}
           </button>
+
+          {federation.role !== "standalone" && !isFederation && (
+            <button
+              type="button"
+              className="va-ctx-btn"
+              style={{
+                background: federation.role === "hub" ? "#EFF6FF" : "#F0FDFA",
+                borderColor: federation.role === "hub" ? "#93C5FD" : "#5EEAD4",
+                color: federation.role === "hub" ? "#1D4ED8" : "#0F766E"
+              }}
+              onClick={() =>
+                onNavigate({
+                  tab: "federation",
+                  subTab: federation.role === "hub" ? "cockpit" : isDelegatedSpoke ? "health" : "sync"
+                })
+              }
+              title={federation.role === "hub" ? "进入医共体统一治理中心" : isDelegatedSpoke ? "查看托管运行状态" : "进入总院规则同步与红线审计"}
+            >
+              <Share2 size={13} />
+              <span>{federation.role === "hub" ? "医共体治理" : isDelegatedSpoke ? "托管状态" : "总院同步"}</span>
+            </button>
+          )}
 
           {showOrgSwitcher && (
             <button
@@ -404,6 +460,28 @@ export const TopCommandBar: React.FC<{
                   </div>
                 </div>
               )}
+
+              <div
+                style={{
+                  marginTop: 10,
+                  paddingTop: 8,
+                  borderTop: "1px solid #E2E8F0",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  fontSize: 11,
+                  color: "#64748B"
+                }}
+              >
+                <span>系统版本</span>
+                <span className="tabular" style={{ fontWeight: 600, color: ver.mismatch ? "#B45309" : "#334155" }} title={ver.title}>
+                  {ver.mismatch
+                    ? `后端 ${ver.display} · 前端 ${formatVersion(WEB_APP_VERSION)}`
+                    : ver.display}{" "}
+                  · {roleLabel}
+                </span>
+              </div>
             </div>
           )}
 

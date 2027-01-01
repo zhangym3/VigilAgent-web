@@ -241,6 +241,81 @@ export interface HisCatalogMatrixEntry {
 export interface HisCatalogConflict {
   catalog_type: string;
   ds_codes: string[];
+  authoritative_ds_code?: string | null;
+}
+
+export interface HisLibraryPrefs {
+  disease_pass_through: boolean;
+  operation_pass_through: boolean;
+  shared_his_mode: "independent" | "inherit_parent";
+  auth_sources: Record<string, string>;
+}
+
+export interface HisCatalogCountSummary {
+  total: number;
+  confirmed: number;
+  todo: number;
+  high: number;
+  completion_pct: number;
+}
+
+export interface HisCategoryTreeNode {
+  code: string;
+  name: string;
+  count: number;
+}
+
+export interface HisOrgDeptItem {
+  id: number;
+  dept_code: string;
+  dept_name: string;
+  dept_type: string;
+  his_dept_code: string | null;
+  status: string;
+}
+
+export interface HisMetadataDictGroup {
+  key: string;
+  name: string;
+  contract_code: string;
+  field: string;
+  configured: boolean;
+  source_column: string | null;
+  source_table: string;
+  pairs: Array<{ std: string; raw: string[] }>;
+}
+
+export interface HisLibraryOverviewRes {
+  prefs: HisLibraryPrefs;
+  sync_status: HisSyncStatusRes;
+  counts_by_catalog: Record<string, HisCatalogCountSummary>;
+  his_categories_by_catalog: Record<string, HisCategoryTreeNode[]>;
+  consortium: {
+    tenant_org_id: string;
+    parent_org_code: string | null;
+    org_level: string;
+    std_catalog_owner: string;
+    golden_mapping_count: number;
+  };
+  org_dept: {
+    configured: boolean;
+    ds_code: string;
+    source_table: string;
+    total_count: number;
+    mapped_count: number;
+    items: HisOrgDeptItem[];
+  };
+  metadata_dicts: HisMetadataDictGroup[];
+}
+
+export interface HisDeptSyncRes {
+  ok: boolean;
+  configured: boolean;
+  ds_code?: string;
+  created: number;
+  updated: number;
+  total: number;
+  detail: string;
 }
 
 export interface HisSyncTaskRes {

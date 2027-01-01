@@ -242,7 +242,8 @@ export const WikiCenter: React.FC<{
   onOpenIndicators?: () => void;
   onOpenAudit?: () => void;
   onOpenModuleHub?: () => void;
-}> = ({ focusPageId, externalView, onViewChange, gov, onOpenRule, onOpenAiAuthoring, onOpenCatalog, onOpenDatasets, onOpenIndicators, onOpenAudit, onOpenModuleHub }) => {
+  readOnly?: boolean;
+}> = ({ focusPageId, externalView, onViewChange, gov, onOpenRule, onOpenAiAuthoring, onOpenCatalog, onOpenDatasets, onOpenIndicators, onOpenAudit, onOpenModuleHub, readOnly = false }) => {
   const { isEnabled } = useModules();
   const aiSlotEnabled = isEnabled("ai_hub");
   const [inlineQ, setInlineQ] = useState("");
@@ -814,6 +815,22 @@ export const WikiCenter: React.FC<{
 
   return (
     <div className="wk-shell">
+      {readOnly && (
+        <div
+          style={{
+            padding: "8px 14px",
+            borderRadius: 8,
+            background: "#EEF2FF",
+            border: "1px solid #C7D2FE",
+            color: "#3730A3",
+            fontSize: 12.5,
+            fontWeight: 600,
+            marginBottom: 8
+          }}
+        >
+          只读模式：当前分院处于总院代管状态，政策百科仅支持查阅与右侧 Wiki Copilot 智能问答。
+        </div>
+      )}
       {/* Mode 0: Knowledge File Library (`RawSource` Ledger & 1->N Outline Compiler) */}
       {workspaceMode === "files" && (
         <WikiFileLibrary
@@ -1078,6 +1095,7 @@ export const WikiCenter: React.FC<{
                 <span style={{ fontSize: 11.5, color: "#64748B" }}>
                   已发布生效 <strong className="tabular" style={{ color: "#059669" }}>{stats?.by_status.verified ?? 0}</strong> 篇
                 </span>
+                {!readOnly && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <button
                     type="button"
@@ -1096,6 +1114,7 @@ export const WikiCenter: React.FC<{
                     <Plus size={11} /> 上传编译
                   </button>
                 </div>
+                )}
               </div>
             </div>
           </aside>
@@ -1186,7 +1205,7 @@ export const WikiCenter: React.FC<{
                         {detail.is_inherited ? "总院共享" : "医共体共享"}
                       </span>
                     )}
-                    {!detail.is_inherited && detail.share_scope !== "consortium" && detail.authority_level >= 3 && (
+                    {!readOnly && !detail.is_inherited && detail.share_scope !== "consortium" && detail.authority_level >= 3 && (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -1207,11 +1226,12 @@ export const WikiCenter: React.FC<{
                         {detail.promotion_status === "pending_primary" ? "已提报待审核" : "提报医共体共享"}
                       </button>
                     )}
-                    {detail.status !== "verified" && !detail.is_inherited && (
+                    {!readOnly && detail.status !== "verified" && !detail.is_inherited && (
                       <button className="btn btn-primary btn-sm" onClick={() => void verifyPage()}>
                         <Send size={13} /> 审核发布
                       </button>
                     )}
+                    {!readOnly && (
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -1219,6 +1239,7 @@ export const WikiCenter: React.FC<{
                     >
                       更多 <ChevronDown size={13} />
                     </button>
+                    )}
                     {isNarrowViewport && (
                       <button
                         type="button"

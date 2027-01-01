@@ -11,7 +11,7 @@ export type BusinessModuleId =
   | "drg"
   | "insur";
 
-export type ModuleId = "module_hub" | BusinessModuleId;
+export type ModuleId = "module_hub" | "federation" | BusinessModuleId;
 
 /** Legacy tab IDs retained strictly for backward-compatible NavTarget calls inside existing child views. */
 export type WorkbenchId =
@@ -154,18 +154,15 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
   catalog: {
     id: "catalog",
     name: "贯标与目录中心",
-    shortDesc: "国家标准库 · 智能对码流水线 · 统一导入",
+    shortDesc: "HIS 编码与智能对码 · 国家编码库 · 数据交换",
     domain: "knowledge",
     accent: "#0891B2",
     soft: "#ECFEFF",
     rgb: "8,145,178",
     defaultSubTab: "map",
     tabs: [
-      { id: "map", label: "智能对码" },
-      { id: "std", label: "国家标准库" },
-      { id: "his", label: "HIS编码库" },
-      { id: "types", label: "目录大类" },
-      { id: "import", label: "统一导入" },
+      { id: "map", label: "HIS 编码与对码" },
+      { id: "std", label: "国家编码库" },
       { id: "exchange", label: "数据交换中心", permCode: "exchange:read" }
     ]
   },
@@ -219,8 +216,7 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
       { id: "depts", label: "部门科室", permCode: "iam:dept:view" },
       { id: "posts", label: "岗位管理", permCode: "iam:post:view" },
       { id: "roles", label: "角色授权", permCode: "iam:role:view" },
-      { id: "menus", label: "菜单权限", permCode: "iam:menu:view" },
-      { id: "orgs", label: "医共体医院", permCode: "iam:org:view" }
+      { id: "menus", label: "菜单权限", permCode: "iam:menu:view" }
     ]
   },
   ai_hub: {
@@ -268,6 +264,24 @@ export const MODULE_DEFS: Record<ModuleId, ModuleDef> = {
       { id: "budgets", label: "年度预算额度" },
       { id: "tx2301", label: "2301交易与白名单" }
     ]
+  },
+  federation: {
+    id: "federation",
+    name: "医共体治理中心",
+    shortDesc: "自管/代管双模式 · 统一资产下发工作台 · 远程代管 · 脱敏监管",
+    domain: "infra",
+    accent: "#1D4ED8",
+    soft: "#EFF6FF",
+    rgb: "29,78,216",
+    defaultSubTab: "cockpit",
+    tabs: [
+      { id: "cockpit", label: "全局指挥舱" },
+      { id: "nodes", label: "成员医院台账" },
+      { id: "dispatches", label: "资产下发工作台" },
+      { id: "delegated", label: "远程代管工作台" },
+      { id: "monitor", label: "脱敏监控与审计" },
+      { id: "topology", label: "双模式架构" }
+    ]
   }
 };
 
@@ -303,11 +317,24 @@ export function normalizeNavTarget(target: NavTarget): NormalizedNav {
   const modId: ModuleId = rawTab in MODULE_DEFS ? (rawTab as ModuleId) : "module_hub";
   const def = MODULE_DEFS[modId];
   let subTab = target.subTab || "";
+  let raw = target;
+  if (modId === "catalog") {
+    if (subTab === "his") {
+      subTab = "map";
+      raw = { ...target, subTab: "map", subMode: "his" };
+    } else if (subTab === "import") {
+      subTab = "map";
+      raw = { ...target, subTab: "map", subMode: "import" };
+    } else if (subTab === "types") {
+      subTab = "std";
+      raw = { ...target, subTab: "std", subMode: "types" };
+    }
+  }
   if (!subTab) {
     if (modId === "rules" && target.subMode === "ai_authoring") subTab = "ai_authoring";
     else subTab = def.defaultSubTab;
   }
-  return { moduleId: modId, subTab, raw: target };
+  return { moduleId: modId, subTab, raw };
 }
 
 export const BUSINESS_MODULE_IDS: BusinessModuleId[] = [
@@ -323,3 +350,15 @@ export const BUSINESS_MODULE_IDS: BusinessModuleId[] = [
   "drg",
   "insur"
 ];
+
+/** Single source of truth: modules visible on a delegated (managed) Spoke hospital. */
+export const DELEGATED_SPOKE_VISIBLE_MODULES: ReadonlySet<BusinessModuleId> = new Set<BusinessModuleId>([
+  "audit",
+  "risk_dashboard",
+  "rules",
+  "iam"
+]);
+
+export function isModuleVisibleInDelegatedSpoke(id: BusinessModuleId): boolean {
+  return DELEGATED_SPOKE_VISIBLE_MODULES.has(id);
+}

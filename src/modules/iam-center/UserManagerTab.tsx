@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { PermGuard } from "../../components/PermGuard";
 import { apiFetch } from "../../lib/api";
-import { DeptNode, PostItem, RoleItem, UserItem } from "./iamTypes";
+import { HisOrgSyncDrawer } from "./HisOrgSyncDrawer";
+import { DATA_SCOPE_LABELS, DeptNode, PostItem, RoleItem, UserItem } from "./iamTypes";
 
 const DEPT_DOT_COLOR: Record<string, string> = {
   hospital: "#0F172A",
@@ -52,11 +53,22 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
   const [deptFilter, setDeptFilter] = useState<number | null>(null);
   const [deptKeyword, setDeptKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [syncDrawerOpen, setSyncDrawerOpen] = useState(false);
+  const [activateOpen, setActivateOpen] = useState(false);
+  const [activatePwd, setActivatePwd] = useState("");
+  const [activateMustChange, setActivateMustChange] = useState(true);
+  const [activateTargetIds, setActivateTargetIds] = useState<number[]>([]);
+  const [activateRoleIds, setActivateRoleIds] = useState<number[]>([]);
+  const [activatePostIds, setActivatePostIds] = useState<number[]>([]);
+  const [activateSubmitting, setActivateSubmitting] = useState(false);
+  const [batchDisabling, setBatchDisabling] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<UserItem | null>(null);
@@ -67,7 +79,9 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
     phone: "",
     email: "",
     dept_id: "" as string | number,
+    dept_ids: [] as number[],
     his_doctor_code: "",
+    his_staff_code: "",
     post_ids: [] as number[],
     role_ids: [] as number[],
     must_change_pwd: true
@@ -99,16 +113,18 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
       const qs = new URLSearchParams();
       if (deptFilter !== null) qs.set("dept_id", String(deptFilter));
       if (statusFilter) qs.set("status", statusFilter);
+      if (sourceFilter) qs.set("source_type", sourceFilter);
       if (keyword.trim()) qs.set("keyword", keyword.trim());
       qs.set("page", String(page));
       qs.set("page_size", "20");
       const res = await apiFetch<{ total: number; items: UserItem[] }>(`/api/v1/iam/users?${qs.toString()}`);
       setUsers(res.items || []);
       setTotal(res.total || 0);
+      setSelectedIds([]);
     } finally {
       setLoading(false);
     }
-  }, [deptFilter, statusFilter, keyword, page]);
+  }, [deptFilter, statusFilter, sourceFilter, keyword, page]);
 
   useEffect(() => {
     void loadMeta();
@@ -128,6 +144,24 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
     [flatDepts]
   );
 
+  const activeRoles = useMemo(
+    () => roles.filter((r) => r.status !== "disabled"),
+    [roles]
+  );
+
+  const activePosts = useMemo(
+    () => posts.filter((p) => p.status !== "disabled"),
+    [posts]
+  );
+
+  const singleActivateUser = useMemo(
+    () =>
+      activateTargetIds.length === 1
+        ? users.find((u) => u.id === activateTargetIds[0]) || null
+        : null,
+    [activateTargetIds, users]
+  );
+
   const openCreate = () => {
     setEditing(null);
     setForm({
@@ -137,7 +171,9 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
       phone: "",
       email: "",
       dept_id: deptFilter ?? "",
+      dept_ids: [],
       his_doctor_code: "",
+      his_staff_code: "",
       post_ids: [],
       role_ids: [],
       must_change_pwd: true
@@ -154,7 +190,9 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
       phone: "",
       email: u.email || "",
       dept_id: u.dept_id ?? "",
+      dept_ids: (u.dept_ids || []).filter((id) => id !== u.dept_id),
       his_doctor_code: u.his_doctor_code || "",
+      his_staff_code: u.his_staff_code || "",
       post_ids: u.posts.map((p) => p.id),
       role_ids: u.roles.map((r) => r.id),
       must_change_pwd: u.must_change_pwd
@@ -176,7 +214,9 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
             phone: form.phone.trim() || undefined,
             email: form.email.trim() || null,
             dept_id: form.dept_id === "" ? null : Number(form.dept_id),
+            dept_ids: form.dept_ids,
             his_doctor_code: form.his_doctor_code.trim() || null,
+            his_staff_code: form.his_staff_code.trim() || null,
             post_ids: form.post_ids,
             role_ids: form.role_ids
           })
@@ -192,7 +232,9 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
             phone: form.phone.trim() || null,
             email: form.email.trim() || null,
             dept_id: form.dept_id === "" ? null : Number(form.dept_id),
+            dept_ids: form.dept_ids,
             his_doctor_code: form.his_doctor_code.trim() || null,
+            his_staff_code: form.his_staff_code.trim() || null,
             post_ids: form.post_ids,
             role_ids: form.role_ids,
             must_change_pwd: form.must_change_pwd
@@ -209,17 +251,104 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
     }
   };
 
-  const handleToggleStatus = async (u: UserItem) => {
-    const target = u.status === "active" ? "disabled" : "active";
+  const openBatchActivate = (ids: number[]) => {
+    setActivateTargetIds(ids);
+    setActivatePwd("");
+    setActivateMustChange(true);
+    if (ids.length === 1) {
+      const targetUser = users.find((u) => u.id === ids[0]);
+      setActivateRoleIds(targetUser ? targetUser.roles.map((r) => r.id) : []);
+      setActivatePostIds(targetUser ? targetUser.posts.map((p) => p.id) : []);
+    } else {
+      setActivateRoleIds([]);
+      setActivatePostIds([]);
+    }
+    setActivateOpen(true);
+  };
+
+  const handleConfirmBatchActivate = async () => {
+    if (activateTargetIds.length === 0 || activateSubmitting) return;
+    setActivateSubmitting(true);
     try {
-      await apiFetch(`/api/v1/iam/users/${u.id}/status`, {
-        method: "PUT",
-        body: JSON.stringify({ status: target })
+      const res = await apiFetch<{ activated_count: number }>("/api/v1/iam/users/batch-activate", {
+        method: "POST",
+        body: JSON.stringify({
+          user_ids: activateTargetIds,
+          initial_password: activatePwd.trim() || undefined,
+          must_change_pwd: activateMustChange,
+          role_ids: activateRoleIds.length > 0 ? activateRoleIds : undefined,
+          post_ids: activatePostIds.length > 0 ? activatePostIds : undefined
+        })
       });
-      flash(target === "active" ? `已启用 ${u.real_name}` : `已停用 ${u.real_name}`);
+      if (activateRoleIds.length > 0) {
+        const roleNames = activeRoles
+          .filter((r) => activateRoleIds.includes(r.id))
+          .map((r) => r.role_name)
+          .join("、");
+        flash(`已激活 ${res.activated_count} 个账号并分配角色：${roleNames}`);
+      } else {
+        flash(`已激活 ${res.activated_count} 个账号（无角色账号已按岗位或默认角色授权）`);
+      }
+      setActivateOpen(false);
+      setSelectedIds([]);
+      await Promise.all([loadUsers(), loadMeta()]);
+      onStatsDirty?.();
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "激活失败");
+    } finally {
+      setActivateSubmitting(false);
+    }
+  };
+
+  const handleToggleStatus = async (u: UserItem) => {
+    const target = u.status === "active" || u.status === "pending" ? "disabled" : "active";
+    try {
+      const res = await apiFetch<{ ok: boolean; id: number; status: string }>(
+        `/api/v1/iam/users/${u.id}/status`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ status: target })
+        }
+      );
+      if (res.status === "pending") {
+        flash(`已恢复 ${u.real_name} 为「待激活」状态，请点击「激活」分配角色后启用`);
+      } else if (res.status === "active") {
+        flash(`已启用 ${u.real_name}`);
+      } else {
+        flash(`已停用 ${u.real_name}`);
+      }
       await loadUsers();
+      onStatsDirty?.();
     } catch (err) {
       flash(err instanceof Error ? err.message : "操作失败");
+    }
+  };
+
+  const handleBatchDisable = async () => {
+    if (selectedIds.length === 0 || batchDisabling) return;
+    if (!window.confirm(`确认停用选中的 ${selectedIds.length} 个账号吗？`)) return;
+    setBatchDisabling(true);
+    try {
+      const results = await Promise.allSettled(
+        selectedIds.map((id) =>
+          apiFetch(`/api/v1/iam/users/${id}/status`, {
+            method: "PUT",
+            body: JSON.stringify({ status: "disabled" })
+          })
+        )
+      );
+      const okCount = results.filter((r) => r.status === "fulfilled").length;
+      const failCount = results.length - okCount;
+      if (failCount > 0) {
+        flash(`已停用 ${okCount} 个账号，${failCount} 个失败`);
+      } else {
+        flash(`已停用 ${okCount} 个账号`);
+      }
+      setSelectedIds([]);
+      await loadUsers();
+      onStatsDirty?.();
+    } finally {
+      setBatchDisabling(false);
     }
   };
 
@@ -358,6 +487,7 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
             <div className="va-seg">
               {[
                 { val: "", label: "全部" },
+                { val: "pending", label: "待激活" },
                 { val: "active", label: "启用" },
                 { val: "disabled", label: "停用" },
                 { val: "locked", label: "锁定" }
@@ -375,6 +505,19 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                 </button>
               ))}
             </div>
+
+            <select
+              className="iam-input"
+              value={sourceFilter}
+              onChange={(e) => {
+                setSourceFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">全部来源</option>
+              <option value="his">HIS 同步</option>
+              <option value="local">本地创建</option>
+            </select>
 
             <select
               className="iam-input"
@@ -397,16 +540,56 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
           </div>
 
           <PermGuard perm="iam:user:edit">
-            <button type="button" className="va-btn va-btn-accent" onClick={openCreate}>
-              <Plus size={14} /> 新建用户
-            </button>
+            <div style={{ display: "inline-flex", gap: 6 }}>
+              <button type="button" className="va-btn" onClick={() => setSyncDrawerOpen(true)}>
+                <RefreshCw size={13} /> 从 HIS 同步 / SSO
+              </button>
+              <button type="button" className="va-btn va-btn-accent" onClick={openCreate}>
+                <Plus size={14} /> 新建用户
+              </button>
+            </div>
           </PermGuard>
         </div>
+
+        {selectedIds.length > 0 && (
+          <div style={{ padding: "8px 14px", background: "#EFF6FF", borderBottom: "1px solid #BFDBFE", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
+            <span>已选 <strong>{selectedIds.length}</strong> 名用户</span>
+            <div style={{ display: "inline-flex", gap: 6 }}>
+              <button type="button" className="va-btn va-btn-accent va-btn-sm" onClick={() => openBatchActivate(selectedIds)}>
+                <UserCheck size={12} /> 批量激活
+              </button>
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                disabled={batchDisabling}
+                onClick={() => void handleBatchDisable()}
+              >
+                <UserX size={12} /> {batchDisabling ? "停用中..." : "批量停用"}
+              </button>
+              <button type="button" className="va-btn va-btn-sm" onClick={() => setSelectedIds([])}>
+                取消选择
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="iam-table-wrap">
           <table className="iam-table">
             <thead>
               <tr>
+                <th style={{ width: 32 }}>
+                  <input
+                    type="checkbox"
+                    checked={
+                      displayedUsers.filter((u) => !u.is_builtin).length > 0 &&
+                      displayedUsers.filter((u) => !u.is_builtin).every((u) => selectedIds.includes(u.id))
+                    }
+                    onChange={(e) => {
+                      const pickable = displayedUsers.filter((u) => !u.is_builtin).map((u) => u.id);
+                      setSelectedIds(e.target.checked ? pickable : []);
+                    }}
+                  />
+                </th>
                 <th>用户账号</th>
                 <th>所属部门</th>
                 <th>岗位模板</th>
@@ -421,11 +604,25 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
               {displayedUsers.map((u) => (
                 <tr key={u.id}>
                   <td>
+                    {!u.is_builtin && (
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(u.id)}
+                        onChange={() => setSelectedIds((prev) => toggleId(prev, u.id))}
+                      />
+                    )}
+                  </td>
+                  <td>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <div className="iam-avatar">{getInitials(u.real_name, u.username)}</div>
                       <div>
                         <div style={{ fontWeight: 700, color: "#0F172A", display: "flex", alignItems: "center", gap: 6 }}>
                           <span>{u.real_name}</span>
+                          {u.source_type === "his" && (
+                            <span className="va-pill va-pill-sky" style={{ padding: "1px 6px", fontSize: 10 }}>
+                              HIS
+                            </span>
+                          )}
                           {u.is_builtin && (
                             <span className="va-pill va-pill-slate" style={{ padding: "1px 6px", fontSize: 10 }}>
                               <Lock size={9} /> 内置
@@ -440,9 +637,20 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                     </div>
                   </td>
                   <td>
-                    {u.dept_name ? (
+                    {u.dept_name || (u.depts && u.depts.length > 0) ? (
                       <div>
-                        <div style={{ fontWeight: 600 }}>{u.dept_name}</div>
+                        <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                          <span>{u.dept_name || u.depts?.[0]?.dept_name}</span>
+                          {(u.depts?.length || 0) > 1 && (
+                            <span
+                              className="va-pill va-pill-blue"
+                              style={{ fontSize: 10, padding: "0 5px" }}
+                              title={(u.depts || []).map((dr) => dr.dept_name).join("、")}
+                            >
+                              +{(u.depts?.length || 1) - 1} 兼职
+                            </span>
+                          )}
+                        </div>
                         {u.dept_code && (
                           <div className="iam-mono" style={{ color: "#64748B", fontSize: 11 }}>{u.dept_code}</div>
                         )}
@@ -481,17 +689,32 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                       className={`va-pill ${
                         u.status === "active"
                           ? "va-pill-emerald"
-                          : u.status === "locked"
+                          : u.status === "pending" || u.status === "locked"
                           ? "va-pill-amber"
                           : "va-pill-slate"
                       }`}
                     >
-                      {u.status === "active" ? "已启用" : u.status === "locked" ? "已锁定" : "已停用"}
+                      {u.status === "active"
+                        ? "已启用"
+                        : u.status === "pending"
+                        ? "待激活"
+                        : u.status === "locked"
+                        ? "已锁定"
+                        : "已停用"}
                     </span>
                   </td>
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                     <PermGuard perm="iam:user:edit">
                       <div style={{ display: "inline-flex", gap: 5 }}>
+                        {u.status === "pending" && (
+                          <button
+                            type="button"
+                            className="va-btn va-btn-accent va-btn-sm"
+                            onClick={() => openBatchActivate([u.id])}
+                          >
+                            激活
+                          </button>
+                        )}
                         <button type="button" className="va-btn va-btn-sm" onClick={() => openEdit(u)}>编辑</button>
                         <button
                           type="button"
@@ -507,10 +730,16 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                         <button
                           type="button"
                           className="va-btn va-btn-sm"
-                          title={u.status === "active" ? "停用账号" : "启用账号"}
+                          title={
+                            u.status === "active" || u.status === "pending"
+                              ? "停用账号"
+                              : u.status === "locked"
+                              ? "解锁并启用账号"
+                              : "启用 / 恢复账号"
+                          }
                           onClick={() => void handleToggleStatus(u)}
                         >
-                          {u.status === "active" ? <UserX size={12} /> : <UserCheck size={12} />}
+                          {u.status === "active" || u.status === "pending" ? <UserX size={12} /> : <UserCheck size={12} />}
                         </button>
                         {!u.is_builtin && (
                           <button
@@ -530,7 +759,7 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
               ))}
               {!loading && displayedUsers.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="iam-empty">
+                  <td colSpan={9} className="iam-empty">
                     暂无符合筛选条件的用户账号
                   </td>
                 </tr>
@@ -618,30 +847,65 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                 </div>
               )}
 
+              <div className="iam-field">
+                <label className="iam-field-label">主所属部门 / 科室</label>
+                <select
+                  className="iam-input"
+                  value={form.dept_id}
+                  onChange={(e) => setForm({ ...form, dept_id: e.target.value })}
+                >
+                  <option value="">（暂不分配）</option>
+                  {flatDepts.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.dept_name} ({d.dept_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <div className="iam-field">
-                  <label className="iam-field-label">所属部门 / 科室</label>
-                  <select
-                    className="iam-input"
-                    value={form.dept_id}
-                    onChange={(e) => setForm({ ...form, dept_id: e.target.value })}
-                  >
-                    <option value="">（暂不分配）</option>
-                    {flatDepts.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.dept_name} ({d.dept_code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="iam-field">
-                  <label className="iam-field-label">HIS 医生工号</label>
+                  <label className="iam-field-label">HIS 医生ID (staff_id)</label>
                   <input
                     className="iam-input"
                     value={form.his_doctor_code}
                     placeholder="用于“仅本人数据”范围匹配"
                     onChange={(e) => setForm({ ...form, his_doctor_code: e.target.value })}
                   />
+                </div>
+                <div className="iam-field">
+                  <label className="iam-field-label">HIS 登录工号 (staff_code)</label>
+                  <input
+                    className="iam-input"
+                    value={form.his_staff_code}
+                    placeholder="支持模式 A 工号登录"
+                    onChange={(e) => setForm({ ...form, his_staff_code: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="iam-field">
+                <label className="iam-field-label">兼职科室（多科数据范围自动合并）</label>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 110, overflowY: "auto" }}>
+                  {flatDepts
+                    .filter((d) => String(d.id) !== String(form.dept_id))
+                    .map((d) => {
+                      const checked = form.dept_ids.includes(d.id);
+                      return (
+                        <label
+                          key={d.id}
+                          className={`va-pill ${checked ? "va-pill-sky" : "va-pill-slate"}`}
+                          style={{ cursor: "pointer", padding: "3px 8px", fontSize: 11.5 }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            style={{ margin: 0 }}
+                            onChange={() => setForm({ ...form, dept_ids: toggleId(form.dept_ids, d.id) })}
+                          />
+                          <span>{d.dept_name}</span>
+                        </label>
+                      );
+                    })}
                 </div>
               </div>
 
@@ -750,6 +1014,185 @@ export const UserManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
           </div>
         </div>
       )}
+
+      {/* Activate Modal (Single & Batch) */}
+      {activateOpen && (
+        <div className="modal-backdrop" onClick={() => setActivateOpen(false)}>
+          <div className="modal-box" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>
+              {singleActivateUser
+                ? `激活账号：${singleActivateUser.real_name}（${singleActivateUser.username}）`
+                : `批量激活 ${activateTargetIds.length} 个账号`}
+            </h3>
+            <p style={{ margin: "0 0 14px", fontSize: 12, color: "#64748B", lineHeight: 1.55 }}>
+              激活时可直接分配角色与岗位权限；若同时填写初始密码，可用于模式 A（HIS 工号 + 本系统密码）登录。
+            </p>
+
+            <div className="iam-field" style={{ marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <label className="iam-field-label" style={{ margin: 0 }}>
+                  角色分配（支持多选）
+                  {activateRoleIds.length > 0 && (
+                    <span style={{ marginLeft: 6, color: "#4338CA", fontWeight: 600 }}>
+                      已选 {activateRoleIds.length} 项
+                    </span>
+                  )}
+                </label>
+                {activateRoleIds.length > 0 && (
+                  <button
+                    type="button"
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "#64748B",
+                      fontSize: 11.5,
+                      cursor: "pointer",
+                      padding: 0
+                    }}
+                    onClick={() => setActivateRoleIds([])}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+                {activeRoles.map((r) => {
+                  const checked = activateRoleIds.includes(r.id);
+                  const scopeLabel = DATA_SCOPE_LABELS[r.data_scope]?.label;
+                  return (
+                    <label
+                      key={r.id}
+                      className={`va-pill ${checked ? "va-pill-indigo" : "va-pill-slate"}`}
+                      style={{ cursor: "pointer", padding: "5px 10px" }}
+                      title={scopeLabel ? `数据范围：${scopeLabel}` : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        style={{ margin: 0 }}
+                        onChange={() => setActivateRoleIds((prev) => toggleId(prev, r.id))}
+                      />
+                      <span>{r.role_name}</span>
+                    </label>
+                  );
+                })}
+                {activeRoles.length === 0 && (
+                  <span style={{ fontSize: 12, color: "#94A3B8" }}>暂无可分配的启用角色</span>
+                )}
+              </div>
+              <div style={{ marginTop: 6, fontSize: 11.5, color: "#64748B", lineHeight: 1.5 }}>
+                {activateRoleIds.length > 0
+                  ? singleActivateUser
+                    ? "激活后将按所选角色更新该账号授权。"
+                    : "激活后将以所选角色覆盖所选账号的现有角色。"
+                  : "未勾选时将保留账号原有角色；尚无角色的账号将按所选岗位的默认角色或最小权限「临床经治医师」自动分配。"}
+              </div>
+            </div>
+
+            <div className="iam-field" style={{ marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <label className="iam-field-label" style={{ margin: 0 }}>
+                  岗位分配（可选）
+                  {activatePostIds.length > 0 && (
+                    <span style={{ marginLeft: 6, color: "#2563EB", fontWeight: 600 }}>
+                      已选 {activatePostIds.length} 项
+                    </span>
+                  )}
+                </label>
+                {activatePostIds.length > 0 && (
+                  <button
+                    type="button"
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "#64748B",
+                      fontSize: 11.5,
+                      cursor: "pointer",
+                      padding: 0
+                    }}
+                    onClick={() => setActivatePostIds([])}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+                {activePosts.map((p) => {
+                  const checked = activatePostIds.includes(p.id);
+                  return (
+                    <label
+                      key={p.id}
+                      className={`va-pill ${checked ? "va-pill-blue" : "va-pill-slate"}`}
+                      style={{ cursor: "pointer", padding: "5px 10px" }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        style={{ margin: 0 }}
+                        onChange={() => setActivatePostIds((prev) => toggleId(prev, p.id))}
+                      />
+                      <span>{p.post_name}</span>
+                    </label>
+                  );
+                })}
+                {activePosts.length === 0 && (
+                  <span style={{ fontSize: 12, color: "#94A3B8" }}>暂无可分配的启用岗位</span>
+                )}
+              </div>
+            </div>
+
+            <div className="iam-field" style={{ marginBottom: 10 }}>
+              <label className="iam-field-label">初始登录密码（可选，留空保持原密码）</label>
+              <input
+                type="text"
+                className="iam-input"
+                style={{ width: "100%" }}
+                placeholder="如 Vigil@2026（至少 8 位含 3 类字符）"
+                value={activatePwd}
+                onChange={(e) => setActivatePwd(e.target.value)}
+              />
+            </div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12, marginBottom: 14, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={activateMustChange}
+                onChange={(e) => setActivateMustChange(e.target.checked)}
+              />
+              <span>首次登录强制修改初始密码</span>
+            </label>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="va-btn" onClick={() => setActivateOpen(false)} disabled={activateSubmitting}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="va-btn va-btn-accent"
+                disabled={activateSubmitting}
+                onClick={() => void handleConfirmBatchActivate()}
+              >
+                {activateSubmitting ? "激活中..." : "确认激活"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <HisOrgSyncDrawer
+        open={syncDrawerOpen}
+        initialTab="staff"
+        onClose={() => setSyncDrawerOpen(false)}
+        onSynced={() => {
+          void loadUsers();
+          void loadMeta();
+          onStatsDirty?.();
+        }}
+        onJumpPendingUsers={() => {
+          setStatusFilter("pending");
+          setSourceFilter("his");
+          setPage(1);
+          void loadUsers();
+        }}
+      />
     </div>
   );
 };

@@ -18,6 +18,136 @@ declare global {
 const ACCESS_TOKEN_KEY = "vigil_access_token";
 const REFRESH_TOKEN_KEY = "vigil_refresh_token";
 const ACTIVE_ORG_KEY = "vigil_active_org";
+const DELEGATED_TARGET_KEY = "vigil_delegated_target";
+
+export interface DelegatedTarget {
+  nodeCode: string;
+  nodeName: string;
+}
+
+const DELEGATED_AUTO_EXIT_CODES = new Set([
+  "FED_DELEGATED_DISABLED",
+  "FED_DELEGATED_REFUSED_BY_NODE",
+  "FED_NODE_NOT_ACTIVE",
+  "FED_DELEGATED_NODE_MISMATCH",
+  "FED_NODE_CAPABILITY_MISSING"
+]);
+
+let _delegatedAbort: AbortController | null = null;
+const _delegatedChangeListeners = new Set<(target: DelegatedTarget | null) => void>();
+const _delegatedAutoExitListeners = new Set<(message: string, code: string) => void>();
+
+export function getDelegatedTarget(): DelegatedTarget | null {
+  try {
+    const raw = sessionStorage.getItem(DELEGATED_TARGET_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DelegatedTarget>;
+    if (parsed && typeof parsed.nodeCode === "string" && parsed.nodeCode.trim()) {
+      return {
+        nodeCode: parsed.nodeCode.trim(),
+        nodeName: String(parsed.nodeName || parsed.nodeCode).trim()
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function setDelegatedTarget(target: DelegatedTarget | null): void {
+  const prev = getDelegatedTarget();
+  const next =
+    target && target.nodeCode.trim()
+      ? { nodeCode: target.nodeCode.trim(), nodeName: (target.nodeName || target.nodeCode).trim() }
+      : null;
+
+  if (prev?.nodeCode !== next?.nodeCode) {
+    if (_delegatedAbort) {
+      try {
+        _delegatedAbort.abort();
+      } catch {
+        // ignore abort errors
+      }
+    }
+    _delegatedAbort = next ? new AbortController() : null;
+  }
+
+  try {
+    if (next) {
+      sessionStorage.setItem(DELEGATED_TARGET_KEY, JSON.stringify(next));
+    } else {
+      sessionStorage.removeItem(DELEGATED_TARGET_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  if (prev?.nodeCode !== next?.nodeCode) {
+    _delegatedChangeListeners.forEach((cb) => {
+      try {
+        cb(next);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+}
+
+export function onDelegatedChange(cb: (target: DelegatedTarget | null) => void): () => void {
+  _delegatedChangeListeners.add(cb);
+  return () => {
+    _delegatedChangeListeners.delete(cb);
+  };
+}
+
+export function onDelegatedAutoExit(cb: (message: string, code: string) => void): () => void {
+  _delegatedAutoExitListeners.add(cb);
+  return () => {
+    _delegatedAutoExitListeners.delete(cb);
+  };
+}
+
+function notifyDelegatedAutoExit(message: string, code: string): void {
+  setDelegatedTarget(null);
+  _delegatedAutoExitListeners.forEach((cb) => {
+    try {
+      cb(message, code);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function resolveDelegatedApiPath(path: string): {
+  url: string;
+  delegatedNode: string | null;
+  signal?: AbortSignal;
+} {
+  const target = getDelegatedTarget();
+  if (!target || !path.startsWith("/api/v1/")) {
+    return { url: path, delegatedNode: null };
+  }
+  const cleanPath = path.split("?", 1)[0];
+  if (
+    cleanPath.startsWith("/api/v1/federation/admin") ||
+    cleanPath.startsWith("/api/v1/federation/hub") ||
+    cleanPath === "/api/v1/federation/status" ||
+    cleanPath.startsWith("/api/v1/auth/") ||
+    cleanPath === "/api/v1/auth" ||
+    cleanPath === "/api/v1/rules/ping"
+  ) {
+    return { url: path, delegatedNode: null };
+  }
+  const rest = path.slice("/api/v1/".length);
+  if (!_delegatedAbort || _delegatedAbort.signal.aborted) {
+    _delegatedAbort = new AbortController();
+  }
+  return {
+    url: `/api/v1/federation/admin/nodes/${encodeURIComponent(target.nodeCode)}/proxy/${rest}`,
+    delegatedNode: target.nodeCode,
+    signal: _delegatedAbort.signal
+  };
+}
 
 export function getActiveOrgId(): string | null {
   try {
@@ -164,7 +294,11 @@ export class ApiError extends Error {
   }
 }
 
-function buildHeaders(init?: RequestInit, overrideBearer?: string): Record<string, string> {
+function buildHeaders(
+  init?: RequestInit,
+  overrideBearer?: string,
+  delegatedNode?: string | null
+): Record<string, string> {
   const ctx = getHostContext();
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const bearer = overrideBearer || ctx.jwtToken;
@@ -172,7 +306,8 @@ function buildHeaders(init?: RequestInit, overrideBearer?: string): Record<strin
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     "X-Tenant-Org": ctx.tenantOrgId,
-    ...(activeOrg ? { "X-Active-Org": activeOrg } : {}),
+    ...(activeOrg && !delegatedNode ? { "X-Active-Org": activeOrg } : {}),
+    ...(delegatedNode ? { "X-Expected-Delegated-Node": delegatedNode } : {}),
     "X-Dept-Code": ctx.deptCode,
     "X-Actor-Id": ctx.actorId,
     "X-Actor-Role": ctx.actorRole,
@@ -186,8 +321,10 @@ function buildHeaders(init?: RequestInit, overrideBearer?: string): Record<strin
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit, _retried = false): Promise<T> {
-  const headers = buildHeaders(init);
-  const res = await fetch(path, { ...init, headers });
+  const resolved = resolveDelegatedApiPath(path);
+  const headers = buildHeaders(init, undefined, resolved.delegatedNode);
+  const effSignal = init?.signal || resolved.signal;
+  const res = await fetch(resolved.url, { ...init, headers, signal: effSignal });
 
   if (
     res.status === 401 &&
@@ -212,37 +349,55 @@ export async function apiFetch<T>(path: string, init?: RequestInit, _retried = f
   }
 
   if (!res.ok) {
-    const errMsg =
+    const errCode = String(data.code || `HTTP_${res.status}`);
+    let errMsg =
       String(
         data.message ||
           (typeof data.detail === "string" ? data.detail : "") ||
           res.statusText ||
           "请求失败"
       );
-    throw new ApiError(
-      res.status,
-      String(data.code || `HTTP_${res.status}`),
-      errMsg,
-      data.detail
-    );
+    if (errCode === "FED_DELEGATED_READONLY") {
+      errMsg = "当前医院处于总院托管模式，该模块维护权尚未下放，请联系牵头总院在「模块开关」中下放维护权。";
+    }
+    if (resolved.delegatedNode && DELEGATED_AUTO_EXIT_CODES.has(errCode)) {
+      notifyDelegatedAutoExit(errMsg, errCode);
+    }
+    throw new ApiError(res.status, errCode, errMsg, data.detail);
   }
   return data as T;
 }
 
 export async function apiDownload(path: string, fallbackFilename: string): Promise<void> {
-  const headers = buildHeaders();
-  let res = await fetch(path, { headers });
+  const resolved = resolveDelegatedApiPath(path);
+  const headers = buildHeaders(undefined, undefined, resolved.delegatedNode);
+  let res = await fetch(resolved.url, { headers, signal: resolved.signal });
   if (res.status === 401 && getRefreshToken()) {
     const fresh = await singleflightRefresh();
     if (fresh) {
-      res = await fetch(path, { headers: buildHeaders(undefined, fresh) });
+      res = await fetch(resolved.url, {
+        headers: buildHeaders(undefined, fresh, resolved.delegatedNode),
+        signal: resolved.signal
+      });
     } else {
       notifyAuthFailure();
     }
   }
   if (!res.ok) {
     const txt = await res.text();
-    throw new ApiError(res.status, `HTTP_${res.status}`, txt || res.statusText || "文件下载失败");
+    let code = `HTTP_${res.status}`;
+    let msg = txt || res.statusText || "文件下载失败";
+    try {
+      const parsed = JSON.parse(txt) as { code?: string; message?: string };
+      if (parsed.code) code = parsed.code;
+      if (parsed.message) msg = parsed.message;
+    } catch {
+      // keep raw
+    }
+    if (resolved.delegatedNode && DELEGATED_AUTO_EXIT_CODES.has(code)) {
+      notifyDelegatedAutoExit(msg, code);
+    }
+    throw new ApiError(res.status, code, msg);
   }
   const blob = await res.blob();
   const disp = res.headers.get("Content-Disposition") || "";

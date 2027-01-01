@@ -13,6 +13,7 @@ import {
   SkipForward,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { PaginationBar } from "../../components/PaginationBar";
@@ -162,7 +163,8 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
   onChanged,
 }) => {
   const [todoBucket, setTodoBucket] = useState<TodoBucket>("all");
-  const [kw, setKw] = useState("");
+  const [kwDraft, setKwDraft] = useState("");
+  const [appliedKw, setAppliedKw] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 15;
 
@@ -185,7 +187,9 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
   const [smartRes, setSmartRes] = useState<SmartMapRes | null>(null);
   const [smartLoading, setSmartLoading] = useState(false);
   const [selectedCandIdx, setSelectedCandIdx] = useState(0);
-  const [quickQuery, setQuickQuery] = useState("");
+  const [quickQueryDraft, setQuickQueryDraft] = useState("");
+  const [appliedQuickQuery, setAppliedQuickQuery] = useState("");
+  const [quickSearchNonce, setQuickSearchNonce] = useState(0);
   const [quickHits, setQuickHits] = useState<StdCatalogItem[]>([]);
   const [advOpen, setAdvOpen] = useState(false);
   const [activeCatRules, setActiveCatRules] = useState<CategoryRulesRes | null>(null);
@@ -193,6 +197,8 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
   const [itemGroups, setItemGroups] = useState<ItemGroupBadge[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const filterKeyRef = useRef(`${selectedDsCode}|${catType}`);
+  const lastFacetsRef = useRef<MappingFacets | null>(null);
 
   useEffect(() => {
     if (bucketSignal) {
@@ -207,7 +213,36 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
     setActiveIdx(0);
   }, [selectedDsCode, catType]);
 
+  // Fetch top-level facets only when datasource, catalog type, or refreshTick changes
+  useEffect(() => {
+    let cancelled = false;
+    const qsFacet = new URLSearchParams({
+      limit: "1",
+      offset: "0",
+      include_rule_counts: "false",
+    });
+    if (selectedDsCode) qsFacet.set("source_ds_code", selectedDsCode);
+    if (catType) qsFacet.set("catalog_type", catType);
+    void apiFetch<{ facets?: MappingFacets }>(`/api/v1/catalog/mappings?${qsFacet.toString()}`)
+      .then((mapRes) => {
+        if (cancelled || !mapRes.facets) return;
+        lastFacetsRef.current = mapRes.facets;
+        onFacetsUpdate(mapRes.facets);
+      })
+      .catch(() => {
+        // ignore background facet refresh errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDsCode, catType, refreshTick, onFacetsUpdate]);
+
   const loadList = useCallback(async () => {
+    const curFilterKey = `${selectedDsCode}|${catType}`;
+    if (filterKeyRef.current !== curFilterKey) {
+      filterKeyRef.current = curFilterKey;
+      if (page !== 1) return;
+    }
     setLoading(true);
     try {
       const qsUnm = new URLSearchParams({
@@ -217,21 +252,14 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
       if (selectedDsCode) qsUnm.set("source_ds_code", selectedDsCode);
       if (catType) qsUnm.set("catalog_type", catType);
       if (todoBucket !== "all") qsUnm.set("todo_bucket", todoBucket);
-      if (kw.trim()) qsUnm.set("keyword", kw.trim());
+      if (appliedKw.trim()) qsUnm.set("keyword", appliedKw.trim());
 
-      const qsFacet = new URLSearchParams({ limit: "1", offset: "0" });
-      if (selectedDsCode) qsFacet.set("source_ds_code", selectedDsCode);
-      if (catType) qsFacet.set("catalog_type", catType);
-
-      const [unmRes, mapRes] = await Promise.all([
-        apiFetch<{
-          total: number;
-          high_confidence_count: number;
-          bucket_counts?: TodoBucketCounts;
-          items: CatalogMappingItem[];
-        }>(`/api/v1/catalog/unmapped?${qsUnm.toString()}`),
-        apiFetch<{ facets?: MappingFacets }>(`/api/v1/catalog/mappings?${qsFacet.toString()}`),
-      ]);
+      const unmRes = await apiFetch<{
+        total: number;
+        high_confidence_count: number;
+        bucket_counts?: TodoBucketCounts;
+        items: CatalogMappingItem[];
+      }>(`/api/v1/catalog/unmapped?${qsUnm.toString()}`);
 
       setQueue(unmRes.items || []);
       setTotal(unmRes.total || 0);
@@ -245,13 +273,13 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
           unmatched: 0,
         });
       }
-      if (mapRes.facets) {
+      if (!appliedKw.trim() && lastFacetsRef.current) {
         const effAll = unmRes.bucket_counts?.all ?? unmRes.total ?? 0;
         const effHigh = unmRes.bucket_counts?.high ?? unmRes.high_confidence_count ?? 0;
         onFacetsUpdate({
-          ...mapRes.facets,
-          todo_count: Math.max(mapRes.facets.todo_count, effAll),
-          high_confidence_count: Math.max(mapRes.facets.high_confidence_count, effHigh),
+          ...lastFacetsRef.current,
+          todo_count: Math.max(lastFacetsRef.current.todo_count, effAll),
+          high_confidence_count: Math.max(lastFacetsRef.current.high_confidence_count, effHigh),
         });
       }
       setCheckedIds([]);
@@ -261,7 +289,41 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [selectedDsCode, catType, todoBucket, kw, page, pageSize, onFacetsUpdate, onError]);
+  }, [selectedDsCode, catType, todoBucket, appliedKw, page, pageSize, onFacetsUpdate, onError]);
+
+  const applySearch = () => {
+    const next = kwDraft.trim();
+    if (next === appliedKw && page === 1) {
+      void loadList();
+      return;
+    }
+    setAppliedKw(next);
+    setPage(1);
+    setActiveIdx(0);
+  };
+
+  const clearSearch = () => {
+    setKwDraft("");
+    setAppliedKw("");
+    setPage(1);
+    setActiveIdx(0);
+  };
+
+  const applyQuickSearch = () => {
+    const next = quickQueryDraft.trim();
+    setAppliedQuickQuery(next);
+    if (!next) {
+      setQuickHits([]);
+      return;
+    }
+    setQuickSearchNonce((n) => n + 1);
+  };
+
+  const clearQuickSearch = () => {
+    setQuickQueryDraft("");
+    setAppliedQuickQuery("");
+    setQuickHits([]);
+  };
 
   useEffect(() => {
     void loadList();
@@ -275,7 +337,8 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
   // Auto-load smart-map candidates for active item
   useEffect(() => {
     setSelectedCandIdx(0);
-    setQuickQuery("");
+    setQuickQueryDraft("");
+    setAppliedQuickQuery("");
     setQuickHits([]);
     setAdvOpen(false);
     if (!activeItem) {
@@ -307,23 +370,27 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
     };
   }, [activeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Quick manual search in standard catalog
+  // Manual search in standard catalog (triggered only by Enter or 查询 button)
   useEffect(() => {
-    if (!quickQuery.trim()) {
+    const q = appliedQuickQuery.trim();
+    if (!q || !activeItem) {
       setQuickHits([]);
       return;
     }
-    const t = window.setTimeout(() => {
-      const qs = new URLSearchParams({ keyword: quickQuery.trim(), limit: "6" });
-      if (activeItem) {
-        qs.set("catalog_type", activeItem.canonical_catalog_type || activeItem.catalog_type);
-      }
-      void apiFetch<{ items: StdCatalogItem[] }>(`/api/v1/catalog/std-items?${qs.toString()}`)
-        .then((res) => setQuickHits(res.items || []))
-        .catch(() => setQuickHits([]));
-    }, 180);
-    return () => window.clearTimeout(t);
-  }, [quickQuery, activeItem]);
+    let cancelled = false;
+    const qs = new URLSearchParams({ keyword: q, limit: "6" });
+    qs.set("catalog_type", activeItem.canonical_catalog_type || activeItem.catalog_type);
+    void apiFetch<{ items: StdCatalogItem[] }>(`/api/v1/catalog/std-items?${qs.toString()}`)
+      .then((res) => {
+        if (!cancelled) setQuickHits(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setQuickHits([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedQuickQuery, quickSearchNonce, activeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const candidates = useMemo(() => mergeTodoCandidates(smartRes, quickHits), [smartRes, quickHits]);
   const chosenCand = candidates[selectedCandIdx] || candidates[0] || null;
@@ -623,24 +690,47 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
               );
             })}
           </div>
-          <div style={{ position: "relative" }}>
-            <Search
-              size={12}
-              color="#94A3B8"
-              style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)" }}
-            />
-            <input
-              ref={searchInputRef}
-              className="input"
-              style={{ width: 180, fontSize: 12, padding: "4px 9px 4px 25px", borderRadius: 8, background: "#FFFFFF" }}
-              value={kw}
-              onChange={(e) => {
-                setKw(e.target.value);
-                setPage(1);
-                setActiveIdx(0);
-              }}
-              placeholder="搜院内名称 / 编码 (/)"
-            />
+          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <div style={{ position: "relative" }}>
+              <Search
+                size={12}
+                color="#94A3B8"
+                style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)" }}
+              />
+              <input
+                ref={searchInputRef}
+                className="input"
+                style={{ width: 185, fontSize: 12, padding: "4px 9px 4px 25px", borderRadius: 8, background: "#FFFFFF" }}
+                value={kwDraft}
+                onChange={(e) => setKwDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    applySearch();
+                  }
+                }}
+                placeholder="院内名称 / 编码 (/)，回车查询"
+              />
+            </div>
+            <button
+              type="button"
+              className="va-btn va-btn-sm"
+              style={{ height: 28, padding: "0 9px", fontSize: 12 }}
+              onClick={applySearch}
+            >
+              <Search size={12} /> 查询
+            </button>
+            {(kwDraft || appliedKw) && (
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                style={{ height: 28, padding: "0 6px" }}
+                title="清空查询条件"
+                onClick={clearSearch}
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -966,13 +1056,40 @@ export const TodoMappingPanel: React.FC<TodoMappingPanelProps> = ({
             </div>
 
             {/* Manual Standard Lookup */}
-            <input
-              className="input"
-              style={{ fontSize: 12, padding: "6px 10px", borderRadius: 8 }}
-              value={quickQuery}
-              onChange={(e) => setQuickQuery(e.target.value)}
-              placeholder="找不到？直接输入国家码、系统码或标准名称检索..."
-            />
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                className="input"
+                style={{ flex: 1, fontSize: 12, padding: "6px 10px", borderRadius: 8 }}
+                value={quickQueryDraft}
+                onChange={(e) => setQuickQueryDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    applyQuickSearch();
+                  }
+                }}
+                placeholder="找不到？直接输入国家码、系统码或标准名称，回车查询"
+              />
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                style={{ height: 30, padding: "0 10px", fontSize: 12 }}
+                onClick={applyQuickSearch}
+              >
+                <Search size={12} /> 查询
+              </button>
+              {(quickQueryDraft || appliedQuickQuery) && (
+                <button
+                  type="button"
+                  className="va-btn va-btn-sm"
+                  style={{ height: 30, padding: "0 7px" }}
+                  title="清空查询条件"
+                  onClick={clearQuickSearch}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
 
             {/* Candidate Cards */}
             {smartLoading && candidates.length === 0 ? (

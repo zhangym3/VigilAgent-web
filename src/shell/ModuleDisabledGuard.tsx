@@ -44,7 +44,7 @@ export const ModuleDisabledGuard: React.FC<{
           【{def.name}】当前医院未开通
         </h2>
         <p style={{ margin: "0 0 22px", fontSize: 13.5, color: "var(--va-text-muted)", lineHeight: 1.6 }}>
-          {def.shortDesc}。该功能在当前医院未开通，历史业务数据均已安全保留；如需开启，请联系牵头总院管理员在「权限与组织中心 → 医共体医院」中单独配置。
+          {def.shortDesc}。该功能在当前医院未开通，历史业务数据均已安全保留；如需开启，请联系管理员在「模块管理中心 → 配置本院功能」中开启。
         </p>
         <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
           <button
@@ -58,10 +58,10 @@ export const ModuleDisabledGuard: React.FC<{
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => onNavigate({ tab: "iam", subTab: "orgs" })}
+              onClick={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
               style={{ background: def.accent, borderColor: def.accent }}
             >
-              <Settings2 size={14} /> 前往医共体医院配置
+              <Settings2 size={14} /> 前往配置本院功能
             </button>
           )}
         </div>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, HeartPulse, Wallet, ShieldAlert, Trash2, Plus, Building2 } from "lucide-react";
 import { apiFetch, getHostContext } from "../../lib/api";
 import { useAuth } from "../../shell/AuthContext";
+import { useModules } from "../../shell/ModuleContext";
 
 interface ChronicPolicyItem {
   id: number;
@@ -85,6 +86,8 @@ interface TxnLogItem {
 
 export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
   const { canSwitchOrg, canViewAll, accessibleOrgs, activeOrgId } = useAuth();
+  const { isDelegatedSpoke, hasDelegatedWriteScope } = useModules();
+  const configReadOnly = isDelegatedSpoke && !hasDelegatedWriteScope("insur");
   const showConsortiumPool = canSwitchOrg || canViewAll;
   const [chronics, setChronics] = useState<ChronicPolicyItem[]>([]);
   const [budgets, setBudgets] = useState<BudgetQuotaItem[]>([]);
@@ -449,6 +452,20 @@ export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
 
       {subTab === "budgets" && (
         <>
+          {configReadOnly && (
+            <div
+              style={{
+                padding: "9px 12px",
+                borderRadius: 8,
+                background: "#EEF2FF",
+                border: "1px solid #C7D2FE",
+                color: "#3730A3",
+                fontSize: 12.5
+              }}
+            >
+              当前分院处于总院托管模式：<strong>预算配置与非医保白名单由总院统一维护</strong>（只读展示）；慢特病登记/资格校验与 2301 交易可正常使用。如需本院维护请联系牵头总院下放维护权。
+            </div>
+          )}
           {showConsortiumPool && poolData && (
             <div className="card" style={{ padding: 16, borderColor: "#BAE6FD", background: "linear-gradient(180deg, #F0F9FF 0%, #FFFFFF 36%)" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
@@ -467,7 +484,7 @@ export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
                   type="button"
                   className="btn btn-primary btn-sm"
                   onClick={() => setAllocModalOpen(true)}
-                  disabled={loading}
+                  disabled={loading || configReadOnly}
                 >
                   按比例拆解下达
                 </button>
@@ -560,7 +577,7 @@ export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
                 预算额度（元）
                 <input className="input" value={bQuota} onChange={(e) => setBQuota(e.target.value)} style={{ width: "100%", marginTop: 4 }} />
               </label>
-              <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void handleSaveBudget()}>保存额度</button>
+              <button type="button" className="btn btn-primary" disabled={loading || configReadOnly} onClick={() => void handleSaveBudget()}>保存额度</button>
             </div>
           </div>
 
@@ -618,6 +635,21 @@ export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
       {subTab === "tx2301" && (
         <>
           <div className="card" style={{ padding: 16 }}>
+            {configReadOnly && (
+              <div
+                style={{
+                  padding: "8px 11px",
+                  borderRadius: 7,
+                  background: "#EEF2FF",
+                  border: "1px solid #C7D2FE",
+                  color: "#3730A3",
+                  fontSize: 12,
+                  marginBottom: 10
+                }}
+              >
+                非医保白名单由总院统一维护（只读展示）；下方 2301 交易功能可正常使用。
+              </div>
+            )}
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
               <ShieldAlert size={16} color="#0D9488" />
               <span style={{ fontWeight: 700, fontSize: 14 }}>2301 不上传编码白名单（no_insur_item，{noInsurItems.length} 项）</span>
@@ -635,7 +667,7 @@ export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
                 排除原因
                 <input className="input" value={niReason} onChange={(e) => setNiReason(e.target.value)} style={{ width: "100%", marginTop: 4 }} placeholder="如 院内自费材料不参与医保2301上传" />
               </label>
-              <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void handleAddNoInsur()}><Plus size={14} /> 加入白名单</button>
+              <button type="button" className="btn btn-primary" disabled={loading || configReadOnly} onClick={() => void handleAddNoInsur()}><Plus size={14} /> 加入白名单</button>
             </div>
             <div style={{ overflowX: "auto" }}>
               <table className="va-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
@@ -654,7 +686,7 @@ export const InsurCenterModule: React.FC<{ subTab: string }> = ({ subTab }) => {
                       <td style={{ padding: "8px 10px" }}>{it.item_name || "-"}</td>
                       <td style={{ padding: "8px 10px" }}>{it.reason || "-"}</td>
                       <td style={{ padding: "8px 10px" }}>
-                        <button type="button" className="btn btn-sm" onClick={() => void handleDeleteNoInsur(it.id)}><Trash2 size={13} color="#DC2626" /> 移除</button>
+                        <button type="button" className="btn btn-sm" disabled={configReadOnly} onClick={() => void handleDeleteNoInsur(it.id)}><Trash2 size={13} color={configReadOnly ? "#94A3B8" : "#DC2626"} /> 移除</button>
                       </td>
                     </tr>
                   ))}

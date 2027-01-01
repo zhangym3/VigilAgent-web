@@ -44,6 +44,7 @@ interface RuleBindingPanelProps {
   visitScopeOptions?: ScopeOption[];
   patientScopeOptions?: ScopeOption[];
   sectionMode?: "all" | "bindings" | "scope";
+  readOnly?: boolean;
   onRuleChange: (next: RuleDetail) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
   onCountsChanged?: (
@@ -96,6 +97,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   visitScopeOptions = DEFAULT_VISIT_SCOPES,
   patientScopeOptions = DEFAULT_PATIENT_SCOPES,
   sectionMode = "all",
+  readOnly = false,
   onRuleChange,
   onNotify,
   onCountsChanged
@@ -113,7 +115,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
   const ifaceSeqRef = useRef(0);
   const prevRuleIdRef = useRef(ruleId);
   const autoTargetRuleKeyRef = useRef<string | null>(null);
-  const isReadOnly = Boolean(ruleForm.is_inherited);
+  const isReadOnly = Boolean(readOnly || ruleForm.is_inherited);
 
   const pickPreferredTargetType = (c: {
     item: number;
@@ -1890,6 +1892,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
 
       {/* Scope & Basic Attributes Card (B) */}
       {showScope && (
+      <fieldset disabled={isReadOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div
         style={{
           background: "#f8fafc",
@@ -2312,6 +2315,7 @@ export const RuleBindingPanel: React.FC<RuleBindingPanelProps> = ({
           )}
         </div>
       </div>
+      </fieldset>
       )}
 
       {/* Batch Add Modal */}

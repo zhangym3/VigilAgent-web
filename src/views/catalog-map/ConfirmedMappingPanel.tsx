@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { PaginationBar } from "../../components/PaginationBar";
@@ -89,7 +90,8 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
 }) => {
   const [matchSource, setMatchSource] = useState("all");
   const [insurClass, setInsurClass] = useState("");
-  const [kw, setKw] = useState("");
+  const [kwDraft, setKwDraft] = useState("");
+  const [appliedKw, setAppliedKw] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 15;
 
@@ -110,22 +112,35 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
   const [rematchOpen, setRematchOpen] = useState(false);
   const [rematchLoading, setRematchLoading] = useState(false);
   const [rematchCands, setRematchCands] = useState<SmartCandidate[]>([]);
-  const [rematchQuery, setRematchQuery] = useState("");
+  const [rematchQueryDraft, setRematchQueryDraft] = useState("");
+  const [appliedRematchQuery, setAppliedRematchQuery] = useState("");
+  const [rematchSearchNonce, setRematchSearchNonce] = useState(0);
   const [rematchHits, setRematchHits] = useState<StdCatalogItem[]>([]);
 
+  const facetsKeyRef = useRef("");
+  const filterKeyRef = useRef(`${selectedDsCode}|${catType}`);
+
   const loadList = useCallback(async () => {
+    const curFilterKey = `${selectedDsCode}|${catType}`;
+    if (filterKeyRef.current !== curFilterKey) {
+      filterKeyRef.current = curFilterKey;
+      if (page !== 1) return;
+    }
+    const curFacetsKey = `${selectedDsCode}|${catType}|${refreshTick}`;
+    const needFacets = facetsKeyRef.current !== curFacetsKey;
     setLoading(true);
     try {
       const qs = new URLSearchParams({
         status: "confirmed",
         limit: String(pageSize),
         offset: String((page - 1) * pageSize),
+        include_facets: needFacets ? "true" : "false",
       });
       if (selectedDsCode) qs.set("source_ds_code", selectedDsCode);
       if (catType) qs.set("catalog_type", catType);
       if (matchSource && matchSource !== "all") qs.set("match_source", matchSource);
       if (insurClass) qs.set("insur_class", insurClass);
-      if (kw.trim()) qs.set("keyword", kw.trim());
+      if (appliedKw.trim()) qs.set("keyword", appliedKw.trim());
 
       const res = await apiFetch<{
         total: number;
@@ -134,6 +149,7 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
       }>(`/api/v1/catalog/mappings?${qs.toString()}`);
       setRows(res.items || []);
       setTotal(res.total || 0);
+      if (needFacets) facetsKeyRef.current = curFacetsKey;
       if (res.facets) onFacetsUpdate(res.facets);
       setCheckedIds([]);
       setActiveIdx((i) => Math.min(i, Math.max(0, (res.items?.length || 1) - 1)));
@@ -142,7 +158,41 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [selectedDsCode, catType, matchSource, insurClass, kw, page, pageSize, onFacetsUpdate, onError]);
+  }, [selectedDsCode, catType, refreshTick, matchSource, insurClass, appliedKw, page, pageSize, onFacetsUpdate, onError]);
+
+  const applySearch = () => {
+    const next = kwDraft.trim();
+    if (next === appliedKw && page === 1) {
+      void loadList();
+      return;
+    }
+    setAppliedKw(next);
+    setPage(1);
+    setActiveIdx(0);
+  };
+
+  const clearSearch = () => {
+    setKwDraft("");
+    setAppliedKw("");
+    setPage(1);
+    setActiveIdx(0);
+  };
+
+  const applyRematchSearch = () => {
+    const next = rematchQueryDraft.trim();
+    setAppliedRematchQuery(next);
+    if (!next) {
+      setRematchHits([]);
+      return;
+    }
+    setRematchSearchNonce((n) => n + 1);
+  };
+
+  const clearRematchSearch = () => {
+    setRematchQueryDraft("");
+    setAppliedRematchQuery("");
+    setRematchHits([]);
+  };
 
   useEffect(() => {
     void loadList();
@@ -159,7 +209,8 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
   useEffect(() => {
     setRematchOpen(false);
     setRematchCands([]);
-    setRematchQuery("");
+    setRematchQueryDraft("");
+    setAppliedRematchQuery("");
     setRematchHits([]);
     setRulesExpanded(false);
     if (!selectedId) {
@@ -183,23 +234,27 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
     };
   }, [selectedId, refreshTick]);
 
-  // Manual search inside on-demand rematch drawer
+  // Manual search inside on-demand rematch drawer (triggered only by Enter or 查询 button)
   useEffect(() => {
-    if (!rematchOpen || !rematchQuery.trim()) {
+    const q = appliedRematchQuery.trim();
+    if (!rematchOpen || !q || !selected) {
       setRematchHits([]);
       return;
     }
-    const timer = window.setTimeout(() => {
-      const qs = new URLSearchParams({ keyword: rematchQuery.trim(), limit: "6" });
-      if (selected) {
-        qs.set("catalog_type", selected.canonical_catalog_type || selected.catalog_type);
-      }
-      void apiFetch<{ items: StdCatalogItem[] }>(`/api/v1/catalog/std-items?${qs.toString()}`)
-        .then((res) => setRematchHits(res.items || []))
-        .catch(() => setRematchHits([]));
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [rematchOpen, rematchQuery, selected]);
+    let cancelled = false;
+    const qs = new URLSearchParams({ keyword: q, limit: "6" });
+    qs.set("catalog_type", selected.canonical_catalog_type || selected.catalog_type);
+    void apiFetch<{ items: StdCatalogItem[] }>(`/api/v1/catalog/std-items?${qs.toString()}`)
+      .then((res) => {
+        if (!cancelled) setRematchHits(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setRematchHits([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rematchOpen, appliedRematchQuery, rematchSearchNonce, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openRematchDrawer = () => {
     if (!selected) return;
@@ -456,17 +511,40 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
             </select>
           </div>
 
-          <input
-            className="input"
-            style={{ width: 210, fontSize: 12, padding: "4px 9px", borderRadius: 8, background: "#FFFFFF" }}
-            value={kw}
-            onChange={(e) => {
-              setKw(e.target.value);
-              setPage(1);
-              setActiveIdx(0);
-            }}
-            placeholder="搜院内码 / 名称 / 标准码 / 国码..."
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <input
+              className="input"
+              style={{ width: 205, fontSize: 12, padding: "4px 9px", borderRadius: 8, background: "#FFFFFF" }}
+              value={kwDraft}
+              onChange={(e) => setKwDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  applySearch();
+                }
+              }}
+              placeholder="院内码 / 名称 / 标准码 / 国码，回车查询"
+            />
+            <button
+              type="button"
+              className="va-btn va-btn-sm"
+              style={{ height: 28, padding: "0 9px", fontSize: 12 }}
+              onClick={applySearch}
+            >
+              <Search size={12} /> 查询
+            </button>
+            {(kwDraft || appliedKw) && (
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                style={{ height: 28, padding: "0 6px" }}
+                title="清空查询条件"
+                onClick={clearSearch}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Table */}
@@ -805,18 +883,45 @@ export const ConfirmedMappingPanel: React.FC<ConfirmedMappingPanelProps> = ({
                   </button>
                 </div>
 
-                <div style={{ position: "relative" }}>
-                  <Search size={12} color="#64748B" style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)" }} />
-                  <input
-                    className="input"
-                    style={{ width: "100%", paddingLeft: 28, fontSize: 12, background: "#FFFFFF" }}
-                    value={rematchQuery}
-                    onChange={(e) => setRematchQuery(e.target.value)}
-                    placeholder="检索其他系统编码 / 国码 / 名称..."
-                  />
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div style={{ position: "relative", flex: 1 }}>
+                    <Search size={12} color="#64748B" style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)" }} />
+                    <input
+                      className="input"
+                      style={{ width: "100%", paddingLeft: 28, fontSize: 12, background: "#FFFFFF" }}
+                      value={rematchQueryDraft}
+                      onChange={(e) => setRematchQueryDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          applyRematchSearch();
+                        }
+                      }}
+                      placeholder="检索其他系统编码 / 国码 / 名称，回车查询"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm"
+                    style={{ height: 30, padding: "0 10px", fontSize: 12 }}
+                    onClick={applyRematchSearch}
+                  >
+                    <Search size={12} /> 查询
+                  </button>
+                  {(rematchQueryDraft || appliedRematchQuery) && (
+                    <button
+                      type="button"
+                      className="va-btn va-btn-sm"
+                      style={{ height: 30, padding: "0 7px" }}
+                      title="清空查询条件"
+                      onClick={clearRematchSearch}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
                 </div>
 
-                {rematchQuery.trim() !== "" && rematchHits.length > 0 && (
+                {appliedRematchQuery.trim() !== "" && rematchHits.length > 0 && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                     {rematchHits.map((it) => {
                       const aligned = getAlignedTargetCodes(it);

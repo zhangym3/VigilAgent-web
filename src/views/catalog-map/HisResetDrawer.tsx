@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, RotateCcw, ShieldCheck, Trash2, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Copy, ShieldCheck, Trash2, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import {
   CatalogTargetTypeItem,
@@ -8,6 +8,9 @@ import {
   HisSourceSummary,
   HisSyncStatusRes
 } from "./catalogTypes";
+
+const ALL_DS_CODE = "__ALL__";
+const CLEAR_ALL_CONFIRM = "CLEAR_ALL";
 
 interface HisResetDrawerProps {
   open: boolean;
@@ -32,25 +35,63 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
   onCompleted,
   onError
 }) => {
-  const [mode, setMode] = useState<"reinit" | "clear_only">("reinit");
-  const [dsCode, setDsCode] = useState("");
+  const [dsCode, setDsCode] = useState(ALL_DS_CODE);
   const [catFilter, setCatFilter] = useState("");
-  const [limitMode, setLimitMode] = useState<"50000" | "100000" | "unlimited">("50000");
-  const [preserveManual, setPreserveManual] = useState(true);
-  const [autoConfirmL1, setAutoConfirmL1] = useState(true);
   const [clearScope, setClearScope] = useState<"all" | "unconfirmed_only">("all");
   const [confirmInput, setConfirmInput] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<HisResetRes | null>(null);
+  const [localError, setLocalError] = useState("");
+  const prevOpenRef = useRef(false);
+
+  const { dsEntries, totalAll, confirmedAll } = useMemo(() => {
+    const dsMap = new Map<string, { name: string; total: number; confirmed: number }>();
+    let tAll = 0;
+    let cAll = 0;
+    for (const s of summaries) {
+      const label =
+        s.source_ds_code === "DEFAULT"
+          ? "系统默认 · 历史/离线导入"
+          : s.ds_name || s.source_ds_code;
+      dsMap.set(s.source_ds_code, {
+        name: label,
+        total: s.total,
+        confirmed: s.confirmed_count
+      });
+      tAll += s.total || 0;
+      cAll += s.confirmed_count || 0;
+    }
+    for (const d of datasources) {
+      if (!dsMap.has(d.ds_code)) {
+        dsMap.set(d.ds_code, { name: d.ds_name || d.ds_code, total: 0, confirmed: 0 });
+      }
+    }
+    if (syncStatus?.ds_code && !dsMap.has(syncStatus.ds_code)) {
+      dsMap.set(syncStatus.ds_code, {
+        name: syncStatus.ds_name || syncStatus.ds_code,
+        total: 0,
+        confirmed: 0
+      });
+    }
+    return {
+      dsEntries: Array.from(dsMap.entries()),
+      totalAll: tAll,
+      confirmedAll: cAll
+    };
+  }, [summaries, datasources, syncStatus?.ds_code, syncStatus?.ds_name]);
 
   useEffect(() => {
-    if (!open) return;
-    setMode("reinit");
-    setDsCode(defaultDsCode || syncStatus?.ds_code || summaries[0]?.source_ds_code || datasources[0]?.ds_code || "DEFAULT");
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+    setDsCode(defaultDsCode || ALL_DS_CODE);
+    setCatFilter("");
+    setClearScope("all");
     setConfirmInput("");
     setResult(null);
-  }, [open, defaultDsCode, syncStatus?.ds_code, summaries, datasources]);
+    setLocalError("");
+  }, [open, defaultDsCode]);
 
   useEffect(() => {
     if (!open) return;
@@ -72,59 +113,50 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
       ? catalogTypes.filter((t) => t.is_active).map((t) => ({ value: t.code, label: t.label }))
       : FORM_CATALOG_OPTIONS;
 
-  const dsMap = new Map<string, { name: string; total: number; confirmed: number }>();
-  for (const s of summaries) {
-    dsMap.set(s.source_ds_code, {
-      name: s.ds_name || s.source_ds_code,
-      total: s.total,
-      confirmed: s.confirmed_count
-    });
-  }
-  for (const d of datasources) {
-    if (!dsMap.has(d.ds_code)) dsMap.set(d.ds_code, { name: d.ds_name || d.ds_code, total: 0, confirmed: 0 });
-  }
-  if (syncStatus?.ds_code && !dsMap.has(syncStatus.ds_code)) {
-    dsMap.set(syncStatus.ds_code, { name: syncStatus.ds_name || syncStatus.ds_code, total: 0, confirmed: 0 });
-  }
-  if (dsMap.size === 0) dsMap.set("DEFAULT", { name: "系统默认", total: 0, confirmed: 0 });
-  const dsEntries = Array.from(dsMap.entries());
-  const curSummary = dsMap.get(dsCode) || { name: dsCode, total: 0, confirmed: 0 };
+  const isAll = dsCode === ALL_DS_CODE;
+  const expectedConfirm = isAll ? CLEAR_ALL_CONFIRM : dsCode;
+  const matchedEntry = dsEntries.find(([code]) => code === dsCode)?.[1];
+  const curTotal = isAll ? totalAll : matchedEntry?.total ?? 0;
+  const curConfirmed = isAll ? confirmedAll : matchedEntry?.confirmed ?? 0;
+  const curLabel = isAll
+    ? "全部数据源（本院 HIS 编码库）"
+    : matchedEntry?.name
+      ? `${matchedEntry.name} (${dsCode})`
+      : dsCode;
 
-  const executeReset = async (overrideUnlimited?: boolean) => {
+  const canClear = confirmInput.trim() === expectedConfirm && expectedConfirm.length > 0;
+
+  const executeClear = async () => {
     setBusy(true);
     setResult(null);
+    setLocalError("");
     try {
-      const useUnlimited = overrideUnlimited ?? limitMode === "unlimited";
       const res = await apiFetch<HisResetRes>("/api/v1/catalog/reset-his", {
         method: "POST",
         body: JSON.stringify({
-          mode,
+          mode: "clear_only",
           ds_code: dsCode,
-          contract_code: syncStatus?.contract_code || "item_catalog",
           catalog_type: catFilter || undefined,
-          batch_size: 2000,
-          max_total: useUnlimited ? 200000 : Number(limitMode),
-          unlimited: useUnlimited,
-          auto_confirm_l1: autoConfirmL1,
-          preserve_manual_confirmed: preserveManual,
           clear_scope: clearScope,
-          confirm_ds_code: mode === "clear_only" ? confirmInput.trim() : undefined
+          confirm_ds_code: confirmInput.trim()
         })
       });
       setResult(res);
       if (res.ok) {
+        setConfirmInput("");
         onCompleted(res);
-      } else if (res.aborted_reason !== "truncated_exceeds_limit" && res.detail) {
+      } else if (res.detail) {
+        setLocalError(res.detail);
         onError(res.detail);
       }
     } catch (e) {
-      onError(e instanceof Error ? e.message : "执行失败");
+      const msg = e instanceof Error ? e.message : "清空失败";
+      setLocalError(msg);
+      onError(msg);
     } finally {
       setBusy(false);
     }
   };
-
-  const canClear = confirmInput.trim() === dsCode && dsCode.length > 0;
 
   return (
     <>
@@ -139,13 +171,13 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
       />
       <aside
         role="dialog"
-        aria-label="重新初始化或清除 HIS 编码"
+        aria-label="清空 HIS 编码"
         style={{
           position: "fixed",
           top: 0,
           right: 0,
           bottom: 0,
-          width: "min(560px, 95vw)",
+          width: "min(540px, 95vw)",
           background: "#FFFFFF",
           borderLeft: "1px solid #E2E8F0",
           boxShadow: "-12px 0 36px rgba(15, 23, 42, 0.16)",
@@ -166,11 +198,11 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
         >
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <RotateCcw size={16} color="#DC2626" />
-              <strong style={{ fontSize: 15, color: "#0F172A" }}>重新初始化 / 清除数据</strong>
+              <Trash2 size={16} color="#DC2626" />
+              <strong style={{ fontSize: 15, color: "#0F172A" }}>清空 HIS 编码</strong>
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>
-              仅作用于所选数据源的 HIS 编码库（<code>item_mapping</code>）。
+              独立于「拉取同步」：仅清理 <code>item_mapping</code>，清空后可随时按真实数据源重新拉取。
             </div>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="关闭">
@@ -197,46 +229,25 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
             <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 1 }} />
             <div>
               <strong>资产隔离保护：</strong>以下核心资产<strong>绝不会被删除或修改</strong>：
-              国家标准编码库、目录大类树、规则绑定关系、双轨编码桥。
+              国家标准编码库、目录大类树、规则绑定关系、双轨编码桥、科室字典。
             </div>
           </div>
 
-          {/* Mode Tabs */}
-          <div className="va-seg" style={{ display: "flex", width: "100%" }}>
-            <button
-              type="button"
-              className={`va-seg-btn ${mode === "reinit" ? "active" : ""}`}
-              style={{ flex: 1 }}
-              onClick={() => {
-                setMode("reinit");
-                setResult(null);
-              }}
-            >
-              先拉后清 · 重新初始化（推荐）
-            </button>
-            <button
-              type="button"
-              className={`va-seg-btn ${mode === "clear_only" ? "active" : ""}`}
-              style={{ flex: 1 }}
-              onClick={() => {
-                setMode("clear_only");
-                setResult(null);
-              }}
-            >
-              仅清空现有数据（清演示库）
-            </button>
-          </div>
-
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-            <span style={{ fontWeight: 600 }}>目标数据源 (source_ds_code)</span>
+            <span style={{ fontWeight: 600 }}>清空目标数据源</span>
             <select
               className="select"
               value={dsCode}
               onChange={(e) => {
                 setDsCode(e.target.value);
                 setConfirmInput("");
+                setResult(null);
+                setLocalError("");
               }}
             >
+              <option value={ALL_DS_CODE}>
+                全部数据源（全量清空本院 HIS 编码）— 共 {totalAll.toLocaleString()} 条（已贯通 {confirmedAll.toLocaleString()}）
+              </option>
               {dsEntries.map(([code, info]) => (
                 <option key={code} value={code}>
                   {info.name} ({code}) — 现有 {info.total.toLocaleString()} 条（已贯通 {info.confirmed.toLocaleString()}）
@@ -246,9 +257,9 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
           </label>
 
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-            <span style={{ fontWeight: 600 }}>范围大类（可选）</span>
+            <span style={{ fontWeight: 600 }}>限定大类（可选）</span>
             <select className="select" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
-              <option value="">该数据源全部大类</option>
+              <option value="">全部大类</option>
               {activeTypeOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -257,87 +268,77 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
             </select>
           </label>
 
-          {mode === "reinit" ? (
-            <>
-              <div
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#EFF6FF",
-                  border: "1px solid #BFDBFE",
-                  fontSize: 12,
-                  color: "#1E40AF",
-                  lineHeight: 1.55
-                }}
-              >
-                <strong>先拉后清铁律：</strong>系统会先完整拉取新数据并确认<strong>未触达上限（已拉全）</strong>，才会同事务清理旧数据并写入新数据；若中途失败或超限，原库 100% 不动。
-              </div>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+            <span style={{ fontWeight: 600 }}>清除范围</span>
+            <select
+              className="select"
+              value={clearScope}
+              onChange={(e) => setClearScope(e.target.value as typeof clearScope)}
+            >
+              <option value="all">全部记录（彻底清场，含已贯通）</option>
+              <option value="unconfirmed_only">仅清空未对码与待审，保留已贯通记录</option>
+            </select>
+          </label>
 
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>拉取保护上限</span>
-                <select
-                  className="select"
-                  value={limitMode}
-                  onChange={(e) => setLimitMode(e.target.value as typeof limitMode)}
+          <div
+            style={{
+              padding: "10px 12px",
+              borderRadius: 8,
+              background: "#FEF2F2",
+              border: "1px solid #FECACA",
+              fontSize: 12,
+              color: "#991B1B",
+              lineHeight: 1.6
+            }}
+          >
+            当前选定范围：<strong>{curLabel}</strong>，共{" "}
+            <strong className="tabular">{curTotal.toLocaleString()}</strong> 条编码，其中已贯通{" "}
+            <strong className="tabular">{curConfirmed.toLocaleString()}</strong> 条。清空操作不可撤销，请二次确认。
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontWeight: 600 }}>
+                请输入 <code style={{ color: "#DC2626", fontFamily: "monospace" }}>{expectedConfirm}</code> 以确认清空
+              </span>
+              {!isAll && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ fontSize: 11, padding: "2px 8px" }}
+                  onClick={() => setConfirmInput(expectedConfirm)}
                 >
-                  <option value="50000">50,000 条（默认）</option>
-                  <option value="100000">100,000 条（超大医院）</option>
-                  <option value="unlimited">不限全量（安全顶 20 万）</option>
-                </select>
-              </label>
+                  <Copy size={11} /> 点击填入编码
+                </button>
+              )}
+            </div>
+            <input
+              className="input"
+              value={confirmInput}
+              onChange={(e) => setConfirmInput(e.target.value)}
+              placeholder={`输入 ${expectedConfirm}`}
+              style={{ fontFamily: "monospace" }}
+            />
+          </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5 }}>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 7, cursor: "pointer" }}>
-                  <input type="checkbox" checked={preserveManual} onChange={(e) => setPreserveManual(e.target.checked)} />
-                  <span>继承保留原有已确认的人工对码结果（同大类同院内码自动回填）</span>
-                </label>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 7, cursor: "pointer" }}>
-                  <input type="checkbox" checked={autoConfirmL1} onChange={(e) => setAutoConfirmL1(e.target.checked)} />
-                  <span>新增项目 L1 精确命中自动确认贯通</span>
-                </label>
-              </div>
-            </>
-          ) : (
-            <>
-              <div
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#FEF2F2",
-                  border: "1px solid #FECACA",
-                  fontSize: 12,
-                  color: "#991B1B",
-                  lineHeight: 1.6
-                }}
-              >
-                当前数据源 <strong>{dsCode}</strong> 共有 <strong>{curSummary.total.toLocaleString()}</strong> 条编码，其中已贯通{" "}
-                <strong>{curSummary.confirmed.toLocaleString()}</strong> 条。清空操作不可撤销，请确认范围后输入数据源编码。
-              </div>
-
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>清除范围</span>
-                <select
-                  className="select"
-                  value={clearScope}
-                  onChange={(e) => setClearScope(e.target.value as typeof clearScope)}
-                >
-                  <option value="all">全部记录（适合清场 DEFAULT 演示库）</option>
-                  <option value="unconfirmed_only">仅清空未对码与待审，保留已贯通记录</option>
-                </select>
-              </label>
-
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>
-                  请输入目标数据源编码 <code style={{ color: "#DC2626" }}>{dsCode}</code> 以确认删除
-                </span>
-                <input
-                  className="input"
-                  value={confirmInput}
-                  onChange={(e) => setConfirmInput(e.target.value)}
-                  placeholder={`输入 ${dsCode}`}
-                />
-              </label>
-            </>
+          {localError && !result && (
+            <div
+              style={{
+                borderRadius: 10,
+                padding: 12,
+                border: "1px solid #FECACA",
+                background: "#FEF2F2",
+                color: "#991B1B",
+                fontSize: 12,
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                lineHeight: 1.55
+              }}
+            >
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{localError}</span>
+            </div>
           )}
 
           {result && (
@@ -345,11 +346,11 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
               style={{
                 borderRadius: 10,
                 padding: 12,
-                border: `1px solid ${result.aborted_reason === "truncated_exceeds_limit" ? "#FDE68A" : result.ok ? "#BBF7D0" : "#FECACA"}`,
-                background: result.aborted_reason === "truncated_exceeds_limit" ? "#FFFBEB" : result.ok ? "#F0FDF4" : "#FEF2F2",
+                border: `1px solid ${result.ok ? "#BBF7D0" : "#FECACA"}`,
+                background: result.ok ? "#F0FDF4" : "#FEF2F2",
                 display: "flex",
                 flexDirection: "column",
-                gap: 8,
+                gap: 6,
                 fontSize: 12
               }}
             >
@@ -357,32 +358,11 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
                 {result.ok ? (
                   <CheckCircle2 size={15} color="#059669" />
                 ) : (
-                  <AlertTriangle size={15} color={result.aborted_reason === "truncated_exceeds_limit" ? "#B45309" : "#DC2626"} />
+                  <AlertTriangle size={15} color="#DC2626" />
                 )}
-                <span>
-                  {result.ok
-                    ? result.mode === "reinit"
-                      ? "重新初始化完成"
-                      : "已清空目标数据"
-                    : "已安全中止（原库未作修改）"}
-                </span>
+                <span>{result.ok ? "已清空目标编码" : "清空失败"}</span>
               </div>
               <div>{result.detail}</div>
-              {result.aborted_reason === "truncated_exceeds_limit" && (
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={busy}
-                    onClick={() => {
-                      setLimitMode("unlimited");
-                      void executeReset(true);
-                    }}
-                  >
-                    切为「不限全量」重新执行
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -397,32 +377,29 @@ export const HisResetDrawer: React.FC<HisResetDrawerProps> = ({
             background: "#F8FAFC"
           }}
         >
-          <button type="button" className="btn btn-sm" onClick={onClose}>
-            关闭
-          </button>
-          {mode === "reinit" ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={busy || !syncStatus?.configured}
-              onClick={() => void executeReset()}
-            >
-              <RotateCcw size={13} /> {busy ? "拉取并初始化中..." : "先拉后清并重新初始化"}
+          {result?.ok ? (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+              <CheckCircle2 size={13} /> 完成并关闭
             </button>
           ) : (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{
-                background: canClear ? "#DC2626" : "#F1F5F9",
-                color: canClear ? "#FFFFFF" : "#94A3B8",
-                borderColor: canClear ? "#DC2626" : "#E2E8F0"
-              }}
-              disabled={busy || !canClear}
-              onClick={() => void executeReset()}
-            >
-              <Trash2 size={13} /> {busy ? "清空中..." : "确认清空目标数据"}
-            </button>
+            <>
+              <button type="button" className="btn btn-sm" onClick={onClose}>
+                关闭
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  background: canClear ? "#DC2626" : "#F1F5F9",
+                  color: canClear ? "#FFFFFF" : "#94A3B8",
+                  borderColor: canClear ? "#DC2626" : "#E2E8F0"
+                }}
+                disabled={busy || !canClear}
+                onClick={() => void executeClear()}
+              >
+                <Trash2 size={13} /> {busy ? "清空中..." : isAll ? "确认全量清空" : "确认清空该数据源"}
+              </button>
+            </>
           )}
         </div>
       </aside>

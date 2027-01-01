@@ -1,10 +1,12 @@
 import React, { useState } from "react";
-import { ArrowLeftRight, Download, History, Upload } from "lucide-react";
+import { ArrowLeftRight, Download, FileSpreadsheet, History, Upload, X } from "lucide-react";
 import { ExchangeHistoryTab } from "./ExchangeHistoryTab";
 import { ExportBuilderTab } from "./ExportBuilderTab";
 import { ImportWizardTab } from "./ImportWizardTab";
+import { TabularExchangeTab } from "./TabularExchangeTab";
+import "./dataExchange.css";
 
-type ExchangeSubTab = "export" | "import" | "history";
+type ExchangeSubTab = "export" | "import" | "tabular" | "history";
 
 export const DataExchangeView: React.FC = () => {
   const [subTab, setSubTab] = useState<ExchangeSubTab>("export");
@@ -17,61 +19,83 @@ export const DataExchangeView: React.FC = () => {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div
-        className="va-card"
-        style={{
-          padding: "12px 16px",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 10
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <ArrowLeftRight size={19} color="#0891B2" />
-          <div>
-            <div style={{ fontSize: 15.5, fontWeight: 800, color: "#0F172A" }}>数据资产交换中心</div>
-            <div style={{ fontSize: 12, color: "#64748B" }}>
-              规则 · 基础数据 · DRG · 慢病政策 · 加密签章（.vpkg.enc）· 医共体基线与乐观锁回滚
+    <div className="va-dx-shell">
+      <div className="va-dx-hero">
+        <div className="va-dx-hero-top">
+          <div className="va-dx-hero-brand">
+            <div className="va-dx-hero-icon" aria-hidden="true">
+              <ArrowLeftRight size={20} />
+            </div>
+            <div>
+              <div className="va-dx-hero-title-row">
+                <h2 className="va-dx-hero-title">数据资产交换中心</h2>
+                <span className="va-dx-hero-badge">跨院交付 · 备份迁移 · 一键撤回</span>
+              </div>
+              <p className="va-dx-hero-desc">
+                用于离线打包转移控费规则、标准目录、DRG 与政策文档；导入前会自动预览差异，出错也能安全撤回。
+              </p>
             </div>
           </div>
         </div>
-        <div style={{ display: "inline-flex", gap: 6, background: "#F8FAFC", padding: 4, borderRadius: 10, border: "1px solid #E2E8F0" }}>
-          <button type="button" className={`va-btn va-btn-sm ${subTab === "export" ? "va-btn-accent" : ""}`} onClick={() => setSubTab("export")}>
-            <Download size={13} /> 资产打包与表格导出
+
+        <div className="va-dx-tabs" role="tablist" aria-label="数据资产交换功能">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "export"}
+            className={`va-dx-tab ${subTab === "export" ? "active" : ""}`}
+            onClick={() => setSubTab("export")}
+          >
+            <Download size={14} />
+            打包导出
           </button>
-          <button type="button" className={`va-btn va-btn-sm ${subTab === "import" ? "va-btn-accent" : ""}`} onClick={() => setSubTab("import")}>
-            <Upload size={13} /> 三步安全导入向导
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "import"}
+            className={`va-dx-tab ${subTab === "import" ? "active" : ""}`}
+            onClick={() => setSubTab("import")}
+          >
+            <Upload size={14} />
+            安全导入
           </button>
-          <button type="button" className={`va-btn va-btn-sm ${subTab === "history" ? "va-btn-accent" : ""}`} onClick={() => setSubTab("history")}>
-            <History size={13} /> 台账 · 基线与回滚
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "tabular"}
+            className={`va-dx-tab ${subTab === "tabular" ? "active" : ""}`}
+            onClick={() => setSubTab("tabular")}
+          >
+            <FileSpreadsheet size={14} />
+            表格导出与批量改
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "history"}
+            className={`va-dx-tab ${subTab === "history" ? "active" : ""}`}
+            onClick={() => setSubTab("history")}
+          >
+            <History size={14} />
+            操作记录与撤回
           </button>
         </div>
       </div>
 
       {toast && (
-        <div
-          className="va-card"
-          style={{
-            padding: "8px 14px",
-            fontSize: 12.5,
-            background: isErr ? "#FEF2F2" : "#ECFDF5",
-            borderColor: isErr ? "#FECACA" : "#A7F3D0",
-            color: isErr ? "#DC2626" : "#065F46",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center"
-          }}
-        >
+        <div className={`va-dx-toast ${isErr ? "is-err" : ""}`} role="status">
           <span>{toast}</span>
-          <button type="button" onClick={() => setToast("")} style={{ border: 0, background: "transparent", cursor: "pointer", color: "inherit" }}>✕</button>
+          <button type="button" className="va-dx-toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
+            <X size={14} />
+          </button>
         </div>
       )}
 
       {subTab === "export" && <ExportBuilderTab onToast={notify} />}
-      {subTab === "import" && <ImportWizardTab onToast={notify} />}
+      {subTab === "import" && (
+        <ImportWizardTab onToast={notify} onGoHistory={() => setSubTab("history")} />
+      )}
+      {subTab === "tabular" && <TabularExchangeTab onToast={notify} />}
       {subTab === "history" && <ExchangeHistoryTab onToast={notify} />}
     </div>
   );

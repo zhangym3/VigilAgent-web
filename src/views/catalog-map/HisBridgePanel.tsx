@@ -3,6 +3,7 @@ import { copyToClipboard } from "../../lib/clipboard";
 import {
   Activity,
   AlertTriangle,
+  BookMarked,
   Check,
   ChevronDown,
   ChevronRight,
@@ -60,6 +61,8 @@ interface DatasetListResp {
     all_total: number;
     enabled_count: number;
     disabled_count: number;
+    code_table_count?: number;
+    non_code_table_count?: number;
     domains: Record<string, number>;
     modes: Record<string, number>;
   };
@@ -67,8 +70,9 @@ interface DatasetListResp {
 
 export const HisBridgePanel: React.FC<{
   externalSubTab?: "datasets" | "contracts" | "datasources" | "macros";
+  onNavigateSubTab?: (tab: "datasets" | "contracts" | "datasources") => void;
   onOpenSettings?: (subMode: "patrol" | "emr" | "overview") => void;
-}> = ({ externalSubTab, onOpenSettings }) => {
+}> = ({ externalSubTab, onNavigateSubTab, onOpenSettings }) => {
   const [subTab, setSubTab] = useState<"datasets" | "contracts" | "datasources" | "macros">(
     externalSubTab || "datasets"
   );
@@ -97,6 +101,7 @@ export const HisBridgePanel: React.FC<{
   const [modeFilter, setModeFilter] = useState("");
   const [scopeFilter, setScopeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [codeTableFilter, setCodeTableFilter] = useState<"all" | "yes" | "no">("all");
   const [kw, setKw] = useState("");
   const [collapseChildren, setCollapseChildren] = useState(true);
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
@@ -222,13 +227,15 @@ export const HisBridgePanel: React.FC<{
     if (modeFilter) params.set("intake_mode", modeFilter);
     if (scopeFilter) params.set("visit_scope", scopeFilter);
     if (statusFilter !== "all") params.set("status", statusFilter);
+    if (codeTableFilter === "yes") params.set("is_code_table", "true");
+    else if (codeTableFilter === "no") params.set("is_code_table", "false");
     if (kw.trim()) params.set("keyword", kw.trim());
 
     const res = await apiFetch<DatasetListResp>(`/api/v1/his-bridge/datasets?${params.toString()}`);
     setDatasets(Array.isArray(res.items) ? res.items : []);
     setLedgerTotal(res.total || 0);
     if (res.facets) setFacets(res.facets);
-  }, [page, pageSize, selectedCategory, includeSubcats, dsFilter, modeFilter, scopeFilter, statusFilter, kw]);
+  }, [page, pageSize, selectedCategory, includeSubcats, dsFilter, modeFilter, scopeFilter, statusFilter, codeTableFilter, kw]);
 
   const refreshAll = useCallback(async () => {
     setErr("");
@@ -250,7 +257,7 @@ export const HisBridgePanel: React.FC<{
   // Reset to page 1 on filter changes
   useEffect(() => {
     setPage(1);
-  }, [selectedCategory, includeSubcats, dsFilter, modeFilter, scopeFilter, statusFilter, kw, pageSize]);
+  }, [selectedCategory, includeSubcats, dsFilter, modeFilter, scopeFilter, statusFilter, codeTableFilter, kw, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(ledgerTotal / pageSize));
   const domainMap = useMemo(() => {
@@ -270,6 +277,26 @@ export const HisBridgePanel: React.FC<{
     for (const s of datasources) m.set(s.ds_code, s);
     return m;
   }, [datasources]);
+
+  const contractMap = useMemo(() => {
+    const m = new Map<string, ContractItemResp>();
+    for (const c of contracts) m.set(c.contract_code, c);
+    return m;
+  }, [contracts]);
+
+  const hasActiveFilters = Boolean(
+    kw.trim() || dsFilter || modeFilter || scopeFilter || statusFilter !== "all" || codeTableFilter !== "all" || selectedCategory
+  );
+
+  const resetDatasetFilters = () => {
+    setKw("");
+    setDsFilter("");
+    setModeFilter("");
+    setScopeFilter("");
+    setStatusFilter("all");
+    setCodeTableFilter("all");
+    setSelectedCategory("");
+  };
 
   const formatSourceLabel = (code: string) =>
     code === "LOCAL_VIGIL" ? "平台本库 (vigilagent)" : (sourceMap.get(code)?.ds_name || code);
@@ -746,13 +773,53 @@ export const HisBridgePanel: React.FC<{
           gap: 10
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          {subTab === "datasets" && (
+            <div style={{ paddingRight: 8, borderRight: "1px solid var(--border)" }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F172A", lineHeight: 1.2 }}>声明式数据集</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 1 }}>定义供规则与指标复用的只读取数口径</div>
+            </div>
+          )}
           <span className={`va-pill ${openCircuitsCount > 0 ? "va-pill-red" : "va-pill-emerald"}`}>
             数据源 {enabledSourcesCount}/{datasources.length}
           </span>
+          <button
+            type="button"
+            className={`va-pill va-pill-sky ${modeFilter === "table_mapping" ? "ds-pill-active" : ""}`}
+            style={{ cursor: "pointer", border: modeFilter === "table_mapping" ? "1px solid #0284c7" : undefined }}
+            title="点击筛选标准契约数据集"
+            onClick={() => {
+              setSubTab("datasets");
+              setModeFilter((prev) => (prev === "table_mapping" ? "" : "table_mapping"));
+            }}
+          >
+            标准契约 {contractModeCount}
+          </button>
+          <button
+            type="button"
+            className={`va-pill va-pill-amber ${modeFilter === "legacy_macro" ? "ds-pill-active" : ""}`}
+            style={{ cursor: "pointer", border: modeFilter === "legacy_macro" ? "1px solid #d97706" : undefined }}
+            title="点击筛选自定义宏 SQL 数据集"
+            onClick={() => {
+              setSubTab("datasets");
+              setModeFilter((prev) => (prev === "legacy_macro" ? "" : "legacy_macro"));
+            }}
+          >
+            宏 SQL {legacyMacroCount}
+          </button>
+          <button
+            type="button"
+            className={`va-pill va-pill-indigo ${codeTableFilter === "yes" ? "ds-pill-active" : ""}`}
+            style={{ cursor: "pointer", border: codeTableFilter === "yes" ? "1px solid #4f46e5" : undefined }}
+            title="点击筛选码表数据集"
+            onClick={() => {
+              setSubTab("datasets");
+              setCodeTableFilter((prev) => (prev === "yes" ? "all" : "yes"));
+            }}
+          >
+            码表 {facets?.code_table_count ?? 0}
+          </button>
           <span className="va-pill va-pill-slate">分类 {categoryTree?.total ?? 0}</span>
-          <span className="va-pill va-pill-amber">宏模式 {legacyMacroCount}</span>
-          <span className="va-pill va-pill-sky">契约模式 {contractModeCount}</span>
           <span className="va-pill va-pill-slate">启用 {facets?.enabled_count ?? 0}/{allTotal}</span>
         </div>
 
@@ -760,6 +827,7 @@ export const HisBridgePanel: React.FC<{
           <button
             type="button"
             className={`va-btn va-btn-sm ${subTab === "macros" ? "va-btn-accent" : ""}`}
+            title="管理兼容旧版 SQL 使用的 &&宏&& 变量字典"
             onClick={() => setSubTab(subTab === "macros" ? "datasets" : "macros")}
           >
             <Wand2 size={12} /> 宏变量字典 ({macros.length})
@@ -823,65 +891,110 @@ export const HisBridgePanel: React.FC<{
 
             {/* Right High-Density Paginated Ledger */}
             <div className="hub-ledger-wrap">
-              {/* Filter Toolbar */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center", flex: 1 }}>
-                  <input
-                    className="input"
-                    style={{ width: 250, fontSize: 12.5, padding: "6px 10px" }}
-                    value={kw}
-                    onChange={(e) => setKw(e.target.value)}
-                    placeholder="搜索名称 / 编码 / 指标码(如ADosedDay) / SQL..."
-                  />
-                  <select
-                    className="select"
-                    style={{ width: 150, fontSize: 12.5, padding: "6px 8px" }}
-                    value={dsFilter}
-                    onChange={(e) => setDsFilter(e.target.value)}
-                  >
-                    <option value="">全部数据源</option>
-                    <option value="LOCAL_VIGIL">平台本库 (vigilagent)</option>
-                    {datasources.map((d) => (
-                      <option key={d.ds_code} value={d.ds_code}>
-                        {d.ds_name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="select"
-                    style={{ width: 126, fontSize: 12.5, padding: "6px 8px" }}
-                    value={modeFilter}
-                    onChange={(e) => setModeFilter(e.target.value)}
-                  >
-                    <option value="">全部模式</option>
-                    <option value="legacy_macro">宏模式</option>
-                    <option value="table_mapping">契约模式</option>
-                  </select>
-                  <select
-                    className="select"
-                    style={{ width: 108, fontSize: 12.5, padding: "6px 8px" }}
-                    value={scopeFilter}
-                    onChange={(e) => setScopeFilter(e.target.value)}
-                  >
-                    <option value="">全部范围</option>
-                    <option value="20">住院</option>
-                    <option value="10">门诊</option>
-                    <option value="30">预出院</option>
-                    <option value="ALL">全院</option>
-                  </select>
-                  <select
-                    className="select"
-                    style={{ width: 102, fontSize: 12.5, padding: "6px 8px" }}
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as "all" | "enabled" | "disabled")}
-                  >
-                    <option value="all">全部状态</option>
-                    <option value="enabled">仅启用</option>
-                    <option value="disabled">仅停用</option>
-                  </select>
+              {/* 2-Tier Filter Toolbar */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flex: 1, minWidth: 260 }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 220, maxWidth: 340, fontSize: 12.5, padding: "6px 10px" }}
+                      value={kw}
+                      onChange={(e) => setKw(e.target.value)}
+                      placeholder="搜索名称 / 编码 / 指标码(如ADosedDay) / SQL..."
+                    />
+                    <div className="ds-seg-group" aria-label="按取数模式筛选">
+                      {[
+                        { value: "", label: "全部" },
+                        { value: "table_mapping", label: "标准契约" },
+                        { value: "legacy_macro", label: "宏 SQL" }
+                      ].map((opt) => (
+                        <button
+                          key={opt.value || "all"}
+                          type="button"
+                          className={`ds-seg-btn ${modeFilter === opt.value ? "active" : ""}`}
+                          onClick={() => setModeFilter(opt.value)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={openNewDataset}>
+                    <Plus size={13} /> 新建数据集
+                  </button>
                 </div>
 
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
+                    <select
+                      className="select"
+                      style={{ width: 158, fontSize: 12, padding: "4px 8px" }}
+                      value={dsFilter}
+                      onChange={(e) => setDsFilter(e.target.value)}
+                    >
+                      <option value="">全部数据源</option>
+                      <option value="LOCAL_VIGIL">平台本库 (vigilagent)</option>
+                      {datasources.map((d) => (
+                        <option key={d.ds_code} value={d.ds_code}>
+                          {d.ds_name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="select"
+                      style={{ width: 108, fontSize: 12, padding: "4px 8px" }}
+                      value={scopeFilter}
+                      onChange={(e) => setScopeFilter(e.target.value)}
+                    >
+                      <option value="">全部范围</option>
+                      <option value="20">住院</option>
+                      <option value="10">门诊</option>
+                      <option value="30">预出院</option>
+                      <option value="ALL">全院</option>
+                    </select>
+                    <select
+                      className="select"
+                      style={{ width: 100, fontSize: 12, padding: "4px 8px" }}
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value as "all" | "enabled" | "disabled")}
+                    >
+                      <option value="all">全部状态</option>
+                      <option value="enabled">仅启用</option>
+                      <option value="disabled">仅停用</option>
+                    </select>
+                    <div className="ds-seg-group" role="group" aria-label="按是否是码表筛选">
+                      {(
+                        [
+                          { value: "all", label: "全部" },
+                          { value: "yes", label: "仅码表" },
+                          { value: "no", label: "非码表" }
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`ds-seg-btn ${
+                            codeTableFilter === opt.value
+                              ? opt.value === "yes"
+                                ? "active-indigo"
+                                : "active"
+                              : ""
+                          }`}
+                          style={{ padding: "3px 9px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                          onClick={() => setCodeTableFilter(opt.value)}
+                        >
+                          {opt.value === "yes" && <BookMarked size={11} />}
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {hasActiveFilters && (
+                      <button type="button" className="btn btn-sm" style={{ padding: "4px 9px", fontSize: 11.5 }} onClick={resetDatasetFilters}>
+                        <RotateCcw size={11} /> 重置筛选
+                      </button>
+                    )}
+                  </div>
+
                   <label style={{ fontSize: 12, color: "var(--text-sub)", display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
                     <input
                       type="checkbox"
@@ -890,9 +1003,6 @@ export const HisBridgePanel: React.FC<{
                     />
                     折叠子查询
                   </label>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={openNewDataset}>
-                    <Plus size={13} /> 新建数据集
-                  </button>
                 </div>
               </div>
 
@@ -904,12 +1014,11 @@ export const HisBridgePanel: React.FC<{
                       <th style={{ width: 32 }}>
                         <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} />
                       </th>
-                      <th>数据集名称</th>
-                      <th>所属分类 / 契约</th>
-                      <th>数据源</th>
-                      <th>接入方式</th>
-                      <th>范围 / 状态</th>
-                      <th style={{ width: 175 }}>操作</th>
+                      <th>数据集</th>
+                      <th>业务分类与域</th>
+                      <th>取数口径与来源</th>
+                      <th>范围与状态</th>
+                      <th style={{ width: 196 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -919,12 +1028,14 @@ export const HisBridgePanel: React.FC<{
                       const catName = item.category_code ? categoryNameMap.get(item.category_code) || item.category_code : "未归类";
                       const normMode = normalizeDatasetMode(item.intake_mode);
                       const modeMeta = MODE_BADGE_META[normMode] || MODE_BADGE_META.legacy_macro;
+                      const contractCode = item.contract_code || item.field_mapping?.contract_code || "";
+                      const contractMeta = contractCode ? contractMap.get(contractCode) : null;
                       const children = childrenByParent[item.dataset_code] || [];
                       const isExpanded = Boolean(expandedParents[item.dataset_code]);
 
                       return (
                         <React.Fragment key={item.dataset_code}>
-                          <tr className={isSel ? "selected-row" : ""}>
+                          <tr className={[isSel ? "selected-row" : "", item.is_code_table ? "code-table-row" : ""].filter(Boolean).join(" ")}>
                             <td>
                               <input
                                 type="checkbox"
@@ -934,6 +1045,11 @@ export const HisBridgePanel: React.FC<{
                             </td>
                             <td>
                               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                {item.is_code_table && (
+                                  <span className="ds-code-table-badge" title="码表 / 字典类数据集">
+                                    <BookMarked size={10} /> 码表
+                                  </span>
+                                )}
                                 <strong
                                   title={item.dataset_code}
                                   style={{ cursor: "pointer", color: "var(--text-main)" }}
@@ -946,74 +1062,99 @@ export const HisBridgePanel: React.FC<{
                                     <Lock size={11} />
                                   </span>
                                 )}
+                                {item.local_bound && (
+                                  <span
+                                    className="pill pill-blue"
+                                    style={{ fontSize: 10 }}
+                                    title="总院基线升级时不覆盖本院数据源、SQL 与字段映射"
+                                  >
+                                    本院锁定
+                                  </span>
+                                )}
                                 {item.query_role !== "primary" && (
                                   <span className="pill pill-gray" style={{ fontSize: 10.5 }}>
                                     {QUERY_ROLE_LABELS[item.query_role] || item.query_role}
                                   </span>
                                 )}
                               </div>
-                              {(item.field_mapping?.legacy_code || (children.length > 0 && collapseChildren)) && (
-                                <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2, display: "flex", gap: 6, alignItems: "center" }}>
-                                  {item.field_mapping?.legacy_code && <span>映射码 {item.field_mapping.legacy_code}</span>}
-                                  {children.length > 0 && collapseChildren && (
-                                    <button
-                                      type="button"
-                                      style={{
-                                        border: 0,
-                                        background: "#eff6ff",
-                                        color: "#2563eb",
-                                        borderRadius: 5,
-                                        padding: "1px 6px",
-                                        fontSize: 10.5,
-                                        cursor: "pointer",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: 2
-                                      }}
-                                      onClick={() =>
-                                        setExpandedParents((prev) => ({
-                                          ...prev,
-                                          [item.dataset_code]: !prev[item.dataset_code]
-                                        }))
-                                      }
-                                    >
-                                      {isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-                                      ↳ {children.length} 个子查询
-                                    </button>
-                                  )}
-                                </div>
-                              )}
+                              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                                <code style={{ fontSize: 10.5, color: "#64748b" }}>{item.dataset_code}</code>
+                                {item.field_mapping?.legacy_code && <span>映射码 {item.field_mapping.legacy_code}</span>}
+                                {children.length > 0 && collapseChildren && (
+                                  <button
+                                    type="button"
+                                    style={{
+                                      border: 0,
+                                      background: "#eff6ff",
+                                      color: "#2563eb",
+                                      borderRadius: 5,
+                                      padding: "1px 6px",
+                                      fontSize: 10.5,
+                                      cursor: "pointer",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 2
+                                    }}
+                                    onClick={() =>
+                                      setExpandedParents((prev) => ({
+                                        ...prev,
+                                        [item.dataset_code]: !prev[item.dataset_code]
+                                      }))
+                                    }
+                                  >
+                                    {isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                                    ↳ {children.length} 个子查询
+                                  </button>
+                                )}
+                              </div>
                             </td>
                             <td>
-                              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
                                 <strong style={{ fontSize: 12, fontWeight: 600 }}>{catName}</strong>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-muted)" }}>
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    fontSize: 11,
+                                    color: "#475569",
+                                    background: "#f1f5f9",
+                                    padding: "1px 7px",
+                                    borderRadius: 999
+                                  }}
+                                >
                                   <span className="hub-domain-dot" style={{ background: domMeta?.color || "#64748b", width: 6, height: 6 }} />
                                   {domMeta?.short_name || domMeta?.name || item.domain}
                                 </span>
                               </div>
                             </td>
                             <td>
-                              <div style={{ fontSize: 12 }}>{formatSourceLabel(item.ds_code)}</div>
-                              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{formatSourceType(item.ds_code)}</div>
-                            </td>
-                            <td>
                               <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
-                                <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                                <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
                                   <span className={`pill ${modeMeta.cls}`} style={{ fontSize: 11 }}>
                                     {modeMeta.label}
                                   </span>
-                                  {item.has_macro_config && item.has_contract_config && (
-                                    <span className="pill pill-blue" style={{ fontSize: 10 }} title="同时保留宏模板与契约配置，可随时无损切换">
-                                      双模式
+                                  {normMode === "table_mapping" && contractCode && (
+                                    <span style={{ fontSize: 12, fontWeight: 600, color: "#0f172a" }} title={contractCode}>
+                                      {contractMeta?.name || contractCode}
+                                    </span>
+                                  )}
+                                  {normMode === "table_mapping" && contractMeta && !contractMeta.configured && (
+                                    <span className="pill pill-amber" style={{ fontSize: 10 }}>
+                                      契约未配表
                                     </span>
                                   )}
                                 </div>
-                                {normMode === "table_mapping" && (item.contract_code || item.field_mapping?.contract_code) && (
-                                  <code style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
-                                    {item.contract_code || item.field_mapping?.contract_code}
-                                  </code>
-                                )}
+                                <div style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 11, color: "var(--text-muted)", flexWrap: "wrap" }}>
+                                  <span>
+                                    {formatSourceLabel(item.ds_code)} ({formatSourceType(item.ds_code)})
+                                  </span>
+                                  {item.has_macro_config && item.has_contract_config && (
+                                    <span className="pill pill-blue" style={{ fontSize: 10 }} title="同时保留宏模板与契约配置，可随时无损切换">
+                                      双模式备份
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </td>
                             <td>
@@ -1039,10 +1180,10 @@ export const HisBridgePanel: React.FC<{
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  title="打开抽屉并运行只读校验"
+                                  title="打开抽屉并跳至第 3 步运行只读校验"
                                   onClick={() => openEditDataset(item, true)}
                                 >
-                                  <Play size={11} />
+                                  <Play size={11} /> 试跑
                                 </button>
                                 <button
                                   type="button"
@@ -1068,7 +1209,11 @@ export const HisBridgePanel: React.FC<{
                           {/* Expanded subqueries */}
                           {isExpanded &&
                             children.map((ch) => (
-                              <tr key={ch.dataset_code} style={{ background: "#f8fafc" }}>
+                              <tr
+                                key={ch.dataset_code}
+                                className={ch.is_code_table ? "code-table-row" : undefined}
+                                style={ch.is_code_table ? undefined : { background: "#f8fafc" }}
+                              >
                                 <td>
                                   <input
                                     type="checkbox"
@@ -1078,21 +1223,40 @@ export const HisBridgePanel: React.FC<{
                                 </td>
                                 <td style={{ paddingLeft: 24 }}>
                                   <span style={{ color: "var(--text-muted)", marginRight: 5 }}>↳</span>
+                                  {ch.is_code_table && (
+                                    <span
+                                      className="ds-code-table-badge"
+                                      style={{ marginRight: 6 }}
+                                      title="码表 / 字典类数据集"
+                                    >
+                                      <BookMarked size={10} /> 码表
+                                    </span>
+                                  )}
                                   <strong style={{ cursor: "pointer" }} onClick={() => openEditDataset(ch, false)}>
                                     {ch.dataset_name}
                                   </strong>
+                                  {ch.local_bound && (
+                                    <span
+                                      className="pill pill-blue"
+                                      style={{ marginLeft: 6, fontSize: 10 }}
+                                      title="总院基线升级时不覆盖本院数据源、SQL 与字段映射"
+                                    >
+                                      本院锁定
+                                    </span>
+                                  )}
                                   <span className="pill pill-gray" style={{ marginLeft: 6, fontSize: 10 }}>
                                     {QUERY_ROLE_LABELS[ch.query_role] || ch.query_role}
                                   </span>
                                 </td>
                                 <td style={{ fontSize: 11.5, color: "var(--text-muted)" }}>跟随主集</td>
-                                <td style={{ fontSize: 11.5 }}>{formatSourceLabel(ch.ds_code)}</td>
-                                <td>
+                                <td style={{ fontSize: 11.5 }}>
                                   <span
                                     className={`pill ${(MODE_BADGE_META[normalizeDatasetMode(ch.intake_mode)] || MODE_BADGE_META.legacy_macro).cls}`}
+                                    style={{ marginRight: 6 }}
                                   >
                                     {(MODE_BADGE_META[normalizeDatasetMode(ch.intake_mode)] || MODE_BADGE_META.legacy_macro).label}
                                   </span>
+                                  <span style={{ color: "var(--text-muted)" }}>{formatSourceLabel(ch.ds_code)}</span>
                                 </td>
                                 <td>
                                   <span className={`pill ${ch.is_enabled ? "pill-green" : "pill-gray"}`}>
@@ -1111,8 +1275,17 @@ export const HisBridgePanel: React.FC<{
                     })}
                     {visibleRows.length === 0 && (
                       <tr>
-                        <td colSpan={7} style={{ textAlign: "center", color: "var(--text-muted)", padding: 36 }}>
-                          当前筛选条件下暂无数据集，可切换业务域/分类或点击右上角「新建数据集」
+                        <td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: 36 }}>
+                          {hasActiveFilters ? (
+                            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
+                              <span>当前筛选条件下没有匹配的数据集</span>
+                              <button type="button" className="btn btn-sm" onClick={resetDatasetFilters}>
+                                <RotateCcw size={12} /> 重置全部筛选
+                              </button>
+                            </div>
+                          ) : (
+                            "暂无声明式数据集，可点击右上角「新建数据集」开始配置"
+                          )}
                         </td>
                       </tr>
                     )}
@@ -1220,6 +1393,7 @@ export const HisBridgePanel: React.FC<{
           datasources={datasources}
           features={features}
           domains={hubSchema?.domains || []}
+          stdItemCatalog={hubSchema?.std_item_catalog || []}
           onNotify={notify}
           onDatasetsChanged={async () => {
             await loadDatasetsPage();
@@ -1664,6 +1838,11 @@ export const HisBridgePanel: React.FC<{
           });
         }}
         onFeedback={notify}
+        onOpenContracts={() => {
+          setDrawerOpen(false);
+          if (onNavigateSubTab) onNavigateSubTab("contracts");
+          else setSubTab("contracts");
+        }}
       />
 
       {/* Batch Move Category Modal */}

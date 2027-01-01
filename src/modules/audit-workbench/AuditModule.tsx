@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { PaginationBar } from "../../components/PaginationBar";
 import { apiFetch } from "../../lib/api";
 import { formatLocalDate, formatLocalDateTime } from "../../lib/datetime";
+import { useModules } from "../../shell/ModuleContext";
 import { NavTarget } from "../../shell/moduleRegistry";
 import { ApprovalPolicyTab } from "../../views/audit-workbench/ApprovalPolicyTab";
 import { AuditWorkbench } from "../../views/audit-workbench/AuditWorkbench";
@@ -51,6 +52,7 @@ export const AuditModule: React.FC<{
   nav: NavTarget;
   onNavigate: (target: NavTarget) => void;
 }> = ({ subTab, nav, onNavigate }) => {
+  const { isDelegatedSpoke } = useModules();
   const [ledgerTab, setLedgerTab] = useState<"approvals" | "events" | "writeoffs">("approvals");
   const [approvals, setApprovals] = useState<ApprovalRow[]>([]);
   const [approvalStatusFilter, setApprovalStatusFilter] = useState<"all" | "approved" | "revoked">("all");
@@ -150,6 +152,19 @@ export const AuditModule: React.FC<{
 
   if (subTab === "patrol") {
     return <PatrolCenterTab />;
+  }
+
+  if (subTab === "settings" && isDelegatedSpoke) {
+    return (
+      <div className="card" style={{ padding: 36, textAlign: "center", maxWidth: 480, margin: "32px auto" }}>
+        <div style={{ fontSize: 16, fontWeight: 800, color: "#0F172A", marginBottom: 6 }}>
+          审签策略已由牵头总院代管
+        </div>
+        <div style={{ fontSize: 13, color: "#64748B", lineHeight: 1.6 }}>
+          当前分院处于代管模式，审核策略、审批流配置与预出院字典由牵头总院统一维护，本地仅保留审签工作台与申诉处置。
+        </div>
+      </div>
+    );
   }
 
   if (subTab === "pre_upload") {
@@ -428,7 +443,11 @@ export const AuditModule: React.FC<{
       initialQueueFilter={nav.queueFilter}
       initialSceneMode={nav.scene === "pre_order" ? "pre_order" : "workbench"}
       onOpenWiki={(pageId) => onNavigate({ tab: "wiki", subTab: "pages", entityId: pageId })}
-      onOpenRule={(ruleId) => onNavigate({ tab: "rules", subTab: "editor", entityId: ruleId })}
+      onOpenRule={
+        isDelegatedSpoke
+          ? undefined
+          : (ruleId) => onNavigate({ tab: "rules", subTab: "editor", entityId: ruleId })
+      }
       onOpenModuleHub={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
       onOpenApprovalCategory={(category) => {
         if (category === "fixed_appr" || category === "repeat_hospitalization" || category === "special_item_quota") {

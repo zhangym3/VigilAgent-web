@@ -11,6 +11,7 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  X,
 } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { PaginationBar } from "../../components/PaginationBar";
@@ -74,9 +75,11 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
 }) => {
   const [sevFilter, setSevFilter] = useState("all");
   const [mappingState, setMappingState] = useState("all");
-  const [kw, setKw] = useState("");
+  const [kwDraft, setKwDraft] = useState("");
+  const [appliedKw, setAppliedKw] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 12;
+  const reqSeqRef = useRef(0);
 
   const [data, setData] = useState<RuleUnmappedResponse>({
     total: 0,
@@ -98,13 +101,16 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
   const [rulesExpanded, setRulesExpanded] = useState(false);
 
   // Right-pane manual HIS search & 1-click actions
-  const [hisQuery, setHisQuery] = useState("");
+  const [hisQueryDraft, setHisQueryDraft] = useState("");
+  const [appliedHisQuery, setAppliedHisQuery] = useState("");
+  const [hisSearchNonce, setHisSearchNonce] = useState(0);
   const [hisHits, setHisHits] = useState<CatalogMappingItem[]>([]);
   const [hisLoading, setHisLoading] = useState(false);
   const [bindingKey, setBindingKey] = useState("");
   const actionLockRef = useRef(false);
 
   const loadList = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const qs = new URLSearchParams({
@@ -115,11 +121,12 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
       if (catType) qs.set("catalog_type", catType);
       if (sevFilter && sevFilter !== "all") qs.set("severity", sevFilter);
       if (mappingState && mappingState !== "all") qs.set("mapping_state", mappingState);
-      if (kw.trim()) qs.set("keyword", kw.trim());
+      if (appliedKw.trim()) qs.set("keyword", appliedKw.trim());
 
       const res = await apiFetch<RuleUnmappedResponse>(
         `/api/v1/catalog/rule-unmapped-items?${qs.toString()}`
       );
+      if (seq !== reqSeqRef.current) return;
       setData(res);
       onSummaryChange({
         totalUnmapped: res.total_unmapped || 0,
@@ -127,11 +134,48 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
       });
       setActiveIdx((i) => Math.min(i, Math.max(0, (res.items?.length || 1) - 1)));
     } catch (e) {
+      if (seq !== reqSeqRef.current) return;
       onError(e instanceof Error ? e.message : "加载规则未对码项目失败");
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
-  }, [selectedDsCode, catType, sevFilter, mappingState, kw, page, pageSize, onSummaryChange, onError]);
+  }, [selectedDsCode, catType, sevFilter, mappingState, appliedKw, page, pageSize, onSummaryChange, onError]);
+
+  const applySearch = () => {
+    const next = kwDraft.trim();
+    if (next === appliedKw && page === 1) {
+      void loadList();
+      return;
+    }
+    setAppliedKw(next);
+    setPage(1);
+    setActiveIdx(0);
+  };
+
+  const clearSearch = () => {
+    setKwDraft("");
+    setAppliedKw("");
+    setPage(1);
+    setActiveIdx(0);
+  };
+
+  const applyHisSearch = () => {
+    const next = hisQueryDraft.trim();
+    setAppliedHisQuery(next);
+    if (!next) {
+      setHisHits([]);
+      setHisLoading(false);
+      return;
+    }
+    setHisSearchNonce((n) => n + 1);
+  };
+
+  const clearHisSearch = () => {
+    setHisQueryDraft("");
+    setAppliedHisQuery("");
+    setHisHits([]);
+    setHisLoading(false);
+  };
 
   useEffect(() => {
     void loadList();
@@ -150,8 +194,10 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
   useEffect(() => {
     setRulesExpanded(false);
     setSelectedCandIdx(0);
-    setHisQuery("");
+    setHisQueryDraft("");
+    setAppliedHisQuery("");
     setHisHits([]);
+    setHisLoading(false);
     if (!selected) {
       setSmartCandidates([]);
       setSmartAiUsed(false);
@@ -190,38 +236,38 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
     };
   }, [selectedKey, selectedDsCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Debounced search of existing HIS items for 1-click bind
+  // Manual search of existing HIS items for 1-click bind (triggered only by Enter or 查询 button)
   useEffect(() => {
-    const q = hisQuery.trim();
+    const q = appliedHisQuery.trim();
     if (!selected || !q) {
       setHisHits([]);
+      setHisLoading(false);
       return;
     }
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setHisLoading(true);
-      const qs = new URLSearchParams({
-        status: "all",
-        limit: "8",
-        keyword: q,
+    setHisLoading(true);
+    const qs = new URLSearchParams({
+      status: "all",
+      limit: "8",
+      keyword: q,
+      include_facets: "false",
+      include_rule_counts: "false",
+    });
+    if (selectedDsCode) qs.set("source_ds_code", selectedDsCode);
+    void apiFetch<{ items: CatalogMappingItem[] }>(`/api/v1/catalog/mappings?${qs.toString()}`)
+      .then((res) => {
+        if (!cancelled) setHisHits(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setHisHits([]);
+      })
+      .finally(() => {
+        if (!cancelled) setHisLoading(false);
       });
-      if (selectedDsCode) qs.set("source_ds_code", selectedDsCode);
-      void apiFetch<{ items: CatalogMappingItem[] }>(`/api/v1/catalog/mappings?${qs.toString()}`)
-        .then((res) => {
-          if (!cancelled) setHisHits(res.items || []);
-        })
-        .catch(() => {
-          if (!cancelled) setHisHits([]);
-        })
-        .finally(() => {
-          if (!cancelled) setHisLoading(false);
-        });
-    }, 220);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [selected, selectedKey, hisQuery, selectedDsCode]);
+  }, [selectedKey, selectedDsCode, appliedHisQuery, hisSearchNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleBindHisItem = async (
     hisItem: {
@@ -343,7 +389,7 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
       if (catType) qs.set("catalog_type", catType);
       if (sevFilter && sevFilter !== "all") qs.set("severity", sevFilter);
       if (mappingState && mappingState !== "all") qs.set("mapping_state", mappingState);
-      if (kw.trim()) qs.set("keyword", kw.trim());
+      if (appliedKw.trim()) qs.set("keyword", appliedKw.trim());
 
       const res = await apiFetch<RuleUnmappedResponse>(
         `/api/v1/catalog/rule-unmapped-items?${qs.toString()}`
@@ -502,17 +548,40 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
             </select>
           </div>
 
-          <input
-            className="input"
-            style={{ width: 196, fontSize: 12, padding: "4px 9px", borderRadius: 8, background: "#FFFFFF" }}
-            value={kw}
-            onChange={(e) => {
-              setKw(e.target.value);
-              setPage(1);
-              setActiveIdx(0);
-            }}
-            placeholder="搜编码 / 项目名 / 规则名..."
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <input
+              className="input"
+              style={{ width: 190, fontSize: 12, padding: "4px 9px", borderRadius: 8, background: "#FFFFFF" }}
+              value={kwDraft}
+              onChange={(e) => setKwDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  applySearch();
+                }
+              }}
+              placeholder="编码/名称/规则名，回车查询"
+            />
+            <button
+              type="button"
+              className="va-btn va-btn-sm"
+              style={{ height: 28, padding: "0 9px", fontSize: 12 }}
+              onClick={applySearch}
+            >
+              <Search size={12} /> 查询
+            </button>
+            {(kwDraft || appliedKw) && (
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                style={{ height: 28, padding: "0 6px" }}
+                title="清空查询条件"
+                onClick={clearSearch}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Table */}
@@ -1047,22 +1116,49 @@ export const RuleUnmappedPanel: React.FC<RuleUnmappedPanelProps> = ({
                 )}
               </div>
 
-              <div style={{ position: "relative" }}>
-                <Search
-                  size={13}
-                  color="#94A3B8"
-                  style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)" }}
-                />
-                <input
-                  className="input"
-                  style={{ width: "100%", paddingLeft: 30, fontSize: 12, borderRadius: 8 }}
-                  value={hisQuery}
-                  onChange={(e) => setHisQuery(e.target.value)}
-                  placeholder="手动输入院内编码或关键字（如 局部浸润 / 5509）..."
-                />
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <div style={{ position: "relative", flex: 1 }}>
+                  <Search
+                    size={13}
+                    color="#94A3B8"
+                    style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)" }}
+                  />
+                  <input
+                    className="input"
+                    style={{ width: "100%", paddingLeft: 30, fontSize: 12, borderRadius: 8 }}
+                    value={hisQueryDraft}
+                    onChange={(e) => setHisQueryDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        applyHisSearch();
+                      }
+                    }}
+                    placeholder="手动输入院内编码或关键字（如 局部浸润 / 5509），回车查询"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="va-btn va-btn-sm"
+                  style={{ height: 30, padding: "0 10px", fontSize: 12 }}
+                  onClick={applyHisSearch}
+                >
+                  <Search size={12} /> 查询
+                </button>
+                {(hisQueryDraft || appliedHisQuery) && (
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm"
+                    style={{ height: 30, padding: "0 7px" }}
+                    title="清空查询条件"
+                    onClick={clearHisSearch}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
               </div>
 
-              {hisQuery.trim() !== "" && (
+              {appliedHisQuery.trim() !== "" && (
                 hisLoading ? (
                   <div style={{ padding: 12, textAlign: "center", color: "#64748B", fontSize: 12 }}>
                     正在检索院内 HIS 项目...

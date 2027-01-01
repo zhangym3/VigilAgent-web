@@ -31,6 +31,7 @@ interface AstTreeCanvasProps {
   jsonText: string;
   traceRoot?: TraceNode;
   busyNl: boolean;
+  readOnly?: boolean;
   onAstChange: (next: AstPayload) => void;
   onActionConfigChange: (next: RuleActionConfig) => void;
   onViewModeChange: (mode: "visual" | "json") => void;
@@ -79,6 +80,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
   jsonText,
   traceRoot,
   busyNl,
+  readOnly = false,
   onAstChange,
   onActionConfigChange,
   onViewModeChange,
@@ -709,6 +711,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
           <div className="rs-mode-switch">
             <button
               type="button"
+              disabled={readOnly}
               className={`rs-mode-btn ${triggerOn === "false" ? "active-amber" : ""}`}
               title="准入型：满足放行（不满足拦截）"
               onClick={() => onAstChange({ ...astPayload, trigger_on: "false" })}
@@ -717,6 +720,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
             </button>
             <button
               type="button"
+              disabled={readOnly}
               className={`rs-mode-btn ${triggerOn !== "false" ? "active-red" : ""}`}
               title="禁止型：命中即拦截"
               onClick={() => onAstChange({ ...astPayload, trigger_on: "true" })}
@@ -726,22 +730,26 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
           </div>
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setAiBarOpen((v) => !v)}
-            style={
-              aiBarOpen
-                ? { background: "#f5f3ff", borderColor: "#c4b5fd", color: "#6d28d9", fontWeight: 700 }
-                : undefined
-            }
-            title="展开/收起 AI 自然语言生成积木"
-          >
-            <Sparkles size={13} /> AI 生成
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => openTermPicker(null)}>
-            <BookOpen size={13} /> 插入复用词条
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setAiBarOpen((v) => !v)}
+                style={
+                  aiBarOpen
+                    ? { background: "#f5f3ff", borderColor: "#c4b5fd", color: "#6d28d9", fontWeight: 700 }
+                    : undefined
+                }
+                title="展开/收起 AI 自然语言生成积木"
+              >
+                <Sparkles size={13} /> AI 生成
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => openTermPicker(null)}>
+                <BookOpen size={13} /> 插入复用词条
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -753,7 +761,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
       </div>
 
       {/* On-demand AI Prompt Bar (hidden by default) */}
-      {aiBarOpen && (
+      {!readOnly && aiBarOpen && (
         <div className="rs-ai-bar">
           <Sparkles size={15} style={{ color: "#7c3aed", flexShrink: 0 }} />
           <input
@@ -794,10 +802,15 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
           <textarea
             className="textarea"
             rows={14}
+            readOnly={readOnly}
             value={jsonText}
             onChange={(e) => onJsonTextChange(e.target.value)}
             style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12.5, background: "#fff", minHeight: 260 }}
           />
+        ) : readOnly ? (
+          <div style={{ pointerEvents: "none", opacity: 0.96 }}>
+            {renderNode(rootNode, [], 0)}
+          </div>
         ) : (
           renderNode(rootNode, [], 0)
         )}
@@ -810,6 +823,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
         </span>
         <input
           className="input"
+          readOnly={readOnly}
           value={String(actionConfig?.memo || "")}
           onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), memo: e.target.value })}
           placeholder="向医生说明违规原因及处理建议（留空默认显示规则名称）..."
@@ -866,6 +880,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                 <textarea
                   className="textarea"
                   rows={4}
+                  readOnly={readOnly}
                   value={String(actionConfig?.memo || "")}
                   onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), memo: e.target.value })}
                   placeholder="向医生清晰说明违规原因及处理建议（留空则默认显示规则名称）..."
@@ -875,6 +890,7 @@ export const AstTreeCanvas: React.FC<AstTreeCanvasProps> = ({
                 </div>
                 <input
                   className="input"
+                  readOnly={readOnly}
                   value={String(actionConfig?.ok_msg || "")}
                   onChange={(e) => onActionConfigChange({ ...(actionConfig || {}), ok_msg: e.target.value })}
                   placeholder="可选：合规通过时的说明提示语..."

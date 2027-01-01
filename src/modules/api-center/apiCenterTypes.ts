@@ -275,6 +275,66 @@ export interface MultiSourceLogsResp {
   summary?: Record<string, unknown>;
 }
 
+export interface RuleChainEvidenceItem {
+  node_type: string;
+  field: string;
+  field_cn: string;
+  term_name: string;
+  label: string;
+  source: string;
+  detail_raw: string;
+  detail_cn: string;
+  pattern: string;
+}
+
+export interface RuleChainFinding {
+  finding_id: number;
+  rule_id: number | null;
+  rule_code: string;
+  rule_name: string;
+  rule_track: string;
+  rule_track_cn: string;
+  severity: string;
+  severity_cn: string;
+  item_code: string;
+  item_name: string;
+  violation_amount: string;
+  deduct_amount: string;
+  rule_memo_cn: string;
+  insur_memo: string;
+  trace_summary_cn: string;
+  exemption_note_cn: string;
+  evidence_items: RuleChainEvidenceItem[];
+  is_written_off: boolean;
+  handle_method: string;
+  disposition_cn: string;
+  handled_at: string | null;
+  handled_by: string;
+  eval_trace: Record<string, unknown>;
+}
+
+export interface RuleChainAuditRun {
+  id: number;
+  encounter_id: number | null;
+  visit_no: string;
+  scene: string;
+  scene_cn: string;
+  decision: string;
+  decision_cn: string;
+  rule_hit_count: number;
+  block_count: number;
+  warn_count: number;
+  latency_ms: number;
+  legacy_run_id: string;
+  created_at: string | null;
+}
+
+export interface RuleChainBundle {
+  matched_by: "audit_run_id" | "response_busi_no" | "encounter_time_window" | "direct_run" | string;
+  audit_run: RuleChainAuditRun;
+  findings: RuleChainFinding[];
+}
+
 export interface ApiLogRow {
   id: number;
   created_at: string | null;
@@ -296,12 +356,17 @@ export interface ApiLogRow {
   latency_ms: number;
   is_slow: boolean;
   error_message: string;
+  audit_run_id?: number | null;
+  audit_scene?: string;
+  audit_decision?: string;
+  rule_hit_count?: number | null;
 }
 
 export interface ApiLogDetail extends ApiLogRow {
   query?: string;
   request_summary?: string;
   response_summary?: string;
+  rule_chain?: RuleChainBundle | null;
   linked?: {
     audit_runs: Array<{ id: number; scene: string; decision: string; rule_hit_count: number; latency_ms: number; created_at: string | null }>;
     insur_txns: Array<{ id: number; txn_code: string; status: string; total_amount: string; created_at: string | null }>;

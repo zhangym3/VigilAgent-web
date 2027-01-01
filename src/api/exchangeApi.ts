@@ -1,4 +1,4 @@
-import { ApiError, apiDownload, apiFetch, getAccessToken, getActiveOrgId, getHostContext } from "../lib/api";
+import { ApiError, apiDownload, apiFetch, getAccessToken, getActiveOrgId, getHostContext, resolveDelegatedApiPath } from "../lib/api";
 
 export type SingleRulePreset = "rule_only" | "rule_with_deps" | "rule_full_closure";
 export type ExchangePreset = "rule_only" | "standard_delivery" | "full_portable_pack" | "same_org_migration";
@@ -464,10 +464,16 @@ export async function postDownload(
   body: unknown,
   fallbackFilename: string
 ): Promise<DownloadExportRes> {
-  const res = await fetch(path, {
+  const resolved = resolveDelegatedApiPath(path);
+  const rawHeaders = buildAuthHeaders(true);
+  if (resolved.delegatedNode) {
+    rawHeaders["X-Expected-Delegated-Node"] = resolved.delegatedNode;
+  }
+  const res = await fetch(resolved.url, {
     method: "POST",
-    headers: buildAuthHeaders(true),
-    body: JSON.stringify(body)
+    headers: rawHeaders,
+    body: JSON.stringify(body),
+    signal: resolved.signal
   });
   if (!res.ok) {
     const txt = await res.text();

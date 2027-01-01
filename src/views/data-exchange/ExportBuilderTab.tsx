@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Download, FileSpreadsheet, Lock, Upload } from "lucide-react";
+import {
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  Download,
+  HardDriveDownload,
+  Lock,
+  ShieldCheck,
+  SlidersHorizontal
+} from "lucide-react";
 import {
   BundleType,
   DEFAULT_STANDARD_DELIVERY_OPTIONS,
@@ -7,56 +17,95 @@ import {
   ExchangeAttachOptions,
   ExchangeModuleInfo,
   ExchangePreset,
-  TabularRuleImportRes,
-  downloadTabularExport,
   exportBundle,
-  fetchExchangeModules,
-  importRuleLedgerTabular
+  fetchExchangeModules
 } from "../../api/exchangeApi";
 import { AttachOptionsSelector } from "../../components/exchange/AttachOptionsSelector";
+import { labelModule } from "./exchangeLabels";
 
-const TABULAR_TARGETS: Array<{ code: string; label: string }> = [
-  { code: "rule_ledger", label: "规则台账（3 Sheet：台账/绑定/词条）" },
-  { code: "std_drug", label: "国家药品目录 (std_drug)" },
-  { code: "std_herb", label: "中药饮片目录 (std_herb)" },
-  { code: "std_material", label: "医用耗材目录 (std_material)" },
-  { code: "std_charge", label: "诊疗服务项目 (std_charge)" },
-  { code: "std_disease", label: "ICD-10 疾病诊断" },
-  { code: "std_operation", label: "ICD-9 手术操作" },
-  { code: "std_category", label: "标准分类树" },
-  { code: "his", label: "HIS 院内对码台账" },
-  { code: "rule_group", label: "12 类控费专项分组" },
-  { code: "drg_rate", label: "DRG 费率权重" },
-  { code: "no_insur_item", label: "不上传编码清单" },
-  { code: "chronic_policy", label: "慢特病政策（脱敏不含患者）" }
+type SceneId = "share_hospital" | "backup_migrate" | "rules_only" | "catalog_only";
+
+interface SceneCardDef {
+  id: SceneId;
+  title: string;
+  badge?: string;
+  desc: string;
+  bundleType: BundleType;
+  distMode: DistributionMode;
+  includeHospital: boolean;
+  icon: React.ReactNode;
+}
+
+const SCENE_CARDS: SceneCardDef[] = [
+  {
+    id: "share_hospital",
+    title: "发给其他医院 / 成员分院",
+    badge: "推荐",
+    desc: "打包全套标准目录、指标与规则，自动剔除本院私有规则和院内 HIS 对码。",
+    bundleType: "full_suite",
+    distMode: "cross_org",
+    includeHospital: false,
+    icon: <Building2 size={16} />
+  },
+  {
+    id: "backup_migrate",
+    title: "本院完整备份 / 测试迁生产",
+    desc: "保留本院自定义规则与差异设置；展开高级选项后可连同院内 HIS 对码一并备份。",
+    bundleType: "full_suite",
+    distMode: "same_org",
+    includeHospital: true,
+    icon: <HardDriveDownload size={16} />
+  },
+  {
+    id: "rules_only",
+    title: "只打包规则与专项分组",
+    desc: "不包含几十万条国家目录，体积小巧，适合快速同步或更新控费规则。",
+    bundleType: "rule_bundle",
+    distMode: "cross_org",
+    includeHospital: false,
+    icon: <ShieldCheck size={16} />
+  },
+  {
+    id: "catalog_only",
+    title: "只打包基础目录与政策",
+    desc: "仅包含国家/省标准目录、分类树、DRG 权重及脱敏后的慢特病政策。",
+    bundleType: "catalog_bundle",
+    distMode: "cross_org",
+    includeHospital: false,
+    icon: <Database size={16} />
+  }
 ];
+
+function toIsoFromLocalInput(val: string): string | null {
+  if (!val.trim()) return null;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
 
 export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean) => void }> = ({ onToast }) => {
   const [modules, setModules] = useState<ExchangeModuleInfo[]>([]);
+  const [sceneId, setSceneId] = useState<SceneId>("share_hospital");
   const [bundleType, setBundleType] = useState<BundleType>("full_suite");
   const [distMode, setDistMode] = useState<DistributionMode>("cross_org");
   const [exportMode, setExportMode] = useState<"full" | "incremental">("full");
-  const [sinceIso, setSinceIso] = useState("");
+  const [sinceLocal, setSinceLocal] = useState("");
+  const [releaseTag, setReleaseTag] = useState("");
+  const [encrypt, setEncrypt] = useState(false);
+  const [passphrase, setPassphrase] = useState("");
+
+  // Advanced options (collapsed by default)
+  const [advOpen, setAdvOpen] = useState(false);
   const [incMapping, setIncMapping] = useState(false);
-  const [showDrAdv, setShowDrAdv] = useState(false);
-  const [showAttachExt, setShowAttachExt] = useState(false);
-  const [extPreset, setExtPreset] = useState<ExchangePreset>("standard_delivery");
-  const [extAttach, setExtAttach] = useState<ExchangeAttachOptions>({ ...DEFAULT_STANDARD_DELIVERY_OPTIONS });
   const [incOverride, setIncOverride] = useState(false);
   const [selectedTiers, setSelectedTiers] = useState<string[]>(["national", "province", "city"]);
   const [includeHospitalTier, setIncludeHospitalTier] = useState(false);
   const [exportRegionPacks, setExportRegionPacks] = useState("");
-  const [encrypt, setEncrypt] = useState(false);
-  const [passphrase, setPassphrase] = useState("");
-  const [releaseTag, setReleaseTag] = useState("");
+  const [showAttachExt, setShowAttachExt] = useState(false);
+  const [extPreset, setExtPreset] = useState<ExchangePreset>("standard_delivery");
+  const [extAttach, setExtAttach] = useState<ExchangeAttachOptions>({ ...DEFAULT_STANDARD_DELIVERY_OPTIONS });
 
-  // Tabular export & whitelist rule ledger import
-  const [tabTarget, setTabTarget] = useState("rule_ledger");
-  const [tabFmt, setTabFmt] = useState<"xlsx" | "csv">("xlsx");
-  const [tabKw, setTabKw] = useState("");
-  const [ledgerFile, setLedgerFile] = useState<File | null>(null);
-  const [ledgerRes, setLedgerRes] = useState<TabularRuleImportRes | null>(null);
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     void fetchExchangeModules()
@@ -64,17 +113,36 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
       .catch(() => setModules([]));
   }, []);
 
+  const applyScene = (scene: SceneCardDef) => {
+    setSceneId(scene.id);
+    setBundleType(scene.bundleType);
+    setDistMode(scene.distMode);
+    setIncludeHospitalTier(scene.includeHospital);
+    setSelectedTiers(
+      scene.includeHospital
+        ? ["national", "province", "city", "hospital"]
+        : ["national", "province", "city"]
+    );
+    if (scene.distMode === "cross_org") {
+      setIncMapping(false);
+    }
+  };
+
   const handleBundleExport = async () => {
     if (encrypt && !passphrase.trim()) {
-      onToast("加密导出 (.vpkg.enc) 必须填写口令", true);
+      onToast("已开启密码保护，请先填写加密口令", true);
       return;
     }
-    setBusy("bundle");
+    if (exportMode === "incremental" && !toIsoFromLocalInput(sinceLocal)) {
+      onToast("请选择「仅导出某时间后的改动」的起始时间", true);
+      return;
+    }
+    setBusy(true);
     try {
       const res = await exportBundle({
         bundle_type: bundleType,
         export_mode: exportMode,
-        since: exportMode === "incremental" && sinceIso ? sinceIso : null,
+        since: exportMode === "incremental" ? toIsoFromLocalInput(sinceLocal) : null,
         distribution_mode: distMode,
         format: encrypt ? "vpkg_enc" : "vpkg",
         encrypt_passphrase: encrypt ? passphrase.trim() : null,
@@ -83,123 +151,202 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
         include_org_overrides: incOverride,
         rule_tiers: selectedTiers.length > 0 ? selectedTiers : null,
         region_packs: exportRegionPacks.trim()
-          ? exportRegionPacks.split(/[,，\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean)
+          ? exportRegionPacks
+              .split(/[,，\s]+/)
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean)
           : null,
         include_hospital_tier: includeHospitalTier,
         exchange_preset: showAttachExt ? extPreset : null,
         attach_options: showAttachExt ? extAttach : null
       });
-      onToast(`已导出 ${res.filename}（任务 ${res.jobCode}）`);
+      onToast(`打包成功：已下载 ${res.filename}（任务号 ${res.jobCode}）`);
       if (res.warningMessages.length > 0) {
         onToast(res.warningMessages.join("；"), true);
       }
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "导出失败", true);
+      onToast(e instanceof Error ? e.message : "打包导出失败", true);
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   };
 
-  const handleTabularExport = async () => {
-    setBusy("tabular");
-    try {
-      await downloadTabularExport(tabTarget, tabFmt, tabKw);
-      onToast(`已导出 ${tabTarget}.${tabFmt}`);
-    } catch (e) {
-      onToast(e instanceof Error ? e.message : "表格导出失败", true);
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const handleLedgerImport = async (dryRun: boolean) => {
-    if (!ledgerFile) return;
-    setBusy(dryRun ? "ledger-dry" : "ledger-commit");
-    try {
-      const res = await importRuleLedgerTabular(ledgerFile, dryRun);
-      setLedgerRes(res);
-      onToast(dryRun ? `规则台账预检完成：拟更新 ${res.updated_count} 条` : `规则台账回导完成：已更新 ${res.updated_count} 条`);
-    } catch (e) {
-      onToast(e instanceof Error ? e.message : "回导失败", true);
-    } finally {
-      setBusy("");
-    }
-  };
+  const activeScene = SCENE_CARDS.find((s) => s.id === sceneId) || SCENE_CARDS[0];
+  const tierSummary = selectedTiers
+    .map((t) => ({ national: "国家", province: "省份", city: "地市", hospital: "本院" }[t] || t))
+    .join(" / ");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {/* Module stats strip */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10 }}>
-        {modules.map((m) => (
-          <div key={m.code} className="va-card" style={{ padding: "10px 12px" }}>
-            <div style={{ fontSize: 11, color: "#64748B", fontWeight: 600 }}>{m.layer} · {m.label}</div>
-            <div className="tabular" style={{ fontSize: 19, fontWeight: 800, color: "#0F172A", marginTop: 2 }}>{m.count.toLocaleString()}</div>
+      {/* Current data overview KPI strip */}
+      {modules.length > 0 && (
+        <div className="va-dx-kpi-strip" aria-label="当前本院资产概览">
+          {modules.map((m) => (
+            <div key={m.code} className="va-dx-kpi-tile" title={m.code}>
+              <span className="va-dx-kpi-label">{labelModule(m.code)}</span>
+              <span className="va-dx-kpi-value">{m.count.toLocaleString()}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Step 1: Choose Scenario */}
+      <div className="va-dx-card">
+        <div>
+          <div className="va-dx-step-title">
+            <span className="va-dx-step-num">1</span>
+            <span>选择导出用途</span>
           </div>
-        ))}
+          <div className="va-dx-subtext" style={{ marginTop: 3 }}>
+            不用记复杂参数，点选下方最符合你需求的场景，系统会自动帮你配好默认选项。
+          </div>
+        </div>
+
+        <div className="va-dx-scene-grid">
+          {SCENE_CARDS.map((card) => {
+            const active = sceneId === card.id;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                className={`va-dx-scene-card ${active ? "active" : ""}`}
+                onClick={() => applyScene(card)}
+              >
+                <div className="va-dx-scene-top">
+                  <span className="va-dx-scene-icon">{card.icon}</span>
+                  {card.badge && <span className="va-dx-badge va-dx-badge-cyan">{card.badge}</span>}
+                </div>
+                <div className="va-dx-scene-title">{card.title}</div>
+                <div className="va-dx-scene-desc">{card.desc}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 14, alignItems: "start" }}>
-        {/* Left: .vpkg / .vpkg.enc builder */}
-        <div className="va-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 11 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Download size={16} color="#0891B2" />
-            <strong style={{ fontSize: 14.5 }}>标准化资产包导出（.vpkg.zip / .vpkg.enc）</strong>
-          </div>
+      {/* Step 2: Common Settings */}
+      <div className="va-dx-card">
+        <div className="va-dx-step-title">
+          <span className="va-dx-step-num">2</span>
+          <span>常用设置</span>
+        </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <div>
-              <div style={{ fontSize: 11.5, color: "#64748B", marginBottom: 4 }}>包范围 preset</div>
-              <select className="select" value={bundleType} onChange={(e) => setBundleType(e.target.value as BundleType)} style={{ width: "100%", fontSize: 12.5 }}>
-                <option value="full_suite">全量套件（L0 基础 + L1 构件 + L2 规则）</option>
-                <option value="rule_bundle">规则资产包（词条/分组/策略/规则/绑定）</option>
-                <option value="catalog_bundle">基础数据包（分类/三目/除外/DRG/慢病政策）</option>
-              </select>
-            </div>
-            <div>
-              <div style={{ fontSize: 11.5, color: "#64748B", marginBottom: 4 }}>分发模式</div>
-              <select className="select" value={distMode} onChange={(e) => setDistMode(e.target.value as DistributionMode)} style={{ width: "100%", fontSize: 12.5 }}>
-                <option value="cross_org">跨院分发（自动剔除敏感配置）</option>
-                <option value="same_org">同构备份 / 灾备迁移</option>
-              </select>
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <div>
-              <div style={{ fontSize: 11.5, color: "#64748B", marginBottom: 4 }}>导出方式</div>
-              <select className="select" value={exportMode} onChange={(e) => setExportMode(e.target.value as "full" | "incremental")} style={{ width: "100%", fontSize: 12.5 }}>
-                <option value="full">全量导出</option>
-                <option value="incremental">增量导出（按 updated_at）</option>
-              </select>
-            </div>
+        <div className="va-dx-two-col">
+          <label className="va-dx-field">
+            <span className="va-dx-field-label">版本备注名称（方便日后识别）</span>
             <input
-              className="input"
+              className="va-dx-input"
               value={releaseTag}
               onChange={(e) => setReleaseTag(e.target.value)}
-              placeholder="版本标签（如 2026.12-r1）"
-              style={{ alignSelf: "end", fontSize: 12.5 }}
+              placeholder="例如：2027年1月标准规则包"
             />
+          </label>
+
+          <div className="va-dx-field">
+            <span className="va-dx-field-label">导出数据范围</span>
+            <div className="va-dx-seg" role="group" aria-label="导出数据范围">
+              <button
+                type="button"
+                className={`va-dx-seg-btn ${exportMode === "full" ? "active" : ""}`}
+                onClick={() => setExportMode("full")}
+              >
+                全部打包
+              </button>
+              <button
+                type="button"
+                className={`va-dx-seg-btn ${exportMode === "incremental" ? "active" : ""}`}
+                onClick={() => setExportMode("incremental")}
+              >
+                仅导出某时间后的改动
+              </button>
+            </div>
           </div>
+        </div>
 
-          {exportMode === "incremental" && (
+        {exportMode === "incremental" && (
+          <label className="va-dx-field" style={{ maxWidth: 320 }}>
+            <span className="va-dx-field-label">起始时间（仅导出此时间之后新增或修改的记录）</span>
             <input
-              className="input"
-              value={sinceIso}
-              onChange={(e) => setSinceIso(e.target.value)}
-              placeholder="起始时间 ISO（如 2026-12-01T00:00:00Z）"
-              style={{ fontSize: 12 }}
+              type="datetime-local"
+              className="va-dx-input"
+              value={sinceLocal}
+              onChange={(e) => setSinceLocal(e.target.value)}
             />
-          )}
+          </label>
+        )}
 
-          <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span style={{ fontWeight: 600, color: "#334155" }}>导出规则层级：</span>
-              {([
-                ["national", "国家"],
-                ["province", "省份"],
-                ["city", "地市"]
-              ] as const).map(([tk, tl]) => (
-                <label key={tk} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <label className={`va-dx-toggle-card ${encrypt ? "active" : ""}`}>
+          <input
+            type="checkbox"
+            checked={encrypt}
+            onChange={(e) => setEncrypt(e.target.checked)}
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+              <Lock size={14} color={encrypt ? "#b45309" : "#64748b"} />
+              给安装包设置打开密码（推荐用于外发文件）
+            </div>
+            <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+              开启后生成加密文件 <code>.vpkg.enc</code>，接收方导入时需输入同一密码才能解包。
+            </div>
+            {encrypt && (
+              <input
+                type="password"
+                className="va-dx-input"
+                style={{ marginTop: 8, maxWidth: 340 }}
+                value={passphrase}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setPassphrase(e.target.value)}
+                placeholder="请输入加密口令（请妥善保管）"
+              />
+            )}
+          </div>
+        </label>
+
+        {distMode === "cross_org" ? (
+          <div className="va-dx-callout info">
+            <ShieldCheck size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              <strong>已自动安全脱敏：</strong>发给其他医院时，系统会自动剔除本院 HIS 对码与敏感连接信息，接收方导入不会污染对方院内数据。
+            </span>
+          </div>
+        ) : (
+          <div className="va-dx-callout warn">
+            <HardDriveDownload size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              <strong>同院备份模式：</strong>仅建议用于本院灾备恢复或测试环境迁移至生产环境，请勿直接发给外部医院。
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Step 3: Collapsible Advanced Options */}
+      <div className="va-dx-adv-box">
+        <button
+          type="button"
+          className="va-dx-adv-toggle"
+          onClick={() => setAdvOpen((v) => !v)}
+          aria-expanded={advOpen}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <SlidersHorizontal size={15} color="#0891b2" />
+            <span>高级选项（默认已配好，实施/运维按需展开）</span>
+          </span>
+          {advOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        </button>
+
+        {advOpen && (
+          <div className="va-dx-adv-body">
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", fontSize: 12.5 }}>
+              <span style={{ fontWeight: 600, color: "#334155" }}>包含的规则层级：</span>
+              {(
+                [
+                  ["national", "国家级"],
+                  ["province", "省级"],
+                  ["city", "地市级"]
+                ] as const
+              ).map(([tk, tl]) => (
+                <label key={tk} style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
                   <input
                     type="checkbox"
                     checked={selectedTiers.includes(tk)}
@@ -212,7 +359,7 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
                   {tl}
                 </label>
               ))}
-              <label style={{ display: "flex", alignItems: "center", gap: 4, color: "#6D28D9", fontWeight: 600 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#6d28d9", fontWeight: 600, cursor: "pointer" }}>
                 <input
                   type="checkbox"
                   checked={includeHospitalTier}
@@ -224,47 +371,51 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
                     );
                   }}
                 />
-                含本院层（默认剥离）
+                含本院自定义层
               </label>
             </div>
-            <input
-              className="input"
-              value={exportRegionPacks}
-              onChange={(e) => setExportRegionPacks(e.target.value)}
-              placeholder="限定地区包编码（逗号分隔，留空导出全部已选层级，如 JL_PROVINCE_2026）"
-              style={{ fontSize: 11.5 }}
-            />
-            {distMode === "cross_org" ? (
-              <div style={{ fontSize: 11.5, color: "#991B1B", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "5px 8px" }}>
-                跨院分发自动跳过院内对码（<code>item_mapping</code>），对码请前往「贯标与目录中心」独立维护。
-              </div>
-            ) : (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowDrAdv((v) => !v)}
-                  style={{ border: 0, background: "transparent", padding: 0, fontSize: 11.5, fontWeight: 600, color: "#B45309", cursor: "pointer" }}
-                >
-                  {showDrAdv ? "▾" : "▸"} 同构灾备高级选项（含院内对码备份）
-                </button>
-                {showDrAdv && (
-                  <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 5 }}>
-                    <input type="checkbox" checked={incMapping} onChange={(e) => setIncMapping(e.target.checked)} />
-                    包含院内 HIS 对码台账（item_mapping，仅限同构灾备恢复）
-                  </label>
-                )}
-              </div>
+
+            <label className="va-dx-field">
+              <span className="va-dx-field-label">限定地区规则包编码（可选，多个用逗号隔开）</span>
+              <input
+                className="va-dx-input"
+                value={exportRegionPacks}
+                onChange={(e) => setExportRegionPacks(e.target.value)}
+                placeholder="留空则导出全部已选层级；示例：JL_PROVINCE_2026"
+              />
+            </label>
+
+            {distMode === "same_org" && (
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={incMapping}
+                  onChange={(e) => setIncMapping(e.target.checked)}
+                />
+                同时备份本院 HIS 对码台账（<code>item_mapping</code>，仅限同院灾备恢复）
+              </label>
             )}
+
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={incOverride}
+                onChange={(e) => setIncOverride(e.target.checked)}
+              />
+              包含分院差异覆写记录（<code>org_rule_override</code>）
+            </label>
+
             <div>
               <button
                 type="button"
+                className="va-dx-btn va-dx-btn-sm"
                 onClick={() => setShowAttachExt((v) => !v)}
-                style={{ border: 0, background: "transparent", padding: 0, fontSize: 11.5, fontWeight: 600, color: "#4338CA", cursor: "pointer" }}
               >
-                {showAttachExt ? "▾" : "▸"} 可插拔底层支撑附加选项（13 项 · 6+7 渐进配置）
+                {showAttachExt ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                精细勾选附属支撑项（13 项，默认按标准交付包）
               </button>
               {showAttachExt && (
-                <div style={{ marginTop: 6 }}>
+                <div style={{ marginTop: 10 }}>
                   <AttachOptionsSelector
                     preset={extPreset}
                     onPresetChange={setExtPreset}
@@ -275,86 +426,27 @@ export const ExportBuilderTab: React.FC<{ onToast: (msg: string, isErr?: boolean
                 </div>
               )}
             </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={incOverride} onChange={(e) => setIncOverride(e.target.checked)} />
-              包含分院差异覆写（org_rule_override）
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
-              <Lock size={12} color="#D97706" /> 启用 AES-256-GCM 加密封装（输出 .vpkg.enc）
-            </label>
-            {encrypt && (
-              <input
-                type="password"
-                className="input"
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-                placeholder="输入加密口令（导入时需输入同一口令解密）"
-                style={{ fontSize: 12 }}
-              />
-            )}
           </div>
+        )}
+      </div>
 
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <button type="button" className="va-btn va-btn-accent" onClick={() => void handleBundleExport()} disabled={busy === "bundle"}>
-              <Download size={14} /> {busy === "bundle" ? "正在打包..." : encrypt ? "加密导出 .vpkg.enc" : "打包下载 .vpkg.zip"}
-            </button>
-          </div>
+      {/* Action Bar */}
+      <div className="va-dx-action-bar">
+        <div className="va-dx-summary-line">
+          即将打包：<strong>{activeScene.title}</strong> ·{" "}
+          {exportMode === "full" ? "全量" : "增量"} · 规则层级（{tierSummary || "未选"}）·{" "}
+          {encrypt ? "加密文件 (.vpkg.enc)" : "标准文件 (.vpkg.zip)"}
+          {releaseTag.trim() ? ` · 标签「${releaseTag.trim()}」` : ""}
         </div>
-
-        {/* Right: Tabular export & whitelist rule ledger import */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div className="va-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <FileSpreadsheet size={16} color="#059669" />
-              <strong style={{ fontSize: 14.5 }}>业务表格对称导出（防公式注入 & 文本防丢零）</strong>
-            </div>
-            <select className="select" value={tabTarget} onChange={(e) => setTabTarget(e.target.value)} style={{ width: "100%", fontSize: 12.5 }}>
-              {TABULAR_TARGETS.map((t) => (
-                <option key={t.code} value={t.code}>{t.label}</option>
-              ))}
-            </select>
-            <div style={{ display: "flex", gap: 8 }}>
-              <select className="select" value={tabFmt} onChange={(e) => setTabFmt(e.target.value as "xlsx" | "csv")} style={{ width: 110, fontSize: 12.5 }}>
-                <option value="xlsx">.xlsx</option>
-                <option value="csv">.csv (UTF-8)</option>
-              </select>
-              <input className="input" value={tabKw} onChange={(e) => setTabKw(e.target.value)} placeholder="关键词筛选（可选）" style={{ flex: 1, fontSize: 12.5 }} />
-              <button type="button" className="va-btn va-btn-soft" onClick={() => void handleTabularExport()} disabled={busy === "tabular"}>
-                <Download size={13} /> 导出
-              </button>
-            </div>
-          </div>
-
-          <div className="va-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Upload size={16} color="#4F46E5" />
-              <strong style={{ fontSize: 14 }}>规则台账 Excel 白名单回导</strong>
-            </div>
-            <div style={{ fontSize: 11.5, color: "#64748B" }}>
-              仅允许批量修改严重度、状态、生效期、适用范围等运维列，自动忽略 `ast_payload` 防止破坏逻辑。
-            </div>
-            <input type="file" accept=".xlsx,.csv" onChange={(e) => { setLedgerFile(e.target.files?.[0] || null); setLedgerRes(null); }} />
-            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-              <button type="button" className="va-btn va-btn-sm" disabled={!ledgerFile || busy === "ledger-dry"} onClick={() => void handleLedgerImport(true)}>
-                预检预览
-              </button>
-              <button type="button" className="va-btn va-btn-sm va-btn-accent" disabled={!ledgerFile || busy === "ledger-commit"} onClick={() => void handleLedgerImport(false)}>
-                确认批量更新
-              </button>
-            </div>
-            {ledgerRes && (
-              <div style={{ fontSize: 12, padding: 8, borderRadius: 8, background: "#F8FAFC", border: "1px solid #E2E8F0" }}>
-                拟/已更新 <strong>{ledgerRes.updated_count}</strong> 条，未找到 {ledgerRes.not_found.length} 条。
-                {ledgerRes.warnings.map((w, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 4, color: "#B45309", marginTop: 4 }}>
-                    <AlertTriangle size={12} /> {w}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <button
+          type="button"
+          className="va-dx-btn va-dx-btn-primary"
+          disabled={busy}
+          onClick={() => void handleBundleExport()}
+        >
+          <Download size={15} />
+          {busy ? "正在打包生成文件..." : encrypt ? "加密打包下载" : "立即打包下载"}
+        </button>
       </div>
     </div>
   );

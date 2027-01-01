@@ -150,6 +150,8 @@ export interface DatasetFieldMapping {
   query_role?: string;
   parent_dataset_code?: string | null;
   is_builtin?: boolean;
+  is_code_table?: boolean;
+  _local_bound?: boolean;
   mapping_spec?: MappingSpec | null;
   contract_code?: string | null;
   select_fields?: string[];
@@ -186,6 +188,8 @@ export interface DatasetItem {
   query_role: string;
   parent_dataset_code: string | null;
   is_builtin: boolean;
+  is_code_table?: boolean;
+  local_bound?: boolean;
   children_count: number;
 }
 
@@ -218,7 +222,7 @@ export interface ContractFieldSpec {
   meta_desc?: string;
   is_builtin_field?: boolean;
   pii_sensitive?: boolean;
-  storage_mode?: "fixed_column" | "extra_attrs" | "fact_value" | "category_attrs" | "passthrough" | string;
+  storage_mode?: "fixed_column" | "extra_attrs" | "fact_value" | "category_attrs" | "contract_payload" | "passthrough" | string;
   storage_target?: string;
   rule_var_name?: string;
 }
@@ -230,6 +234,9 @@ export interface ContractSpecMeta {
   category: "clinical" | "org_sync" | "custom" | string;
   domain: string;
   description: string;
+  storage_mode?: "none" | "contract_record" | "core_entity" | string | null;
+  partition_name?: string | null;
+  view_name?: string | null;
   index_keys: string[];
   fields: ContractFieldSpec[];
   is_builtin?: boolean;
@@ -267,7 +274,7 @@ export interface EsbChannelConfig {
   payload_format: "json" | "xml" | "hl7" | string;
   idempotency_keys: string[];
   action_field: string;
-  sink_target: "encounter" | "charge_item" | "emr_document" | "emr_fact" | "std_item" | "org_sync" | "none" | string;
+  sink_target: "encounter" | "charge_item" | "emr_document" | "emr_fact" | "std_item" | "org_sync" | "contract_record" | "none" | string;
   trigger_audit_scene: "none" | "in_stay" | "pre_discharge" | "pre_upload" | string;
   field_paths: Record<string, string>;
 }
@@ -309,6 +316,8 @@ export interface ContractMappingRecord {
   key_types?: Record<string, string>;
   metadata_mappings?: ContractMetadataMappingRule[];
   esb_config?: EsbChannelConfig;
+  sync_purpose?: "business" | "catalog" | "org_dept" | "org_staff" | string;
+  covered_catalog_types?: string[];
   is_enabled?: boolean;
 }
 
@@ -320,6 +329,8 @@ export interface ContractItemResp extends ContractSpecMeta {
   event_code?: string;
   esb_config?: EsbChannelConfig;
   default_esb_config?: EsbChannelConfig;
+  sync_purpose?: "business" | "catalog" | "org_dept" | "org_staff" | string;
+  covered_catalog_types?: string[];
   configured: boolean;
   is_enabled: boolean;
   ds_code: string | null;
@@ -331,6 +342,40 @@ export interface ContractItemResp extends ContractSpecMeta {
   required_covered: number;
   preview_sql: string;
   param_types: Record<string, string>;
+}
+
+export interface ContractStorageStatusResp {
+  contract_code: string;
+  dialect: string;
+  partition_name: string;
+  partition_exists: boolean;
+  view_name: string;
+  view_exists: boolean;
+  row_count: number;
+  deleted_count: number;
+  partition_size_bytes: number;
+  expression_indexes: string[];
+  last_updated_at: string | null;
+  capacity_warning: string | null;
+}
+
+export interface ContractStoragePreviewItem {
+  id: number;
+  biz_key: string;
+  visit_no: string | null;
+  patient_id: string | null;
+  item_code: string | null;
+  event_time: string | null;
+  source_ds_code: string;
+  source_channel: string;
+  updated_at: string | null;
+  payload: Record<string, unknown>;
+}
+
+export interface ContractStoragePreviewResp {
+  contract_code: string;
+  total: number;
+  items: ContractStoragePreviewItem[];
 }
 
 export interface ContractCheckItem {
@@ -383,6 +428,32 @@ export interface MigrationExecResponse {
   skipped: Array<{ dataset_code: string; reason: string }>;
 }
 
+export interface StdItemCatalogEntry {
+  code: string;
+  name: string;
+  group: "std" | "rule" | "custom" | string;
+  domain: string;
+  data_type: string;
+  consumers: string;
+}
+
+export interface ContractPreviewResponse {
+  contract_code: string;
+  compiled_sql: string;
+  param_types: Record<string, string>;
+  raw_rows: Array<Record<string, unknown>>;
+  projected_rows: Array<Record<string, unknown>>;
+  row_count: number;
+  latency_ms: number;
+  explain: {
+    supported: boolean;
+    has_seq_scan: boolean;
+    seq_scan_tables: string[];
+    plan_summary: string;
+  } | null;
+  error: string | null;
+}
+
 export interface HubSchemaResponse {
   domains: DomainSchemaMeta[];
   modes: Array<{ code: string; label: string; desc: string }>;
@@ -391,6 +462,7 @@ export interface HubSchemaResponse {
   max_category_depth: number;
   contracts?: ContractSpecMeta[];
   contract_presets?: Array<{ code: string; label: string; db_type: string }>;
+  std_item_catalog?: StdItemCatalogEntry[];
 }
 
 export interface CategoryNode {
@@ -483,6 +555,9 @@ export interface DatasetFormState {
   query_role: string;
   parent_dataset_code: string;
   is_builtin: boolean;
+  is_code_table: boolean;
+  is_code_table_touched: boolean;
+  local_bound: boolean;
   mapping_spec: MappingSpec;
   contract_code: string;
   select_fields: string[];
@@ -600,10 +675,10 @@ export function normalizeDatasetMode(mode?: string | null): "legacy_macro" | "ta
 }
 
 export const MODE_BADGE_META: Record<string, { label: string; cls: string }> = {
-  legacy_macro: { label: "宏模式", cls: "pill-amber" },
-  custom_sql: { label: "宏模式", cls: "pill-amber" },
-  table_mapping: { label: "契约模式", cls: "pill-green" },
-  contract_view: { label: "契约模式", cls: "pill-green" }
+  legacy_macro: { label: "宏 SQL", cls: "pill-amber" },
+  custom_sql: { label: "宏 SQL", cls: "pill-amber" },
+  table_mapping: { label: "标准契约", cls: "pill-green" },
+  contract_view: { label: "标准契约", cls: "pill-green" }
 };
 
 export const QUERY_ROLE_LABELS: Record<string, string> = {
@@ -665,10 +740,13 @@ export function emptyDatasetForm(defaultDsCode: string, defaultDomain = "DOM_BIL
     class_name: "",
     domain: defaultDomain || "DOM_BILLING",
     category_code: defaultCategory,
-    intake_mode: "legacy_macro",
+    intake_mode: "table_mapping",
     query_role: "primary",
     parent_dataset_code: "",
     is_builtin: false,
+    is_code_table: defaultDomain === "DOM_CATALOG",
+    is_code_table_touched: false,
+    local_bound: false,
     mapping_spec: {
       source_table: "",
       column_mappings: [],
@@ -694,16 +772,7 @@ export function emptyDatasetForm(defaultDsCode: string, defaultDomain = "DOM_BIL
     has_legacy_backup: false,
     macro_config: null,
     contract_config: null,
-    params: [
-      {
-        param: "visit_no",
-        std_item: "STD_VISIT_NO",
-        desc: "住院号/就诊号",
-        seq: 1,
-        required: true,
-        default_value: "ZY20260001"
-      }
-    ],
+    params: [],
     outputs: []
   };
 }
@@ -750,6 +819,9 @@ export function toDatasetForm(item: DatasetItem): DatasetFormState {
     query_role: item.query_role || fm.query_role || "primary",
     parent_dataset_code: item.parent_dataset_code || fm.parent_dataset_code || "",
     is_builtin: Boolean(item.is_builtin ?? fm.is_builtin),
+    is_code_table: Boolean(item.is_code_table ?? fm.is_code_table),
+    is_code_table_touched: typeof fm.is_code_table === "boolean",
+    local_bound: Boolean(item.local_bound ?? fm._local_bound),
     mapping_spec:
       spec && typeof spec === "object"
         ? {
@@ -767,14 +839,19 @@ export function toDatasetForm(item: DatasetItem): DatasetFormState {
           },
     contract_code: ccode,
     select_fields: effectiveSelectFields,
-    contract_filters: rawFilters.map((f) => ({
-      field: f.field || "",
-      op: f.op || "=",
-      param: f.param || f.field || "",
-      required: f.required ?? true,
-      default_value: f.default_value || "",
-      desc: f.desc || ""
-    })),
+    contract_filters: rawFilters.map((f) => {
+      const isConst = Boolean(f.is_const || (f.const_value !== undefined && f.const_value !== null));
+      return {
+        field: f.field || "",
+        op: f.op || "=",
+        param: isConst ? "" : f.param || f.field || "",
+        required: isConst ? false : (f.required ?? true),
+        default_value: f.default_value || "",
+        desc: f.desc || "",
+        is_const: isConst,
+        const_value: f.const_value
+      };
+    }),
     contract_order_by:
       rawOrderBy && typeof rawOrderBy === "object" && rawOrderBy.field
         ? {
@@ -844,6 +921,8 @@ export function serializeFormSnapshot(form: DatasetFormState): string {
     query_role: form.query_role,
     parent_dataset_code: form.parent_dataset_code,
     is_builtin: form.is_builtin,
+    is_code_table: form.is_code_table,
+    local_bound: form.local_bound,
     mapping_spec: form.mapping_spec,
     contract_code: form.contract_code,
     select_fields: form.select_fields,

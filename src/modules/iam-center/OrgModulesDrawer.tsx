@@ -5,6 +5,7 @@ import { useAuth } from "../../shell/AuthContext";
 import { useModules } from "../../shell/ModuleContext";
 import { BusinessModuleId } from "../../shell/moduleRegistry";
 import { OrgItem } from "./iamTypes";
+import "./iamCenter.css";
 
 interface OrgModuleItem {
   module_id: BusinessModuleId;

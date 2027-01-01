@@ -2,10 +2,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Briefcase, Building2, ListTree, ShieldCheck, Users } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { useAuth } from "../../shell/AuthContext";
+import { useModules } from "../../shell/ModuleContext";
 import { NavTarget } from "../../shell/moduleRegistry";
 import { DeptManagerTab } from "./DeptManagerTab";
 import { MenuManagerTab } from "./MenuManagerTab";
-import { OrgManagerTab } from "./OrgManagerTab";
 import { PostManagerTab } from "./PostManagerTab";
 import { RoleManagerTab } from "./RoleManagerTab";
 import { UserManagerTab } from "./UserManagerTab";
@@ -17,28 +17,27 @@ interface IamStats {
   posts: number | null;
   roles: number | null;
   menus: number | null;
-  orgs: number | null;
 }
 
-const VALID_TABS = new Set(["users", "depts", "posts", "roles", "menus", "orgs"]);
+const VALID_TABS = new Set(["users", "depts", "posts", "roles", "menus"]);
 
 export const IamCenterModule: React.FC<{
   subTab: string;
   onNavigate?: (target: NavTarget) => void;
 }> = ({ subTab, onNavigate }) => {
   const { hasPerm } = useAuth();
+  const { isDelegatedSpoke } = useModules();
   const activeTab = VALID_TABS.has(subTab) ? subTab : "users";
   const [stats, setStats] = useState<IamStats>({
     users: null,
     depts: null,
     posts: null,
     roles: null,
-    menus: null,
-    orgs: null
+    menus: null
   });
 
   const loadStats = useCallback(async () => {
-    const [u, d, p, r, m, o] = await Promise.all([
+    const [u, d, p, r, m] = await Promise.all([
       hasPerm("iam:user:view")
         ? apiFetch<{ total: number }>("/api/v1/iam/users?page=1&page_size=1").catch(() => null)
         : Promise.resolve(null),
@@ -53,9 +52,6 @@ export const IamCenterModule: React.FC<{
         : Promise.resolve(null),
       hasPerm("iam:menu:view")
         ? apiFetch<{ total: number }>("/api/v1/iam/menus/tree").catch(() => null)
-        : Promise.resolve(null),
-      hasPerm("iam:org:view")
-        ? apiFetch<{ total: number }>("/api/v1/orgs").catch(() => null)
         : Promise.resolve(null)
     ]);
     setStats({
@@ -63,8 +59,7 @@ export const IamCenterModule: React.FC<{
       depts: d?.total ?? null,
       posts: p?.total ?? null,
       roles: r?.total ?? null,
-      menus: m?.total ?? null,
-      orgs: o?.total ?? null
+      menus: m?.total ?? null
     });
   }, [hasPerm]);
 
@@ -83,8 +78,7 @@ export const IamCenterModule: React.FC<{
     { id: "depts", label: "部门科室", value: stats.depts, icon: <Building2 size={14} />, perm: "iam:dept:view" },
     { id: "posts", label: "岗位模板", value: stats.posts, icon: <Briefcase size={14} />, perm: "iam:post:view" },
     { id: "roles", label: "角色授权", value: stats.roles, icon: <ShieldCheck size={14} />, perm: "iam:role:view" },
-    { id: "menus", label: "菜单权限", value: stats.menus, icon: <ListTree size={14} />, perm: "iam:menu:view" },
-    { id: "orgs", label: "医共体医院", value: stats.orgs, icon: <Building2 size={14} />, perm: "iam:org:view" }
+    { id: "menus", label: "菜单权限", value: stats.menus, icon: <ListTree size={14} />, perm: "iam:menu:view" }
   ];
 
   const switchTab = (tabId: string) => {
@@ -129,11 +123,26 @@ export const IamCenterModule: React.FC<{
         </div>
       </div>
 
+      {isDelegatedSpoke && (
+        <div
+          style={{
+            padding: "8px 14px",
+            borderRadius: 8,
+            background: "#EEF2FF",
+            border: "1px solid #C7D2FE",
+            color: "#3730A3",
+            fontSize: 12.5,
+            fontWeight: 600
+          }}
+        >
+          提示：当前院区处于总院代管模式，规则与基础配置由牵头总院维护；本院账号、部门科室、岗位与角色授权仍由本院自主维护。
+        </div>
+      )}
+
       {activeTab === "depts" && <DeptManagerTab onStatsDirty={() => void loadStats()} />}
       {activeTab === "posts" && <PostManagerTab onStatsDirty={() => void loadStats()} />}
       {activeTab === "roles" && <RoleManagerTab onStatsDirty={() => void loadStats()} />}
       {activeTab === "menus" && <MenuManagerTab onStatsDirty={() => void loadStats()} />}
-      {activeTab === "orgs" && <OrgManagerTab onStatsDirty={() => void loadStats()} />}
       {activeTab === "users" && <UserManagerTab onStatsDirty={() => void loadStats()} />}
     </div>
   );

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Upload } from "lucide-react";
+import { Lock, Plus, Upload } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { useModules } from "../../shell/ModuleContext";
+import { NavTarget } from "../../shell/moduleRegistry";
 import { AllMappingPanel } from "./AllMappingPanel";
 import { CatalogImportPanel, ImportCenterTab } from "./CatalogImportPanel";
-import { CatalogTypeManager } from "./CatalogTypeManager";
 import { ConfirmedMappingPanel } from "./ConfirmedMappingPanel";
 import { HisCodeManager } from "./HisCodeManager";
 import { MappingEditModal } from "./MappingEditModal";
@@ -27,16 +27,22 @@ import {
   RuleUnmappedResponse
 } from "./catalogTypes";
 
-type CenterTab = "map" | "sys" | "nat" | "his" | "types";
+type CenterTab = "his_hub" | "std_hub";
+type HisViewMode = "workbench" | "ledger";
 type StatusTab = "todo" | "confirmed" | "all" | "rule_unmapped";
 
 export const CatalogMap: React.FC<{
   focusKeyword?: string;
   externalSubTab?: "map" | "std" | "his" | "types" | "import";
-}> = ({ focusKeyword, externalSubTab }) => {
+  readOnly?: boolean;
+  isDelegatedSpoke?: boolean;
+  onNavigate?: (target: NavTarget) => void;
+}> = ({ focusKeyword, externalSubTab, readOnly = false, isDelegatedSpoke = false, onNavigate }) => {
   const { isEnabled } = useModules();
   const aiSlotEnabled = isEnabled("ai_hub");
-  const [tab, setTab] = useState<CenterTab>("map");
+  const [tab, setTab] = useState<CenterTab>("his_hub");
+  const [hisView, setHisView] = useState<HisViewMode>("workbench");
+  const [stdInitialView, setStdInitialView] = useState<"list" | "types">("list");
   const [selectedDsCode, setSelectedDsCode] = useState("");
   const [catType, setCatType] = useState<"" | CanonicalCatalogType>("");
   const [statusTab, setStatusTab] = useState<StatusTab>("todo");
@@ -77,7 +83,8 @@ export const CatalogMap: React.FC<{
 
   useEffect(() => {
     if (focusKeyword) {
-      setTab("map");
+      setTab("his_hub");
+      setHisView("workbench");
       setStatusTab("all");
       setCatType("");
       setSelectedDsCode("");
@@ -88,17 +95,21 @@ export const CatalogMap: React.FC<{
   useEffect(() => {
     if (!externalSubTab) return;
     if (externalSubTab === "import") {
-      setImportOpen(true);
+      if (!readOnly) setImportOpen(true);
     } else if (externalSubTab === "std") {
-      setTab("sys");
-    } else if (externalSubTab === "his") {
-      setTab("his");
+      setStdInitialView("list");
+      setTab("std_hub");
     } else if (externalSubTab === "types") {
-      setTab("types");
+      setStdInitialView("types");
+      setTab("std_hub");
+    } else if (externalSubTab === "his") {
+      setTab("his_hub");
+      setHisView("ledger");
     } else {
-      setTab("map");
+      setTab("his_hub");
+      setHisView("workbench");
     }
-  }, [externalSubTab]);
+  }, [externalSubTab, readOnly]);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -136,10 +147,10 @@ export const CatalogMap: React.FC<{
   }, [selectedDsCode]);
 
   useEffect(() => {
-    if (tab === "map") {
+    if (tab === "his_hub" && hisView === "workbench") {
       void loadRuleUnmappedCount();
     }
-  }, [tab, loadRuleUnmappedCount, refreshTick]);
+  }, [tab, hisView, loadRuleUnmappedCount, refreshTick]);
 
   const activeProgress = useMemo(() => {
     const matched = selectedDsCode
@@ -199,18 +210,76 @@ export const CatalogMap: React.FC<{
 
   return (
     <div className="va-page-fill">
-      {/* Inline switcher strictly for std tab (sys vs nat) */}
-      {(tab === "sys" || tab === "nat") && (
-        <div className="va-card" style={{ padding: "8px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>标准目录维护</span>
-          <div className="va-seg">
-            <button type="button" className={`va-seg-btn ${tab === "sys" ? "active" : ""}`} onClick={() => setTab("sys")}>
-              ① 系统编码（控费锚点）
-            </button>
-            <button type="button" className={`va-seg-btn ${tab === "nat" ? "active" : ""}`} onClick={() => setTab("nat")}>
-              ③ 国家医保标准编码
-            </button>
+      {readOnly && (
+        <div
+          className="va-card"
+          style={{
+            padding: "8px 14px",
+            background: "#EEF2FF",
+            borderColor: "#C7D2FE",
+            color: "#3730A3",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 12.5
+          }}
+        >
+          <Lock size={14} style={{ flexShrink: 0 }} />
+          <span>
+            当前医院处于总院托管模式，<strong>贯标与目录中心为只读查阅</strong>；如需本院维护对码或编码库，请联系牵头总院在「模块开关」中下放贯标维护权。
+          </span>
+        </div>
+      )}
+
+      {/* Unified view switcher for HIS 编码与对码 */}
+      {tab === "his_hub" && (
+        <div className="va-card" style={{ padding: "8px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>HIS 编码与对码</span>
+            <div className="va-seg">
+              <button
+                type="button"
+                className={`va-seg-btn ${hisView === "workbench" ? "active" : ""}`}
+                onClick={() => setHisView("workbench")}
+              >
+                智能对码工作台
+              </button>
+              <button
+                type="button"
+                className={`va-seg-btn ${hisView === "ledger" ? "active" : ""}`}
+                onClick={() => setHisView("ledger")}
+              >
+                HIS 编码台账（含科室与属性字典）
+              </button>
+            </div>
           </div>
+          {!readOnly && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                onClick={() => {
+                  setEditingItem(null);
+                  setPresetStdTarget(null);
+                  setEditDefaultDs(selectedDsCode || "DEFAULT");
+                  setEditModalOpen(true);
+                }}
+              >
+                <Plus size={12} /> 新增 HIS 编码
+              </button>
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                onClick={() => {
+                  setImportTab("his");
+                  setImportDsCode(selectedDsCode || "DEFAULT");
+                  setImportOpen(true);
+                }}
+              >
+                <Upload size={12} /> 批量导入
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -242,8 +311,8 @@ export const CatalogMap: React.FC<{
         </div>
       )}
 
-      {/* ==================== TAB 1: 智能对码流水线 (v5) ==================== */}
-      {tab === "map" && (
+      {/* ==================== TAB 1: HIS 编码与对码 — 智能对码工作台 ==================== */}
+      {tab === "his_hub" && hisView === "workbench" && (
         <>
           {/* Full-Width v5 Progress + Filter Card */}
           <div className="va-card" style={{ padding: "14px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
@@ -408,39 +477,18 @@ export const CatalogMap: React.FC<{
                 </div>
               </div>
 
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm"
-                  onClick={() => {
-                    setEditingItem(null);
-                    setPresetStdTarget(null);
-                    setEditDefaultDs(selectedDsCode || "DEFAULT");
-                    setEditModalOpen(true);
-                  }}
-                >
-                  <Plus size={12} /> 新增
-                </button>
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm"
-                  onClick={() => {
-                    setImportTab("his");
-                    setImportDsCode(selectedDsCode || "DEFAULT");
-                    setImportOpen(true);
-                  }}
-                >
-                  <Upload size={12} /> 导入
-                </button>
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm va-btn-accent"
-                  disabled={facets.high_confidence_count === 0 || confirmBusy}
-                  onClick={() => void batchConfirmHigh()}
-                >
-                  {confirmBusy ? "批审中..." : `一键确认高置信项 (${facets.high_confidence_count})`}
-                </button>
-              </div>
+              {!readOnly && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm va-btn-accent"
+                    disabled={facets.high_confidence_count === 0 || confirmBusy}
+                    onClick={() => void batchConfirmHigh()}
+                  >
+                    {confirmBusy ? "批审中..." : `一键确认高置信项 (${facets.high_confidence_count})`}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -532,52 +580,8 @@ export const CatalogMap: React.FC<{
         </>
       )}
 
-      {/* ==================== TAB 2: ① 系统编码 ==================== */}
-      {tab === "sys" && (
-        <StdCodeManager
-          mode="sys"
-          refreshTick={refreshTick}
-          catalogTypes={catalogTypes}
-          onOpenImport={(target) => {
-            setImportTab("std");
-            setImportStdTarget(target);
-            setImportOpen(true);
-          }}
-          onJumpToMapWithCat={(catCode, _m, ctype) => {
-            if (ctype && ctype !== "his_fee") setCatType(normalizeCanonicalCat(ctype));
-            setKw(catCode);
-            setStatusTab("all");
-            setTab("map");
-          }}
-          onMessage={setMsg}
-          onError={setErr}
-          onChanged={() => setRefreshTick((t) => t + 1)}
-        />
-      )}
-
-      {/* ==================== TAB 3: ③ 国家编码 ==================== */}
-      {tab === "nat" && (
-        <StdCodeManager
-          mode="nat"
-          refreshTick={refreshTick}
-          catalogTypes={catalogTypes}
-          onOpenImport={(target) => {
-            setImportTab("std");
-            setImportStdTarget(target);
-            setImportOpen(true);
-          }}
-          onJumpToMapWithCat={(_catCode, _m, ctype) => {
-            if (ctype && ctype !== "his_fee") setCatType(normalizeCanonicalCat(ctype));
-            setTab("map");
-          }}
-          onMessage={setMsg}
-          onError={setErr}
-          onChanged={() => setRefreshTick((t) => t + 1)}
-        />
-      )}
-
-      {/* ==================== TAB 4: ② 对接系统编码 ==================== */}
-      {tab === "his" && (
+      {/* ==================== TAB 1b: HIS 编码与对码 — HIS 编码台账 ==================== */}
+      {tab === "his_hub" && hisView === "ledger" && (
         <HisCodeManager
           summaries={hisSummaries}
           datasources={datasources}
@@ -585,19 +589,22 @@ export const CatalogMap: React.FC<{
           catalogTypes={catalogTypes}
           onEnterWorkbench={(ds) => {
             setSelectedDsCode(ds);
-            setTab("map");
+            setHisView("workbench");
           }}
           onOpenCreate={(ds) => {
+            if (readOnly) return;
             setEditingItem(null);
             setEditDefaultDs(ds || "DEFAULT");
             setEditModalOpen(true);
           }}
           onOpenEdit={(item) => {
+            if (readOnly) return;
             setEditingItem(item);
             setEditDefaultDs(item.source_ds_code || "DEFAULT");
             setEditModalOpen(true);
           }}
           onOpenImport={(ds) => {
+            if (readOnly) return;
             setImportTab("his");
             setImportDsCode(ds || "DEFAULT");
             setImportOpen(true);
@@ -608,10 +615,31 @@ export const CatalogMap: React.FC<{
         />
       )}
 
-      {/* ==================== TAB 5: 目录大类（目标大类）维护 ==================== */}
-      {tab === "types" && (
-        <CatalogTypeManager
+      {/* ==================== TAB 2: 统一国家编码库 ==================== */}
+      {tab === "std_hub" && (
+        <StdCodeManager
+          initialView={stdInitialView}
+          readOnly={readOnly}
           refreshTick={refreshTick}
+          catalogTypes={catalogTypes}
+          onOpenImport={(target) => {
+            if (readOnly) return;
+            setImportTab("std");
+            setImportStdTarget(target);
+            setImportOpen(true);
+          }}
+          onOpenRuleGroups={
+            !isDelegatedSpoke && onNavigate
+              ? () => onNavigate({ tab: "rules", subTab: "groups" })
+              : undefined
+          }
+          onJumpToMapWithCat={(catCode, _m, ctype) => {
+            if (ctype && ctype !== "his_fee") setCatType(normalizeCanonicalCat(ctype));
+            setKw(catCode);
+            setStatusTab("all");
+            setTab("his_hub");
+            setHisView("workbench");
+          }}
           onMessage={setMsg}
           onError={setErr}
           onChanged={() => setRefreshTick((t) => t + 1)}
@@ -633,7 +661,7 @@ export const CatalogMap: React.FC<{
         }}
         onSaved={(saved) => {
           setPresetStdTarget(null);
-          setMsg(`已保存对接系统编码「${saved.his_item_code}」`);
+          setMsg(`已保存院内 HIS 编码「${saved.his_item_code}」`);
           setRefreshTick((t) => t + 1);
         }}
         onError={setErr}
@@ -650,20 +678,21 @@ export const CatalogMap: React.FC<{
         onClose={() => setImportOpen(false)}
         onHisImported={(r) => {
           setMsg(
-            `对接系统编码导入 ${r.valid_rows} 条：新增 ${r.created}、更新 ${r.updated}、保护跳过 ${r.protected_skipped ?? 0}（L1自动贯通 ${r.l1_auto_confirmed ?? 0}）`
+            `HIS 编码导入 ${r.valid_rows} 条：新增 ${r.created}、更新 ${r.updated}、保护跳过 ${r.protected_skipped ?? 0}（L1自动贯通 ${r.l1_auto_confirmed ?? 0}）`
           );
           setRefreshTick((t) => t + 1);
         }}
         onStdImported={(r) => {
           setMsg(
-            `标准/国家编码导入 ${r.valid_rows} 条：新增 ${r.created}、更新 ${r.updated}、无变化 ${r.unchanged ?? 0}、软停用 ${r.deactivated ?? 0}` +
+            `国家编码导入 ${r.valid_rows} 条：新增 ${r.created}、更新 ${r.updated}、无变化 ${r.unchanged ?? 0}、软停用 ${r.deactivated ?? 0}` +
               ((r.impact_count ?? 0) > 0 ? `（影响 ${r.impact_count} 条已确认对码）` : "")
           );
           setRefreshTick((t) => t + 1);
         }}
         onJumpToAffected={(keyword) => {
           setImportOpen(false);
-          setTab("map");
+          setTab("his_hub");
+          setHisView("workbench");
           setStatusTab("all");
           setKw(keyword);
         }}

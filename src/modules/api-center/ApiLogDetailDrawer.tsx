@@ -19,9 +19,11 @@ import {
   ApiLogDetail,
   ApiLogSource,
   EXPOSURE_LABEL,
+  RuleChainBundle,
   methodBadgeStyle
 } from "./apiCenterTypes";
 import { JSON_TOKEN_COLOR, tokenizeJson, tryPrettyPayload } from "./jsonFormatter";
+import { RuleChainPanel } from "./RuleChainPanel";
 
 const PATROL_LABEL_MAP: Record<string, { label: string; pillCls: string }> = {
   "patrol.incremental_done": { label: "增量巡检", pillCls: "va-pill-blue" },
@@ -93,13 +95,15 @@ export const ApiLogDetailDrawer: React.FC<{
   httpDetail: ApiLogDetail | null;
   httpLoading: boolean;
   multiRow: Record<string, unknown> | null;
+  auditRunChain?: RuleChainBundle | null;
+  auditRunChainLoading?: boolean;
   categories: ApiCategoryMeta[];
   currentIndex: number;
   totalInPage: number;
   onPrev: () => void;
   onNext: () => void;
   onClose: () => void;
-  onReplayToDebugger: (log: ApiLogDetail) => void;
+  onReplayToDebugger?: (log: ApiLogDetail) => void;
   onQuickFilter: (patch: QuickFilterPatch) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }> = ({
@@ -107,6 +111,8 @@ export const ApiLogDetailDrawer: React.FC<{
   httpDetail,
   httpLoading,
   multiRow,
+  auditRunChain,
+  auditRunChainLoading,
   categories,
   currentIndex,
   totalInPage,
@@ -117,15 +123,21 @@ export const ApiLogDetailDrawer: React.FC<{
   onQuickFilter,
   onNotify
 }) => {
-  const [innerTab, setInnerTab] = useState<"payload" | "linked">("payload");
+  const [innerTab, setInnerTab] = useState<"chain" | "payload" | "linked">("payload");
   const [pretty, setPretty] = useState(true);
   const [wrapText, setWrapText] = useState(true);
+  const [rawAuditJsonOpen, setRawAuditJsonOpen] = useState(false);
 
   const isOpen = source === "http" ? Boolean(httpDetail || httpLoading) : Boolean(multiRow);
 
   useEffect(() => {
-    setInnerTab("payload");
-  }, [source, httpDetail?.id, multiRow?.id]);
+    if (source === "http" && httpDetail?.rule_chain) {
+      setInnerTab("chain");
+    } else {
+      setInnerTab("payload");
+    }
+    setRawAuditJsonOpen(false);
+  }, [source, httpDetail?.id, Boolean(httpDetail?.rule_chain), multiRow?.id]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -425,6 +437,15 @@ export const ApiLogDetailDrawer: React.FC<{
         {/* Inner Tabs */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <div className="va-seg">
+            {httpDetail.rule_chain && (
+              <button
+                type="button"
+                className={`va-seg-btn ${innerTab === "chain" ? "active" : ""}`}
+                onClick={() => setInnerTab("chain")}
+              >
+                规则判定链 ({httpDetail.rule_chain.findings.length})
+              </button>
+            )}
             <button
               type="button"
               className={`va-seg-btn ${innerTab === "payload" ? "active" : ""}`}
@@ -445,7 +466,15 @@ export const ApiLogDetailDrawer: React.FC<{
           {innerTab === "payload" && renderPayloadControls()}
         </div>
 
-        {innerTab === "payload" ? (
+        {innerTab === "chain" && httpDetail.rule_chain ? (
+          <RuleChainPanel
+            chain={httpDetail.rule_chain}
+            entryLabel={httpDetail.raw_path}
+            httpStatus={httpDetail.http_status}
+            httpLatencyMs={httpDetail.latency_ms}
+            onNotify={onNotify}
+          />
+        ) : innerTab === "payload" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {renderCodeBlock("脱敏请求摘要（Request）", httpDetail.request_summary, "#E2E8F0")}
             {renderCodeBlock("脱敏响应摘要（Response）", httpDetail.response_summary, "#A7F3D0")}
@@ -697,7 +726,36 @@ export const ApiLogDetailDrawer: React.FC<{
         )}
         {source === "llm" && renderCodeBlock("脱敏提示词摘要（Masked Prompt）", String(multiRow.request_masked_preview || ""), "#E2E8F0")}
         {source === "patrol" && renderCodeBlock("任务汇总 JSON（Summary）", JSON.stringify(multiRow.summary || multiRow, null, 2), "#E2E8F0")}
-        {source === "audit_run" && renderCodeBlock("完整审核记录 JSON", JSON.stringify(multiRow, null, 2), "#E2E8F0")}
+        {source === "audit_run" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {auditRunChainLoading ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ height: 84, borderRadius: 10, background: "#F1F5F9" }} />
+                <div style={{ height: 140, borderRadius: 10, background: "#F1F5F9" }} />
+              </div>
+            ) : auditRunChain ? (
+              <RuleChainPanel chain={auditRunChain} onNotify={onNotify} />
+            ) : (
+              <div style={{ padding: 14, borderRadius: 10, border: "1px dashed #CBD5E1", background: "#F8FAFC", fontSize: 12, color: "#64748B", textAlign: "center" }}>
+                暂未获取到该审核运行的规则判定链明细
+              </div>
+            )}
+            <div style={{ borderTop: "1px dashed #E2E8F0", paddingTop: 10 }}>
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
+                onClick={() => setRawAuditJsonOpen((v) => !v)}
+              >
+                {rawAuditJsonOpen ? "收起原始审核记录 JSON" : "展开原始审核记录 JSON"}
+              </button>
+              {rawAuditJsonOpen && (
+                <div style={{ marginTop: 8 }}>
+                  {renderCodeBlock("完整审核记录 JSON", JSON.stringify(multiRow, null, 2), "#E2E8F0")}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -730,6 +788,11 @@ export const ApiLogDetailDrawer: React.FC<{
               {source === "http" && httpDetail && (
                 <span className={`va-pill ${httpStatusPillClass(httpDetail.http_status, httpDetail.is_success)}`} style={{ fontSize: 10.5, padding: "1px 7px" }}>
                   {httpDetail.http_status}
+                </span>
+              )}
+              {source === "http" && httpDetail?.rule_chain && (
+                <span className={`va-pill ${decisionPillClass(httpDetail.rule_chain.audit_run.decision)}`} style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                  {httpDetail.rule_chain.audit_run.decision_cn}
                 </span>
               )}
             </div>
@@ -768,16 +831,18 @@ export const ApiLogDetailDrawer: React.FC<{
                 >
                   <Terminal size={12} /> 复制 cURL
                 </button>
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm va-btn-accent"
-                  onClick={() => {
-                    onReplayToDebugger(httpDetail);
-                    onClose();
-                  }}
-                >
-                  <Bug size={12} /> 载入联调台
-                </button>
+                {onReplayToDebugger && (
+                  <button
+                    type="button"
+                    className="va-btn va-btn-sm va-btn-accent"
+                    onClick={() => {
+                      onReplayToDebugger(httpDetail);
+                      onClose();
+                    }}
+                  >
+                    <Bug size={12} /> 载入联调台
+                  </button>
+                )}
               </>
             )}
 

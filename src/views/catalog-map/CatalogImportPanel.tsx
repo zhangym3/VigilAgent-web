@@ -433,7 +433,7 @@ export const CatalogImportPanel: React.FC<CatalogImportPanelProps> = ({
               }}
             >
               <Database size={13} style={{ marginRight: 4, verticalAlign: "-2px" }} />
-              医保贯标标准库导入
+              国家编码库导入
             </button>
             <button
               type="button"
@@ -615,7 +615,7 @@ export const CatalogImportPanel: React.FC<CatalogImportPanelProps> = ({
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 {tab === "std" && (
                   <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>选择贯标标准库类型：</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>选择国家编码库大类：</div>
                     <div className="imp-preset-grid">
                       {STD_IMPORT_PRESETS.map((p) => (
                         <button

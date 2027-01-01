@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { PermGuard } from "../../components/PermGuard";
 import { apiFetch } from "../../lib/api";
+import { HisOrgSyncDrawer } from "./HisOrgSyncDrawer";
 import { DEPT_TYPE_LABELS, DeptNode } from "./iamTypes";
 
 const DEPT_TYPE_PILL: Record<string, string> = {
@@ -29,6 +30,7 @@ export const DeptManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
   const [keyword, setKeyword] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [msg, setMsg] = useState("");
+  const [syncDrawerOpen, setSyncDrawerOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<DeptNode | null>(null);
   const [form, setForm] = useState({
@@ -184,6 +186,11 @@ export const DeptManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
                 <span style={{ fontWeight: depth === 0 ? 800 : 600, color: "#0F172A" }}>
                   {d.dept_name}
                 </span>
+                {d.source_type === "his" && (
+                  <span className="va-pill va-pill-sky" style={{ fontSize: 10, padding: "0 5px", marginLeft: 4 }}>
+                    HIS
+                  </span>
+                )}
               </div>
             </td>
             <td className="iam-mono" style={{ color: "#334155" }}>{d.dept_code}</td>
@@ -291,9 +298,14 @@ export const DeptManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
         </div>
 
         <PermGuard perm="iam:dept:edit">
-          <button type="button" className="va-btn va-btn-accent" onClick={() => openCreate(null)}>
-            <Plus size={14} /> 新增顶级部门
-          </button>
+          <div style={{ display: "inline-flex", gap: 6 }}>
+            <button type="button" className="va-btn" onClick={() => setSyncDrawerOpen(true)}>
+              <RefreshCw size={13} /> 从 HIS 同步部门
+            </button>
+            <button type="button" className="va-btn va-btn-accent" onClick={() => openCreate(null)}>
+              <Plus size={14} /> 新增顶级部门
+            </button>
+          </div>
         </PermGuard>
       </div>
 
@@ -434,6 +446,16 @@ export const DeptManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStat
           </div>
         </div>
       )}
+
+      <HisOrgSyncDrawer
+        open={syncDrawerOpen}
+        initialTab="depts"
+        onClose={() => setSyncDrawerOpen(false)}
+        onSynced={() => {
+          void load();
+          onStatsDirty?.();
+        }}
+      />
     </section>
   );
 };

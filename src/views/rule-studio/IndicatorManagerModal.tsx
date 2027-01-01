@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Edit3, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import { useModules } from "../../shell/ModuleContext";
 import {
   ContractOption,
   IndicatorConnectionStatus,
@@ -37,6 +38,8 @@ interface IndicatorFormState {
   source_kind: IndicatorSourceKind;
   description: string;
   is_active: boolean;
+  local_resolver_override: boolean;
+  needs_review: boolean;
   // Resolver builder fields
   resolver_mode: ResolverMode | "";
   aliases_text: string;
@@ -103,6 +106,8 @@ function makeEmptyForm(): IndicatorFormState {
     source_kind: "context_input",
     description: "",
     is_active: true,
+    local_resolver_override: false,
+    needs_review: false,
     resolver_mode: "request_path",
     aliases_text: "",
     default_value: "",
@@ -137,6 +142,8 @@ function itemToForm(it: IndicatorItem): IndicatorFormState {
     source_kind: it.source_kind,
     description: it.description || "",
     is_active: it.is_active,
+    local_resolver_override: Boolean(it.local_resolver_override),
+    needs_review: Boolean(it.needs_review),
     resolver_mode: mode,
     aliases_text: Array.isArray(r?.aliases) ? r!.aliases!.join(", ") : "",
     default_value: r?.default_value != null ? String(r.default_value) : "",
@@ -239,6 +246,7 @@ export const IndicatorDictionaryView: React.FC<IndicatorDictionaryViewProps> = (
   isModal = false,
   onClose
 }) => {
+  const { federation, delegatedTarget } = useModules();
   const [items, setItems] = useState<IndicatorItem[]>([]);
   const [total, setTotal] = useState(0);
   const [categories, setCategories] = useState<string[]>([]);
@@ -368,12 +376,13 @@ export const IndicatorDictionaryView: React.FC<IndicatorDictionaryViewProps> = (
         source_kind: effectiveSourceKind,
         resolver,
         description: form.description,
-        is_active: form.is_active
+        is_active: form.is_active,
+        local_resolver_override: form.local_resolver_override
       };
       if (form.id) {
         await apiFetch(`/api/v1/rules/indicators/${form.id}`, {
           method: "PUT",
-          body: JSON.stringify(common)
+          body: JSON.stringify(form.needs_review ? { ...common, clear_needs_review: true } : common)
         });
         onNotify(`已更新指标「${form.name} (${form.code})」并刷新引擎解析缓存`);
       } else {
@@ -668,6 +677,24 @@ export const IndicatorDictionaryView: React.FC<IndicatorDictionaryViewProps> = (
                               </span>
                             )}
                           </>
+                        )}
+                        {it.local_resolver_override && (
+                          <span
+                            className="pill pill-blue"
+                            style={{ fontSize: 9.5, padding: "0 5px" }}
+                            title="总院基线升级时不覆盖本院取数解析器"
+                          >
+                            本院锁定
+                          </span>
+                        )}
+                        {it.needs_review && (
+                          <span
+                            className="pill pill-amber"
+                            style={{ fontSize: 9.5, padding: "0 5px" }}
+                            title="总院基线已更新此指标，本院保留了自定义解析器，请打开核对后保存"
+                          >
+                            总院已更新·待复核
+                          </span>
                         )}
                       </div>
                       {resSummary && (
@@ -1321,6 +1348,64 @@ export const IndicatorDictionaryView: React.FC<IndicatorDictionaryViewProps> = (
                       )}
                     </div>
                   )}
+                </div>
+              )}
+
+              {(federation.role === "spoke" || Boolean(delegatedTarget) || form.local_resolver_override || form.needs_review) && (
+                <div
+                  style={{
+                    borderTop: "1px dashed #cbd5e1",
+                    paddingTop: 12,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    ...(Boolean(delegatedTarget) && !form.local_resolver_override
+                      ? {
+                          background: "#fffbeb",
+                          border: "1px solid #fcd34d",
+                          borderRadius: 8,
+                          padding: 10
+                        }
+                      : {})
+                  }}
+                >
+                  {Boolean(delegatedTarget) && !form.local_resolver_override && (
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: "#b45309" }}>
+                      代管微调建议（G8）：正在远程配置分院指标解析器，推荐勾选锁定以防后续总院下发覆盖。
+                    </div>
+                  )}
+                  {form.needs_review && (
+                    <div
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: 7,
+                        fontSize: 12,
+                        background: "#fffbeb",
+                        border: "1px solid #fcd34d",
+                        color: "#92400e"
+                      }}
+                    >
+                      总院基线已更新该指标定义，当前保留了本院自定义取数解析器；核对无误后点击「保存并刷新缓存」将自动清除待复核标记。
+                    </div>
+                  )}
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      color: form.local_resolver_override ? "#1e40af" : "#334155",
+                      cursor: "pointer"
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form.local_resolver_override}
+                      onChange={(e) => setForm({ ...form, local_resolver_override: e.target.checked })}
+                    />
+                    <span>锁定本院取数解析器（总院基线升级时不覆盖）</span>
+                  </label>
                 </div>
               )}
             </div>

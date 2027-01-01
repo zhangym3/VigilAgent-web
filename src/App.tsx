@@ -3,7 +3,7 @@ import { Lock } from "lucide-react";
 import { AuthProvider, useAuth } from "./shell/AuthContext";
 import { ModuleProvider, useModules } from "./shell/ModuleContext";
 import { ModuleDisabledGuard } from "./shell/ModuleDisabledGuard";
-import { MODULE_DEFS, ModuleId, NavTarget, normalizeNavTarget } from "./shell/moduleRegistry";
+import { BusinessModuleId, MODULE_DEFS, ModuleId, NavTarget, normalizeNavTarget } from "./shell/moduleRegistry";
 import { TopCommandBar } from "./shell/TopCommandBar";
 import { ChangePasswordModal, LoginPage } from "./views/auth/LoginPage";
 import type { HisPopupRouteName, HisPopupRouteParams } from "./views/his-popup/HisPopupView";
@@ -80,6 +80,7 @@ const IamCenterModule = React.lazy(() => import("./modules/iam-center/IamCenterM
 const AiSecurityModule = React.lazy(() => import("./modules/ai-security/AiSecurityModule"));
 const DrgBoardModule = React.lazy(() => import("./modules/drg-board/DrgBoardModule"));
 const InsurCenterModule = React.lazy(() => import("./modules/insur-center/InsurCenterModule"));
+const FederationModule = React.lazy(() => import("./modules/federation/FederationModule"));
 const HisPopupView = React.lazy(() => import("./views/his-popup/HisPopupView"));
 
 const AppInner: React.FC<{
@@ -88,15 +89,30 @@ const AppInner: React.FC<{
   ctxEpoch: number;
   onContextSwitch: () => void;
 }> = ({ nav, onNavigate, ctxEpoch, onContextSwitch }) => {
-  const { isEnabled, toast, clearToast } = useModules();
+  const { isEnabled, isModuleAllowedByHub, toast, clearToast, federation, isDelegatedSpoke, delegatedTarget, exitDelegatedMode } = useModules();
   const { hasPerm, mustChangePwd, authSource } = useAuth();
   const norm = normalizeNavTarget(nav);
   const activeModule: ModuleId = norm.moduleId;
   const activeSubTab: string = norm.subTab;
 
-  const isBlocked = activeModule !== "module_hub" && !isEnabled(activeModule);
+  // Guard: never keep delegated proxy active when user leaves the federation module
+  useEffect(() => {
+    if (delegatedTarget && activeModule !== "federation") {
+      exitDelegatedMode("已离开医共体工作台，自动退出远程代管视角");
+    }
+  }, [activeModule, delegatedTarget, exitDelegatedMode]);
+
+  const isDelegatedLocked =
+    federation.role === "spoke" &&
+    activeModule !== "module_hub" &&
+    activeModule !== "federation" &&
+    !isModuleAllowedByHub(activeModule as BusinessModuleId);
+
+  const isBlocked =
+    activeModule !== "module_hub" && activeModule !== "federation" && !isEnabled(activeModule);
   const modPerm = MODULE_DEFS[activeModule]?.permCode;
-  const isForbidden = activeModule !== "module_hub" && Boolean(modPerm) && !hasPerm(modPerm || "");
+  const isForbidden =
+    activeModule !== "module_hub" && activeModule !== "federation" && Boolean(modPerm) && !hasPerm(modPerm || "");
 
   return (
     <div className="va-shell" data-module={activeModule}>
@@ -106,6 +122,42 @@ const AppInner: React.FC<{
         onNavigate={onNavigate}
         onContextSwitch={onContextSwitch}
       />
+
+      {delegatedTarget && (
+        <div
+          style={{
+            background: "linear-gradient(90deg, #312E81, #4338CA)",
+            color: "#FFFFFF",
+            padding: "6px 18px",
+            fontSize: 12.5,
+            fontWeight: 600,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12
+          }}
+        >
+          <span>
+            正在远程代管成员医院：{delegatedTarget.nodeName}（{delegatedTarget.nodeCode}） · 本标签页业务请求经 HMAC 代理转发并自动脱敏
+          </span>
+          <button
+            type="button"
+            onClick={() => exitDelegatedMode("已退出远程代管视角")}
+            style={{
+              background: "rgba(255,255,255,0.18)",
+              border: "1px solid rgba(255,255,255,0.35)",
+              color: "#FFFFFF",
+              borderRadius: 6,
+              padding: "2px 10px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer"
+            }}
+          >
+            退出代管
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div
@@ -131,7 +183,47 @@ const AppInner: React.FC<{
 
       <main className="va-main">
         <React.Fragment key={ctxEpoch}>
-          {isBlocked ? (
+          {isDelegatedLocked ? (
+            <div className="card" style={{ padding: 48, textAlign: "center", maxWidth: 520, margin: "40px auto" }}>
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 14,
+                  background: "#EEF2FF",
+                  color: "#4338CA",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  marginBottom: 14
+                }}
+              >
+                <Lock size={22} />
+              </div>
+              <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A", marginBottom: 6 }}>
+                该模块未对本院开放
+              </div>
+              <div style={{ fontSize: 13, color: "#64748B", marginBottom: 18, lineHeight: 1.6 }}>
+                成员分院可见模块由牵头总院统一控制。当前医院未开放模块【{MODULE_DEFS[activeModule].name}】，如需使用请联系牵头总院管理员在「医共体治理中心 → 成员医院台账 → 配置策略」中开启。
+              </div>
+              <div style={{ display: "inline-flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
+                >
+                  返回模块中心
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => onNavigate({ tab: "federation", subTab: isDelegatedSpoke ? "health" : "sync" })}
+                >
+                  {isDelegatedSpoke ? "查看托管运行状态" : "查看总院同步"}
+                </button>
+              </div>
+            </div>
+          ) : isBlocked ? (
             <ModuleDisabledGuard moduleId={activeModule} onNavigate={onNavigate} />
           ) : isForbidden ? (
             <div className="card" style={{ padding: 48, textAlign: "center", maxWidth: 480, margin: "40px auto" }}>
@@ -188,7 +280,7 @@ const AppInner: React.FC<{
                 <PolicyWikiModule subTab={activeSubTab} nav={nav} onNavigate={onNavigate} />
               )}
               {activeModule === "catalog" && (
-                <CatalogMapModule subTab={activeSubTab} nav={nav} />
+                <CatalogMapModule subTab={activeSubTab} nav={norm.raw} onNavigate={onNavigate} />
               )}
               {activeModule === "data_hub" && (
                 <DataHubModule subTab={activeSubTab} onNavigate={onNavigate} />
@@ -208,6 +300,30 @@ const AppInner: React.FC<{
               {activeModule === "insur" && (
                 <InsurCenterModule subTab={activeSubTab} />
               )}
+              {activeModule === "federation" &&
+                (federation.role === "standalone" ? (
+                  <div className="card" style={{ padding: 48, textAlign: "center", maxWidth: 480, margin: "40px auto" }}>
+                    <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A", marginBottom: 6 }}>
+                      联邦功能未启用
+                    </div>
+                    <div style={{ fontSize: 13, color: "#64748B", marginBottom: 18 }}>
+                      当前实例为单院独立运行模式（FEDERATION_ROLE=standalone），未开启联邦治理或总院同步功能。
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => onNavigate({ tab: "module_hub", subTab: "overview" })}
+                    >
+                      返回模块中心
+                    </button>
+                  </div>
+                ) : (
+                  <FederationModule
+                    subTab={activeSubTab}
+                    role={federation.role}
+                    onNavigate={onNavigate}
+                  />
+                ))}
             </Suspense>
           )}
         </React.Fragment>
@@ -224,7 +340,7 @@ const AuthGate: React.FC<{
   ctxEpoch: number;
   onContextSwitch: () => void;
 }> = ({ nav, onNavigate, ctxEpoch, onContextSwitch }) => {
-  const { authenticated, loading, user } = useAuth();
+  const { authenticated, loading, user, ssoError, clearSsoError } = useAuth();
   if (loading) {
     return (
       <div
@@ -243,6 +359,46 @@ const AuthGate: React.FC<{
     );
   }
   if (!authenticated) {
+    if (ssoError) {
+      return (
+        <div
+          style={{
+            minHeight: "100vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "#F5F7FB",
+            padding: 20
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 440,
+              width: "100%",
+              background: "#FFFFFF",
+              border: "1px solid #FECACA",
+              borderRadius: 12,
+              padding: 24,
+              boxShadow: "0 12px 32px rgba(15, 23, 42, 0.08)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12
+            }}
+          >
+            <strong style={{ fontSize: 16, color: "#991B1B" }}>HIS 免密单点登录失败</strong>
+            <div style={{ fontSize: 13, color: "#475569", lineHeight: 1.6 }}>{ssoError}</div>
+            <button
+              type="button"
+              className="va-btn va-btn-accent"
+              style={{ alignSelf: "flex-end" }}
+              onClick={clearSsoError}
+            >
+              返回账号密码登录
+            </button>
+          </div>
+        </div>
+      );
+    }
     return <LoginPage />;
   }
   const effectiveEpoch = ctxEpoch + (user?.id ? user.id * 1000 : 0);

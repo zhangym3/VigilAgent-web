@@ -1,6 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { ApiError, apiFetch } from "../lib/api";
-import { BUSINESS_MODULE_IDS, BusinessModuleId, GovernanceBanner } from "./moduleRegistry";
+import {
+  ApiError,
+  DelegatedTarget,
+  apiFetch,
+  getDelegatedTarget,
+  onDelegatedAutoExit,
+  onDelegatedChange,
+  setDelegatedTarget
+} from "../lib/api";
+import {
+  BUSINESS_MODULE_IDS,
+  BusinessModuleId,
+  GovernanceBanner,
+  isModuleVisibleInDelegatedSpoke
+} from "./moduleRegistry";
 
 export interface ModuleKpiItem {
   key: string;
@@ -98,11 +111,45 @@ const DEFAULT_GOV: GovernanceBanner = {
   rerank_enabled: true
 };
 
+export type FederationRole = "standalone" | "hub" | "spoke";
+export type FederationManagementMode = "self_managed" | "delegated";
+
+export interface FederationStatus {
+  role: FederationRole;
+  hub_url_configured: boolean;
+  default_install_policy: string;
+  app_version: string;
+  allow_delegated_manage?: boolean;
+  force_self_managed?: boolean;
+  capabilities?: string[];
+  management_mode?: FederationManagementMode;
+  effective_mode?: FederationManagementMode;
+  delegated_refused?: boolean;
+  visible_modules?: BusinessModuleId[] | null;
+  delegated_write_scopes?: BusinessModuleId[];
+}
+
+const DEFAULT_FEDERATION_STATUS: FederationStatus = {
+  role: "standalone",
+  hub_url_configured: false,
+  default_install_policy: "auto_ready_activate",
+  app_version: "",
+  management_mode: "self_managed",
+  effective_mode: "self_managed",
+  delegated_refused: false
+};
+
 interface ModuleContextValue {
   overview: ModulesOverviewApi | null;
   enabled: Record<BusinessModuleId, boolean>;
   alerts: ModuleAlertItem[];
   gov: GovernanceBanner;
+  federation: FederationStatus;
+  isDelegatedSpoke: boolean;
+  delegatedTarget: DelegatedTarget | null;
+  enterDelegatedMode: (target: DelegatedTarget) => void;
+  exitDelegatedMode: (msg?: string) => void;
+  pushToast: (msg: string) => void;
   loading: boolean;
   toast: string;
   clearToast: () => void;
@@ -111,6 +158,8 @@ interface ModuleContextValue {
   toggleModule: (moduleId: BusinessModuleId, targetEnabled: boolean, cascade?: boolean) => Promise<ToggleResult>;
   applyPreset: (presetCode: string) => Promise<boolean>;
   isEnabled: (moduleId: BusinessModuleId) => boolean;
+  isModuleAllowedByHub: (moduleId: BusinessModuleId) => boolean;
+  hasDelegatedWriteScope: (moduleId: BusinessModuleId) => boolean;
 }
 
 const ModuleContext = createContext<ModuleContextValue | null>(null);
@@ -123,6 +172,10 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
   const [enabled, setEnabled] = useState<Record<BusinessModuleId, boolean>>(DEFAULT_ENABLED);
   const [alerts, setAlerts] = useState<ModuleAlertItem[]>([]);
   const [gov, setGov] = useState<GovernanceBanner>(DEFAULT_GOV);
+  const [federation, setFederation] = useState<FederationStatus>(DEFAULT_FEDERATION_STATUS);
+  const [delegatedTarget, setDelegatedTargetState] = useState<DelegatedTarget | null>(() =>
+    getDelegatedTarget()
+  );
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState("");
 
@@ -130,6 +183,34 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 3200);
   }, []);
+
+  useEffect(() => {
+    const offChange = onDelegatedChange((next) => setDelegatedTargetState(next));
+    const offExit = onDelegatedAutoExit((msg) => {
+      pushToast(`已自动退出远程代管视角：${msg}`);
+    });
+    return () => {
+      offChange();
+      offExit();
+    };
+  }, [pushToast]);
+
+  const enterDelegatedMode = useCallback((target: DelegatedTarget) => {
+    setDelegatedTarget(target);
+    setDelegatedTargetState(target);
+  }, []);
+
+  const exitDelegatedMode = useCallback(
+    (msg?: string) => {
+      setDelegatedTarget(null);
+      setDelegatedTargetState(null);
+      if (msg) pushToast(msg);
+    },
+    [pushToast]
+  );
+
+  const isDelegatedSpoke =
+    federation.role === "spoke" && federation.effective_mode === "delegated";
 
   const refreshGov = useCallback(async () => {
     try {
@@ -151,10 +232,16 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
   const refreshAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, al] = await Promise.all([
+      const [ov, al, fed] = await Promise.all([
         apiFetch<ModulesOverviewApi>("/api/v1/modules").catch(() => null),
-        apiFetch<ModuleAlertItem[]>("/api/v1/modules/alerts").catch(() => [])
+        apiFetch<ModuleAlertItem[]>("/api/v1/modules/alerts").catch(() => []),
+        apiFetch<FederationStatus>("/api/v1/federation/status").catch(() => DEFAULT_FEDERATION_STATUS)
       ]);
+      if (fed && (fed.role === "standalone" || fed.role === "hub" || fed.role === "spoke")) {
+        setFederation(fed);
+      } else {
+        setFederation(DEFAULT_FEDERATION_STATUS);
+      }
       if (ov) {
         setOverview(ov);
         const next: Record<BusinessModuleId, boolean> = { ...DEFAULT_ENABLED };
@@ -227,6 +314,28 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
 
   const isEnabled = useCallback((moduleId: BusinessModuleId) => Boolean(enabled[moduleId]), [enabled]);
 
+  const isModuleAllowedByHub = useCallback(
+    (moduleId: BusinessModuleId) => {
+      if (federation.role !== "spoke") return true;
+      if (Array.isArray(federation.visible_modules)) {
+        return federation.visible_modules.includes(moduleId);
+      }
+      if (isDelegatedSpoke) {
+        return isModuleVisibleInDelegatedSpoke(moduleId);
+      }
+      return true;
+    },
+    [federation.role, federation.visible_modules, isDelegatedSpoke]
+  );
+
+  const hasDelegatedWriteScope = useCallback(
+    (moduleId: BusinessModuleId) => {
+      if (!isDelegatedSpoke) return true;
+      return Boolean(federation.delegated_write_scopes?.includes(moduleId));
+    },
+    [isDelegatedSpoke, federation.delegated_write_scopes]
+  );
+
   return (
     <ModuleContext.Provider
       value={{
@@ -234,6 +343,12 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
         enabled,
         alerts,
         gov,
+        federation,
+        isDelegatedSpoke,
+        delegatedTarget,
+        enterDelegatedMode,
+        exitDelegatedMode,
+        pushToast,
         loading,
         toast,
         clearToast: () => setToast(""),
@@ -241,7 +356,9 @@ export const ModuleProvider: React.FC<{ ctxEpoch: number; children: React.ReactN
         refreshGov,
         toggleModule,
         applyPreset,
-        isEnabled
+        isEnabled,
+        isModuleAllowedByHub,
+        hasDelegatedWriteScope
       }}
     >
       {children}

@@ -35,6 +35,7 @@ import {
   ApiLogsResp,
   EXPOSURE_LABEL,
   MultiSourceLogsResp,
+  RuleChainBundle,
   methodBadgeStyle
 } from "./apiCenterTypes";
 
@@ -119,7 +120,7 @@ export const ApiLogsTab: React.FC<{
   categories: ApiCategoryMeta[];
   initialEndpointKey: string;
   initialOnlyFailed: boolean;
-  onReplayToDebugger: (log: ApiLogDetail) => void;
+  onReplayToDebugger?: (log: ApiLogDetail) => void;
 }> = ({ categories, initialEndpointKey, initialOnlyFailed, onReplayToDebugger }) => {
   const [source, setSource] = useState<ApiLogSource>("http");
   const [hours, setHours] = useState<number | null>(24);
@@ -155,6 +156,9 @@ export const ApiLogsTab: React.FC<{
   const [httpDetail, setHttpDetail] = useState<ApiLogDetail | null>(null);
   const [httpDetailLoading, setHttpDetailLoading] = useState(false);
   const [selectedMultiRow, setSelectedMultiRow] = useState<Record<string, unknown> | null>(null);
+  const [auditRunChain, setAuditRunChain] = useState<RuleChainBundle | null>(null);
+  const [auditRunChainLoading, setAuditRunChainLoading] = useState(false);
+  const chainSeqRef = useRef(0);
 
   // Purge modal state
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -308,6 +312,26 @@ export const ApiLogsTab: React.FC<{
     }
   }, [notify]);
 
+  const openAuditRunDetail = useCallback(async (row: Record<string, unknown>) => {
+    setSelectedMultiRow(row);
+    const runId = Number(row.id);
+    if (!Number.isInteger(runId) || runId <= 0) {
+      setAuditRunChain(null);
+      return;
+    }
+    const seq = ++chainSeqRef.current;
+    setAuditRunChainLoading(true);
+    setAuditRunChain(null);
+    try {
+      const chain = await apiFetch<RuleChainBundle>(`/api/v1/api-center/logs/audit-runs/${runId}/chain`);
+      if (seq === chainSeqRef.current) setAuditRunChain(chain);
+    } catch {
+      if (seq === chainSeqRef.current) setAuditRunChain(null);
+    } finally {
+      if (seq === chainSeqRef.current) setAuditRunChainLoading(false);
+    }
+  }, []);
+
   const switchSource = (next: ApiLogSource) => {
     setSource(next);
     setPage(1);
@@ -315,6 +339,8 @@ export const ApiLogsTab: React.FC<{
     setSelectedHttpId(null);
     setHttpDetail(null);
     setSelectedMultiRow(null);
+    setAuditRunChain(null);
+    setAuditRunChainLoading(false);
   };
 
   const handleQuickFilter = (patch: QuickFilterPatch) => {
@@ -478,6 +504,8 @@ export const ApiLogsTab: React.FC<{
     if (currentIndex <= 0) return;
     if (source === "http") {
       void openHttpLogDetail(httpRows[currentIndex - 1].id);
+    } else if (source === "audit_run") {
+      void openAuditRunDetail(multiRows[currentIndex - 1]);
     } else {
       setSelectedMultiRow(multiRows[currentIndex - 1]);
     }
@@ -488,6 +516,8 @@ export const ApiLogsTab: React.FC<{
     if (currentIndex < 0 || currentIndex >= len - 1) return;
     if (source === "http") {
       void openHttpLogDetail(httpRows[currentIndex + 1].id);
+    } else if (source === "audit_run") {
+      void openAuditRunDetail(multiRows[currentIndex + 1]);
     } else {
       setSelectedMultiRow(multiRows[currentIndex + 1]);
     }
@@ -974,6 +1004,25 @@ export const ApiLogsTab: React.FC<{
               <button
                 type="button"
                 className="va-btn va-btn-sm"
+                title="一键仅看 HIS 适配网关（HISPost* / FeeHisInterface）调用日志"
+                style={{
+                  height: 30,
+                  borderColor: categoryCode === "his_compat" ? "#5EEAD4" : undefined,
+                  background: categoryCode === "his_compat" ? "#F0FDFA" : undefined,
+                  color: categoryCode === "his_compat" ? "#0F766E" : undefined,
+                  fontWeight: categoryCode === "his_compat" ? 600 : undefined
+                }}
+                onClick={() => {
+                  setCategoryCode((prev) => (prev === "his_compat" ? "" : "his_compat"));
+                  setPage(1);
+                }}
+              >
+                <ShieldCheck size={12} /> HIS 适配网关
+              </button>
+
+              <button
+                type="button"
+                className="va-btn va-btn-sm"
                 style={{
                   height: 30,
                   borderColor: onlySlow ? "#FCD34D" : undefined,
@@ -1193,13 +1242,27 @@ export const ApiLogsTab: React.FC<{
                         </div>
                       </td>
                       <td>
-                        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-                          <span className={`va-pill ${httpStatusPillClass(row.http_status, row.is_success)}`} style={{ fontSize: 11, padding: "1px 7px" }}>
-                            {row.http_status}
-                          </span>
-                          {row.biz_code && (
-                            <span style={{ fontSize: 10.5, color: "#64748B", fontFamily: "ui-monospace, monospace" }}>
-                              {row.biz_code}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                            <span className={`va-pill ${httpStatusPillClass(row.http_status, row.is_success)}`} style={{ fontSize: 11, padding: "1px 7px" }}>
+                              {row.http_status}
+                            </span>
+                            {row.biz_code && (
+                              <span style={{ fontSize: 10.5, color: "#64748B", fontFamily: "ui-monospace, monospace" }}>
+                                {row.biz_code}
+                              </span>
+                            )}
+                          </div>
+                          {row.audit_decision && (
+                            <span className={`va-pill ${decisionPillClass(row.audit_decision)}`} style={{ fontSize: 10, padding: "0 6px" }}>
+                              {["block", "hard_block", "reject", "deny"].includes(row.audit_decision.toLowerCase())
+                                ? "硬阻断"
+                                : ["warn", "warning", "review"].includes(row.audit_decision.toLowerCase())
+                                  ? "警告"
+                                  : ["pass", "allow", "ok"].includes(row.audit_decision.toLowerCase())
+                                    ? "通过"
+                                    : row.audit_decision}
+                              {row.rule_hit_count != null ? ` · 命中 ${row.rule_hit_count} 条` : ""}
                             </span>
                           )}
                         </div>
@@ -1246,7 +1309,7 @@ export const ApiLogsTab: React.FC<{
                     <tr
                       key={String(r.id)}
                       className={`va-apilog-row ${isBad ? "row-error" : ""} ${isSelected ? "row-selected" : ""}`}
-                      onClick={() => setSelectedMultiRow(r)}
+                      onClick={() => void openAuditRunDetail(r)}
                     >
                       <td className="tabular">#{String(r.id)}</td>
                       <td className="tabular" style={{ fontSize: 11.5, color: "#64748B", whiteSpace: "nowrap" }}>{formatLocalDateTime(r.created_at as string | null | undefined)}</td>
@@ -1454,6 +1517,8 @@ export const ApiLogsTab: React.FC<{
         httpDetail={httpDetail}
         httpLoading={httpDetailLoading}
         multiRow={selectedMultiRow}
+        auditRunChain={auditRunChain}
+        auditRunChainLoading={auditRunChainLoading}
         categories={categories}
         currentIndex={currentIndex}
         totalInPage={source === "http" ? httpRows.length : multiRows.length}
@@ -1463,6 +1528,8 @@ export const ApiLogsTab: React.FC<{
           setSelectedHttpId(null);
           setHttpDetail(null);
           setSelectedMultiRow(null);
+          setAuditRunChain(null);
+          setAuditRunChainLoading(false);
         }}
         onReplayToDebugger={onReplayToDebugger}
         onQuickFilter={handleQuickFilter}

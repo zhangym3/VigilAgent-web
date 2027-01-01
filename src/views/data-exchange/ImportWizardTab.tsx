@@ -1,5 +1,15 @@
 import React, { useState } from "react";
-import { AlertTriangle, CheckCircle2, Lock, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  History,
+  Lock,
+  RotateCcw,
+  ShieldCheck,
+  Upload
+} from "lucide-react";
 import {
   BundleCommitRes,
   BundleConflictPolicy,
@@ -10,9 +20,67 @@ import {
   dryRunBundle,
   inspectBundleUpload
 } from "../../api/exchangeApi";
+import { formatBytes, labelFormat, labelModule } from "./exchangeLabels";
 
-export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean) => void }> = ({ onToast }) => {
+const CONFLICT_OPTIONS: Array<{
+  value: BundleConflictPolicy;
+  title: string;
+  badge?: string;
+  desc: string;
+}> = [
+  {
+    value: "upsert_merge",
+    title: "合并更新",
+    badge: "推荐",
+    desc: "已有记录按包内新版更新，同时保留本院自己新增的内容。"
+  },
+  {
+    value: "skip_existing",
+    title: "只新增不覆盖",
+    desc: "遇到本院已有的编码或规则自动跳过，只补充缺少的新项。"
+  },
+  {
+    value: "replace_scoped",
+    title: "按范围替换",
+    desc: "用包内内容完整对齐对应范围（请谨慎选择）。"
+  }
+];
+
+const PUBLISH_OPTIONS: Array<{
+  value: PublishPolicy;
+  title: string;
+  badge?: string;
+  desc: string;
+}> = [
+  {
+    value: "force_draft",
+    title: "先存为草稿",
+    badge: "最安全",
+    desc: "导入的规则不立即拦截业务，人工复核确认后再启用。"
+  },
+  {
+    value: "ready_shadow_rollout",
+    title: "先试运行观察",
+    desc: "数据齐备的规则只记录命中不阻断，适合正式升级前验证。"
+  },
+  {
+    value: "ready_only_keep_status",
+    title: "齐备的直接保持原态",
+    desc: "所需数据已就绪的规则保持原状态，缺数据的自动降为草稿。"
+  },
+  {
+    value: "keep_status",
+    title: "完全沿用原状态",
+    desc: "直接保持安装包里的启用/停用状态（需管理员授权）。"
+  }
+];
+
+export const ImportWizardTab: React.FC<{
+  onToast: (msg: string, isErr?: boolean) => void;
+  onGoHistory?: () => void;
+}> = ({ onToast, onGoHistory }) => {
   const [file, setFile] = useState<File | null>(null);
+  const [isDrag, setIsDrag] = useState(false);
   const [decKey, setDecKey] = useState("");
   const [conflictPolicy, setConflictPolicy] = useState<BundleConflictPolicy>("upsert_merge");
   const [publishPolicy, setPublishPolicy] = useState<PublishPolicy>("force_draft");
@@ -22,9 +90,30 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
   const [commitRes, setCommitRes] = useState<BundleCommitRes | null>(null);
   const [busy, setBusy] = useState("");
 
+  const isEncFile = Boolean(file && file.name.toLowerCase().endsWith(".enc"));
+
+  const resetAll = () => {
+    setFile(null);
+    setDecKey("");
+    setInspectRes(null);
+    setDryRunRes(null);
+    setCommitRes(null);
+  };
+
+  const pickFile = (next: File | null) => {
+    setFile(next);
+    setInspectRes(null);
+    setDryRunRes(null);
+    setCommitRes(null);
+  };
+
   const handleInspect = async () => {
     if (!file) {
-      onToast("请选择 .vpkg.zip 或 .vpkg.enc 资产包", true);
+      onToast("请先选择一个 .vpkg.zip 或 .vpkg.enc 安装包", true);
+      return;
+    }
+    if (isEncFile && !decKey.trim()) {
+      onToast("这是加密安装包 (.enc)，请先输入解密口令", true);
       return;
     }
     setBusy("inspect");
@@ -36,9 +125,9 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
       if (decKey.trim()) fd.append("decryption_key", decKey.trim());
       const res = await inspectBundleUpload(fd);
       setInspectRes(res);
-      onToast(`预检解包成功：${res.job_code}`);
+      onToast(`校验通过：已识别 ${Object.keys(res.module_counts).length} 类资产（任务 ${res.job_code}）`);
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "解包预检失败", true);
+      onToast(e instanceof Error ? e.message : "上传校验失败，请检查文件或口令", true);
     } finally {
       setBusy("");
     }
@@ -54,9 +143,9 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
         decryption_key: decKey.trim() || null
       });
       setDryRunRes(res);
-      onToast("Dry-Run Diff 完成");
+      onToast("差异预览完成，请核对无误后再点击「确认正式入库」");
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "Dry-Run 失败", true);
+      onToast(e instanceof Error ? e.message : "差异预览失败", true);
     } finally {
       setBusy("");
     }
@@ -72,7 +161,7 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
         decryption_key: decKey.trim() || null
       });
       setCommitRes(res);
-      onToast(`导入成功：任务 ${res.job_code}`);
+      onToast(`导入成功：任务 ${res.job_code} 已完成入库`);
     } catch (e) {
       onToast(e instanceof Error ? e.message : "导入提交失败", true);
     } finally {
@@ -80,140 +169,341 @@ export const ImportWizardTab: React.FC<{ onToast: (msg: string, isErr?: boolean)
     }
   };
 
+  const step1Done = Boolean(inspectRes);
+  const step2Done = Boolean(dryRunRes);
+  const step3Done = Boolean(commitRes);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {/* Step 1 */}
-      <div className="va-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-        <strong style={{ fontSize: 14 }}>① 上传并验证资产包（Inspect · 防炸弹 / 验签 / AES-256-GCM 解密）</strong>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      {/* Visual 3-Step Progress Bar */}
+      <div className="va-dx-stepper" aria-label="导入步骤进度">
+        <div className={`va-dx-stepper-item ${step1Done ? "is-done" : "is-active"}`}>
+          <span className="va-dx-stepper-circle">{step1Done ? <Check size={14} /> : "1"}</span>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>上传并校验包</div>
+            <div style={{ fontSize: 11.5, opacity: 0.85 }}>安全验签 / 解密读取</div>
+          </div>
+        </div>
+        <div className={`va-dx-stepper-item ${step2Done ? "is-done" : step1Done ? "is-active" : ""}`}>
+          <span className="va-dx-stepper-circle">{step2Done ? <Check size={14} /> : "2"}</span>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>预览变更差异</div>
+            <div style={{ fontSize: 11.5, opacity: 0.85 }}>尚未写入，先看影响</div>
+          </div>
+        </div>
+        <div className={`va-dx-stepper-item ${step3Done ? "is-done" : step2Done ? "is-active" : ""}`}>
+          <span className="va-dx-stepper-circle">{step3Done ? <Check size={14} /> : "3"}</span>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>确认正式入库</div>
+            <div style={{ fontSize: 11.5, opacity: 0.85 }}>出错支持一键撤回</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Step 1: Upload & Inspect */}
+      <div className="va-dx-card">
+        <div className="va-dx-card-hdr">
+          <div>
+            <div className="va-dx-step-title">
+              <span className="va-dx-step-num">1</span>
+              <span>上传并校验安装包</span>
+            </div>
+            <div className="va-dx-subtext" style={{ marginTop: 3 }}>
+              这一步只做安全检查和读取清单，不会修改本院任何线上数据。
+            </div>
+          </div>
+          {(file || inspectRes) && (
+            <button type="button" className="va-dx-btn va-dx-btn-sm" onClick={resetAll}>
+              <RotateCcw size={12.5} />
+              重新选择文件
+            </button>
+          )}
+        </div>
+
+        <div
+          className={`va-dx-dropzone ${isDrag ? "is-drag" : ""} ${file ? "has-file" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDrag(true);
+          }}
+          onDragLeave={() => setIsDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDrag(false);
+            const dropped = e.dataTransfer.files?.[0] || null;
+            if (dropped) pickFile(dropped);
+          }}
+        >
           <input
             type="file"
             accept=".zip,.enc"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] || null);
-              setInspectRes(null);
-              setDryRunRes(null);
-              setCommitRes(null);
-            }}
+            className="va-dx-dropzone-input"
+            aria-label="上传资产安装包"
+            onChange={(e) => pickFile(e.target.files?.[0] || null)}
           />
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Lock size={13} color="#D97706" />
+          <div className="va-dx-dropzone-icon">
+            <Upload size={20} />
+          </div>
+          {file ? (
+            <>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0e7490" }}>{file.name}</div>
+              <div style={{ fontSize: 12, color: "#64748b" }}>
+                大小：{formatBytes(file.size)}
+                {isEncFile ? " · 已识别为加密安装包，请在下方输入口令" : " · 点击或拖拽可更换"}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: "#0f172a" }}>
+                点击选择或拖拽安装包到此处
+              </div>
+              <div style={{ fontSize: 12, color: "#64748b" }}>
+                支持本系统导出的 <code>.vpkg.zip</code> 或加密包 <code>.vpkg.enc</code>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 280px" }}>
+            <Lock size={15} color={isEncFile ? "#b45309" : "#94a3b8"} />
             <input
               type="password"
-              className="input"
+              className={`va-dx-input ${isEncFile && !decKey.trim() ? "is-warn" : ""}`}
+              style={{ maxWidth: 320 }}
               value={decKey}
               onChange={(e) => setDecKey(e.target.value)}
-              placeholder="若为 .vpkg.enc 请输入解密口令"
-              style={{ width: 220, fontSize: 12 }}
+              placeholder={isEncFile ? "必填：请输入该加密包的解密口令" : "若是加密包 (.enc) 请填写解密口令"}
             />
           </div>
-          <button type="button" className="va-btn va-btn-soft" onClick={() => void handleInspect()} disabled={!file || busy === "inspect"}>
-            <Upload size={13} /> {busy === "inspect" ? "解包校验中..." : "上传预检"}
+          <button
+            type="button"
+            className="va-dx-btn va-dx-btn-primary"
+            disabled={!file || busy === "inspect"}
+            onClick={() => void handleInspect()}
+          >
+            <ShieldCheck size={15} />
+            {busy === "inspect" ? "正在校验解包..." : "开始校验安装包"}
           </button>
         </div>
+
         {inspectRes && (
-          <div style={{ padding: 10, borderRadius: 8, background: "#F8FAFC", border: "1px solid #E2E8F0", fontSize: 12 }}>
-            任务号：<strong>{inspectRes.job_code}</strong> ｜ 格式：{inspectRes.format}{inspectRes.was_encrypted ? "（已解密）" : ""} ｜ 模块数：{Object.keys(inspectRes.module_counts).length}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="va-dx-callout success">
+              <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>
+                校验通过！任务号 <strong className="va-dx-mono">{inspectRes.job_code}</strong> · 文件类型：
+                <strong>{labelFormat(inspectRes.format)}</strong>
+                {inspectRes.was_encrypted ? "（已解密）" : ""} · 共包含{" "}
+                <strong>{Object.keys(inspectRes.module_counts).length}</strong> 类资产：
+              </span>
+            </div>
+            <div className="va-dx-mod-grid">
               {Object.entries(inspectRes.module_counts).map(([k, v]) => (
-                <span key={k} className="va-pill va-pill-slate" style={{ fontSize: 11 }}>{k}: {v}</span>
+                <div key={k} className="va-dx-mod-chip" title={k}>
+                  <span className="va-dx-mod-chip-name">{labelModule(k)}</span>
+                  <span className="va-dx-mod-chip-num">{v.toLocaleString()}</span>
+                </div>
               ))}
             </div>
           </div>
         )}
       </div>
 
-      {/* Step 2 */}
+      {/* Step 2: Conflict Policy & Diff Preview */}
       {inspectRes && (
-        <div className="va-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-          <strong style={{ fontSize: 14 }}>② 冲突策略与 Dry-Run 差异预检</strong>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-            <select className="select" value={conflictPolicy} onChange={(e) => setConflictPolicy(e.target.value as BundleConflictPolicy)} style={{ fontSize: 12.5 }}>
-              <option value="upsert_merge">合并更新（upsert_merge，保留本地独有项）</option>
-              <option value="skip_existing">仅新增（skip_existing）</option>
-              <option value="replace_scoped">范围镜像（replace_scoped）</option>
-            </select>
-            <select className="select" value={publishPolicy} onChange={(e) => setPublishPolicy(e.target.value as PublishPolicy)} style={{ fontSize: 12.5 }}>
-              <option value="force_draft">规则强制置为草稿（安全推荐）</option>
-              <option value="ready_only_keep_status">就绪规则保持原态，未就绪自动降草稿</option>
-              <option value="ready_shadow_rollout">升级推荐：就绪新增/变更规则先 shadow 试跑</option>
-              <option value="keep_status">保留原发布状态（需授权）</option>
-            </select>
-            <button type="button" className="va-btn va-btn-soft" onClick={() => void handleDryRun()} disabled={busy === "dry-run"}>
-              {busy === "dry-run" ? "分析中..." : "执行 Dry-Run"}
+        <div className="va-dx-card">
+          <div>
+            <div className="va-dx-step-title">
+              <span className="va-dx-step-num">2</span>
+              <span>选择处理方式并预览差异</span>
+            </div>
+            <div className="va-dx-subtext" style={{ marginTop: 3 }}>
+              设定遇到相同编码或规则时怎么处理；点击「预览变更差异」后可先看到新增与已有数量。
+            </div>
+          </div>
+
+          <div className="va-dx-field">
+            <span className="va-dx-field-label">遇到已存在的数据时如何处理？</span>
+            <div className="va-dx-radio-grid">
+              {CONFLICT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`va-dx-radio-card ${conflictPolicy === opt.value ? "active" : ""}`}
+                  onClick={() => setConflictPolicy(opt.value)}
+                >
+                  <span className="va-dx-radio-title">
+                    {opt.title}
+                    {opt.badge && <span className="va-dx-badge va-dx-badge-cyan">{opt.badge}</span>}
+                  </span>
+                  <span className="va-dx-radio-desc">{opt.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="va-dx-field">
+            <span className="va-dx-field-label">导入后的新规则是否立即生效？</span>
+            <div className="va-dx-radio-grid">
+              {PUBLISH_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`va-dx-radio-card ${publishPolicy === opt.value ? "active" : ""}`}
+                  onClick={() => setPublishPolicy(opt.value)}
+                >
+                  <span className="va-dx-radio-title">
+                    {opt.title}
+                    {opt.badge && <span className="va-dx-badge va-dx-badge-green">{opt.badge}</span>}
+                  </span>
+                  <span className="va-dx-radio-desc">{opt.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button
+              type="button"
+              className="va-dx-btn va-dx-btn-soft"
+              disabled={busy === "dry-run"}
+              onClick={() => void handleDryRun()}
+            >
+              {busy === "dry-run" ? "正在比对差异..." : "预览变更差异（不写入）"}
+              <ArrowRight size={14} />
             </button>
           </div>
+
           {dryRunRes && (
-            <div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {dryRunRes.diff_summary.consortium_catalog_blocked && (
-                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: 8, borderRadius: 8, background: "#FEF2F2", color: "#DC2626", fontSize: 12, marginBottom: 8 }}>
-                  <AlertTriangle size={14} /> 当前为医共体成员医院，提交包含共享标准目录（std_item/std_category）的包将被权限拦截 (403)。
+                <div className="va-dx-callout danger">
+                  <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>
+                    当前医院为医共体成员院，标准共享目录由牵头总院统一维护，因此系统将拦截写入此包含标准目录的资产包。
+                  </span>
                 </div>
               )}
+
               {(dryRunRes.diff_summary.ignored_modules || []).length > 0 && (
-                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: 8, borderRadius: 8, background: "#FFFBEB", border: "1px solid #FCD34D", color: "#92400E", fontSize: 12, marginBottom: 8 }}>
-                  <AlertTriangle size={14} /> 已自动忽略并保护目标院数据：{(dryRunRes.diff_summary.ignored_modules || []).join("、")}（零写入）。
+                <div className="va-dx-callout warn">
+                  <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>
+                    为保护本院现有数据，以下内容已自动跳过不写入：
+                    <strong>
+                      {(dryRunRes.diff_summary.ignored_modules || []).map(labelModule).join("、")}
+                    </strong>
+                  </span>
                 </div>
               )}
+
               {(dryRunRes.diff_summary.warnings || []).map((w) => (
-                <div key={w.code} style={{ display: "flex", alignItems: "center", gap: 6, padding: 8, borderRadius: 8, background: "#FFFBEB", border: "1px solid #FCD34D", color: "#B45309", fontSize: 12, marginBottom: 8 }}>
-                  <AlertTriangle size={14} /> {w.message}
+                <div key={w.code} className="va-dx-callout warn">
+                  <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{w.message}</span>
                 </div>
               ))}
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                <thead>
-                  <tr style={{ background: "#F8FAFC", textAlign: "left" }}>
-                    <th style={{ padding: "6px 8px", borderBottom: "1px solid #E2E8F0" }}>模块</th>
-                    <th style={{ padding: "6px 8px", borderBottom: "1px solid #E2E8F0" }}>总数</th>
-                    <th style={{ padding: "6px 8px", borderBottom: "1px solid #E2E8F0" }}>拟新增</th>
-                    <th style={{ padding: "6px 8px", borderBottom: "1px solid #E2E8F0" }}>已存在</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Object.entries(dryRunRes.diff_summary.module_diff).map(([mod, d]) => (
-                    <tr key={mod}>
-                      <td style={{ padding: "6px 8px", borderBottom: "1px solid #F1F5F9", fontFamily: "ui-monospace, Consolas, monospace" }}>{mod}</td>
-                      <td style={{ padding: "6px 8px", borderBottom: "1px solid #F1F5F9" }}>{d.total}</td>
-                      <td style={{ padding: "6px 8px", borderBottom: "1px solid #F1F5F9", color: "#059669" }}>{d.insert ?? "-"}</td>
-                      <td style={{ padding: "6px 8px", borderBottom: "1px solid #F1F5F9", color: "#64748B" }}>{d.existing ?? "-"}</td>
+
+              <div className="va-dx-table-wrap">
+                <table className="va-dx-table">
+                  <thead>
+                    <tr>
+                      <th>资产模块</th>
+                      <th style={{ textAlign: "right" }}>包内总数</th>
+                      <th style={{ textAlign: "right" }}>预计新增</th>
+                      <th style={{ textAlign: "right" }}>本院已有</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {Object.entries(dryRunRes.diff_summary.module_diff).map(([mod, d]) => (
+                      <tr key={mod}>
+                        <td>
+                          <strong>{labelModule(mod)}</strong>
+                          <span style={{ marginLeft: 8, fontSize: 11, color: "#94a3b8" }} className="va-dx-mono">
+                            {mod}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                          {d.total.toLocaleString()}
+                        </td>
+                        <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                          {d.insert != null ? (
+                            <span className="va-dx-badge va-dx-badge-green">+{d.insert.toLocaleString()}</span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                          {d.existing != null ? (
+                            <span className="va-dx-badge va-dx-badge-slate">{d.existing.toLocaleString()}</span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Step 3 */}
+      {/* Step 3: Commit */}
       {dryRunRes && !commitRes && (
-        <div className="va-card" style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 12.5, color: "#475569" }}>
-            确认后将加域级互斥锁并原子合并入库，完成后自动刷新规则与 DRG 缓存及租户基线指纹。
-          </span>
+        <div className="va-dx-action-bar">
+          <div className="va-dx-summary-line">
+            确认无误后将安全写入本院数据库，并自动留存快照。如果导入后发现问题，随时可在「<strong>操作记录与撤回</strong>」中一键退回。
+          </div>
           <button
             type="button"
-            className="va-btn va-btn-accent"
-            onClick={() => void handleCommit()}
+            className="va-dx-btn va-dx-btn-primary"
             disabled={busy === "commit" || dryRunRes.diff_summary.consortium_catalog_blocked}
+            onClick={() => void handleCommit()}
           >
-            {busy === "commit" ? "正在提交入库..." : "③ 确认提交导入"}
+            {busy === "commit" ? "正在正式入库..." : "③ 确认正式入库"}
           </button>
         </div>
       )}
 
       {commitRes && (
-        <div className="va-card" style={{ padding: 16, background: "#ECFDF5", borderColor: "#A7F3D0", color: "#065F46" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 14 }}>
-            <CheckCircle2 size={18} /> 资产包导入完成（{commitRes.job_code}）
+        <div className="va-dx-card" style={{ background: "#ecfdf5", borderColor: "#a7f3d0" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#065f46", fontSize: 15, fontWeight: 700 }}>
+            <CheckCircle2 size={20} />
+            导入成功！（任务号 {commitRes.job_code}）
           </div>
-          <div style={{ fontSize: 12.5, marginTop: 6 }}>
-            向量同步策略：<strong>{commitRes.vector_sync_strategy}</strong>
-            {commitRes.rollback_snapshot_ready ? " ｜ 核心 5 表回滚快照已就绪" : ""}
+          <div style={{ fontSize: 12.5, color: "#047857", lineHeight: 1.6 }}>
+            {commitRes.rollback_snapshot_ready
+              ? "已自动保存回滚快照，如需还原可随时撤回。"
+              : "已写入完成并刷新系统缓存。"}
             {(commitRes.retained_shared_assets || []).length > 0
-              ? ` ｜ 回滚默认保留共享目录：${(commitRes.retained_shared_assets || []).join("、")}`
+              ? ` 若后续撤回，将默认保留共享目录：${(commitRes.retained_shared_assets || []).map(labelModule).join("、")}。`
               : ""}
-            {" ｜ "}写入汇总：{JSON.stringify(commitRes.counts)}
+          </div>
+
+          <div className="va-dx-mod-grid">
+            {Object.entries(commitRes.counts || {}).map(([k, v]) => (
+              <div key={k} className="va-dx-mod-chip" style={{ background: "#ffffff", borderColor: "#a7f3d0" }} title={k}>
+                <span className="va-dx-mod-chip-name">{labelModule(k)}</span>
+                <span className="va-dx-mod-chip-num" style={{ color: "#047857" }}>
+                  {Number(v).toLocaleString()}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" className="va-dx-btn" onClick={resetAll}>
+              继续导入下一个包
+            </button>
+            {onGoHistory && (
+              <button type="button" className="va-dx-btn va-dx-btn-primary" onClick={onGoHistory}>
+                <History size={14} />
+                查看操作记录 / 撤回
+              </button>
+            )}
           </div>
         </div>
       )}

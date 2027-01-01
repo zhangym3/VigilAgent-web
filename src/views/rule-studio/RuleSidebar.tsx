@@ -11,6 +11,7 @@ import {
 } from "./ruleTypes";
 
 interface RuleSidebarProps {
+  readOnly?: boolean;
   rules: RuleSummary[];
   total: number;
   page: number;
@@ -49,6 +50,7 @@ const BINDING_LABEL: Record<string, string> = {
 };
 
 export const RuleSidebar: React.FC<RuleSidebarProps> = ({
+  readOnly = false,
   rules,
   total,
   page,
@@ -514,6 +516,20 @@ export const RuleSidebar: React.FC<RuleSidebarProps> = ({
           selectedRule && !isSelectedInList ? (
             <div style={{ fontSize: 11.5, color: "var(--text-muted)", padding: "14px 10px", textAlign: "center", lineHeight: 1.5 }}>
               列表中无其他匹配规则，可清空搜索查看全部
+            </div>
+          ) : readOnly ? (
+            totalAllRules === 0 && total === 0 && !keyword.trim() && activeFilterCount === 0 ? (
+              <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>
+                暂无已下发规则<br />牵头总院尚未下发或已全部撤销
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>
+                暂无匹配规则<br />可点击「筛选」重置条件
+              </div>
+            )
+          ) : totalAllRules === 0 && total === 0 && !keyword.trim() && activeFilterCount === 0 ? (
+            <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>
+              暂无规则<br />可点击上方「新建向导」或「导入」创建
             </div>
           ) : (
             <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "22px 10px", textAlign: "center", lineHeight: 1.5 }}>

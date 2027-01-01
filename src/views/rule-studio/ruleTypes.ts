@@ -302,6 +302,16 @@ export const QUAL_SCORE_BAND_META: Record<
   "10-12": { label: "10–12分（严重违规/终止资格高危）", shortLabel: "记分 10–12分", color: "#B91C1C", bg: "#FEE2E2", border: "#FCA5A5" }
 };
 
+export interface HubGovernanceMeta {
+  origin?: "hub_managed" | string;
+  hub_release_tag?: string;
+  hub_rule_hash?: string;
+  lock_mode?: RuleLockMode | string;
+  allowed_levels?: string[];
+  tier_filtered?: boolean;
+  archived_by_hub?: boolean;
+}
+
 export interface RuleActionConfig {
   memo?: string;
   ok_msg?: string;
@@ -322,6 +332,7 @@ export interface RuleActionConfig {
   adjust_data?: unknown;
   level_change?: unknown;
   org_scope?: RuleOrgScope;
+  hub_governance?: HubGovernanceMeta;
   region_config?: RuleRegionConfig;
   regulatory_meta?: RuleRegulatoryMeta;
   [key: string]: unknown;
@@ -362,6 +373,7 @@ export interface RuleSummary {
   rule_kind: RuleKind;
   severity: RuleSeverity;
   status: RuleStatus;
+  rule_version?: string;
   trigger_on?: string;
   binding_count?: number;
   binding_counts_by_type?: { item: number; category: number; interface: number };
@@ -476,6 +488,8 @@ export interface IndicatorItem {
   description?: string;
   is_active: boolean;
   is_custom?: boolean;
+  local_resolver_override?: boolean;
+  needs_review?: boolean;
 }
 
 export interface BuiltinOption {

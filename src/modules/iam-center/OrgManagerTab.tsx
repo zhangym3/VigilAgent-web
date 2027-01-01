@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Building2, ExternalLink, Pencil, Plus, Power, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { Building2, ExternalLink, Pencil, Plus, Power, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { PermGuard } from "../../components/PermGuard";
 import { apiFetch } from "../../lib/api";
 import { useAuth } from "../../shell/AuthContext";
@@ -182,6 +182,29 @@ export const OrgManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStats
       onStatsDirty?.();
     } catch (err) {
       flash(err instanceof Error ? err.message : `${actionLabel}失败`, true);
+    }
+  };
+
+  const handleDeleteOrg = async (org: OrgItem) => {
+    if (
+      !window.confirm(
+        `确认永久删除成员医院「${org.org_name} (${org.org_code})」？\n删除后将同步清理该院区下的初始化科室、角色、用户及功能配置（不影响牵头总院）。`
+      )
+    ) {
+      return;
+    }
+    try {
+      await apiFetch(`/api/v1/orgs/${encodeURIComponent(org.org_code)}`, {
+        method: "DELETE"
+      });
+      if (activeOrgId === org.org_code) {
+        await switchActiveOrg(homeOrgId);
+      }
+      flash(`已删除成员医院【${org.org_name}】`);
+      await loadOrgs();
+      onStatsDirty?.();
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "删除成员医院失败", true);
     }
   };
 
@@ -440,6 +463,14 @@ export const OrgManagerTab: React.FC<{ onStatsDirty?: () => void }> = ({ onStats
                               onClick={() => void toggleStatus(org)}
                             >
                               <Power size={11} /> {org.status === "active" ? "停用" : "启用"}
+                            </button>
+                            <button
+                              type="button"
+                              className="va-btn va-btn-sm"
+                              style={{ color: "#B91C1C" }}
+                              onClick={() => void handleDeleteOrg(org)}
+                            >
+                              <Trash2 size={11} /> 删除
                             </button>
                           </PermGuard>
                         )}
