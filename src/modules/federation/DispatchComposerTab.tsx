@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Ban, CheckCircle2, RefreshCw, RotateCcw, Search, Send, X } from "lucide-react";
 import {
   FedAssetDomain,
@@ -7,8 +7,10 @@ import {
   FedInstallPolicy,
   FedNodeItem,
   FedWorkbenchCatalogItem,
+  FedWorkbenchCatalogResponse,
   FedWorkbenchOptions,
-  FedWorkbenchPreviewResponse
+  FedWorkbenchPreviewResponse,
+  FedWorkbenchSubTypeCount
 } from "./federationTypes";
 
 export const DOMAIN_META: Record<FedAssetDomain, { label: string; short: string; cls: string }> = {
@@ -19,6 +21,21 @@ export const DOMAIN_META: Record<FedAssetDomain, { label: string; short: string;
   governance: { label: "治理与基线", short: "治理", cls: "va-dwb-dom-governance" }
 };
 export const DOMAIN_ORDER: FedAssetDomain[] = ["rules", "data", "knowledge", "policy", "governance"];
+
+const PAGE_SIZE_STORAGE_KEY = "va_dwb_asset_page_size";
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 200] as const;
+const DEFAULT_PAGE_SIZE = 20;
+const MANIFEST_COLLAPSE_THRESHOLD = 12;
+
+function readSavedPageSize(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(PAGE_SIZE_STORAGE_KEY));
+    if (PAGE_SIZE_OPTIONS.includes(raw as (typeof PAGE_SIZE_OPTIONS)[number])) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_PAGE_SIZE;
+}
 
 function fmtBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -37,35 +54,6 @@ function cmpVer(a: string, b: string): number {
     if (av > bv) return 1;
   }
   return 0;
-}
-
-interface DispatchComposerTabProps {
-  catalog: FedWorkbenchCatalogItem[];
-  nodes: FedNodeItem[];
-  selectedAssetIds: Set<string>;
-  selectedNodeCodes: Set<string>;
-  action: "upsert" | "disable" | "revoke";
-  deliveryMode: FedDeliveryMode;
-  installPolicy: FedInstallPolicy;
-  options: FedWorkbenchOptions;
-  note: string;
-  preview: FedWorkbenchPreviewResponse | null;
-  previewLoading: boolean;
-  dispatching: boolean;
-  activePreset: string | null;
-  onSetActivePreset: (key: string | null) => void;
-  onApplyPreset: (key: string) => void;
-  onToggleAsset: (id: string) => void;
-  onSelectAssets: (ids: Set<string>) => void;
-  onToggleNode: (code: string) => void;
-  onSelectNodes: (codes: Set<string>) => void;
-  onSetAction: (act: "upsert" | "disable" | "revoke") => void;
-  onSetDeliveryMode: (mode: FedDeliveryMode) => void;
-  onSetInstallPolicy: (pol: FedInstallPolicy) => void;
-  onUpdateOptions: (patch: Partial<FedWorkbenchOptions>) => void;
-  onSetNote: (note: string) => void;
-  onSubmit: (isCanary: boolean) => Promise<void>;
-  onRefreshCatalog: () => Promise<void>;
 }
 
 const PRESET_DEFS = [
@@ -90,8 +78,116 @@ const SEVERITY_META: Record<string, { label: string; bg: string; color: string; 
   info: { label: "提示", bg: "#EFF6FF", color: "#1D4ED8", border: "#BFDBFE" }
 };
 
+interface AssetCatalogRowProps {
+  item: FedWorkbenchCatalogItem;
+  checked: boolean;
+  onToggle: (id: string) => void;
+}
+
+const AssetCatalogRow = memo<AssetCatalogRowProps>(({ item: it, checked, onToggle }) => {
+  const tierKey = String(it.meta?.rule_tier || "");
+  const packKey = String(it.meta?.region_pack || "");
+  const sevMeta = SEVERITY_META[String(it.meta?.severity || "")];
+  return (
+    <label className={`va-dwb-asset ${checked ? "selected" : ""}`}>
+      <input type="checkbox" checked={checked} onChange={() => onToggle(it.id)} style={{ marginTop: 3 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+          <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, fontWeight: 700, color: "#0F172A" }}>
+            {it.code}
+          </span>
+          <span className="pill pill-gray" style={{ fontSize: 10.5, padding: "0 6px" }}>{it.sub_type_label}</span>
+          <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#4338CA", fontWeight: 700 }}>
+            v{it.version}
+          </span>
+        </div>
+        <div style={{ fontSize: 12.5, color: "#0F172A", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {it.name}
+        </div>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 3 }}>
+          <span
+            className="va-dwb-pill"
+            style={
+              it.channel === "vpkg"
+                ? { background: "#F5F3FF", color: "#6D28D9", border: "1px solid #DDD6FE" }
+                : { background: "#ECFEFF", color: "#0E7490", border: "1px solid #A5F3FC" }
+            }
+          >
+            {it.channel === "vpkg" ? "流式 vpkg" : "轻量 JSON"} · {fmtBytes(it.estimated_size_bytes)}
+          </span>
+          {it.asset_type === "rule" && tierKey && (
+            <span className="va-dwb-pill" style={{ background: "#EEF2FF", color: "#4338CA", border: "1px solid #C7D2FE" }}>
+              {RULE_TIER_LABELS[tierKey] || tierKey}
+            </span>
+          )}
+          {it.asset_type === "rule" && packKey && (
+            <span className="va-dwb-pill" style={{ background: "#F1F5F9", color: "#334155", border: "1px solid #CBD5E1", fontFamily: "ui-monospace, monospace" }}>
+              {packKey}
+            </span>
+          )}
+          {it.asset_type === "rule" && sevMeta && (
+            <span className="va-dwb-pill" style={{ background: sevMeta.bg, color: sevMeta.color, border: `1px solid ${sevMeta.border}` }}>
+              {sevMeta.label}
+            </span>
+          )}
+          {it.flags.includes("raw_sql") && (
+            <span className="va-dwb-pill" style={{ background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A" }}>
+              含私有SQL
+            </span>
+          )}
+          {it.flags.includes("hard_lock") && (
+            <span className="va-dwb-pill" style={{ background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA" }}>
+              硬锁红线
+            </span>
+          )}
+          {it.flags.includes("policy_only") && (
+            <span className="va-dwb-pill" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0" }}>
+              仅政策
+            </span>
+          )}
+        </div>
+      </div>
+    </label>
+  );
+});
+AssetCatalogRow.displayName = "AssetCatalogRow";
+
+interface DispatchComposerTabProps {
+  knownAssetsById: Record<string, FedWorkbenchCatalogItem>;
+  catalogRefreshSeq: number;
+  fetchCatalogQuery: (params: URLSearchParams) => Promise<FedWorkbenchCatalogResponse>;
+  nodes: FedNodeItem[];
+  selectedAssetIds: Set<string>;
+  selectedNodeCodes: Set<string>;
+  action: "upsert" | "disable" | "revoke";
+  deliveryMode: FedDeliveryMode;
+  installPolicy: FedInstallPolicy;
+  options: FedWorkbenchOptions;
+  note: string;
+  preview: FedWorkbenchPreviewResponse | null;
+  previewLoading: boolean;
+  dispatching: boolean;
+  activePreset: string | null;
+  notify: (msg: string, isErr?: boolean) => void;
+  onSetActivePreset: (key: string | null) => void;
+  onApplyPreset: (key: string) => void;
+  onToggleAsset: (id: string) => void;
+  onSelectAssets: (ids: Set<string>) => void;
+  onToggleNode: (code: string) => void;
+  onSelectNodes: (codes: Set<string>) => void;
+  onSetAction: (act: "upsert" | "disable" | "revoke") => void;
+  onSetDeliveryMode: (mode: FedDeliveryMode) => void;
+  onSetInstallPolicy: (pol: FedInstallPolicy) => void;
+  onUpdateOptions: (patch: Partial<FedWorkbenchOptions>) => void;
+  onSetNote: (note: string) => void;
+  onSubmit: (isCanary: boolean) => Promise<void>;
+  onRefreshCatalog: () => void;
+}
+
 export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
-  catalog,
+  knownAssetsById,
+  catalogRefreshSeq,
+  fetchCatalogQuery,
   nodes,
   selectedAssetIds,
   selectedNodeCodes,
@@ -104,6 +200,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   previewLoading,
   dispatching,
   activePreset,
+  notify,
   onSetActivePreset,
   onApplyPreset,
   onToggleAsset,
@@ -121,6 +218,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   const [activeDomain, setActiveDomain] = useState<"all" | FedAssetDomain>("rules");
   const [subTypeFilter, setSubTypeFilter] = useState<string>("all");
   const [searchKw, setSearchKw] = useState("");
+  const [debouncedKw, setDebouncedKw] = useState("");
   const [selectionFilter, setSelectionFilter] = useState<"all" | "selected" | "unselected">("all");
   const [channelFilter, setChannelFilter] = useState<"all" | "json" | "vpkg">("all");
   const [ruleTierFilter, setRuleTierFilter] = useState<string>("all");
@@ -133,11 +231,196 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   const [wikiLevelFilter, setWikiLevelFilter] = useState<string>("all");
   const [nodeFilter, setNodeFilter] = useState<"all" | "delegated" | "self" | "canary" | "primary_care">("all");
 
-  const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
-  const selectedAssets = useMemo(
-    () => Array.from(selectedAssetIds).map((id) => catalogMap.get(id)).filter((x): x is FedWorkbenchCatalogItem => Boolean(x)),
-    [selectedAssetIds, catalogMap]
-  );
+  // Pagination state
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(readSavedPageSize);
+  const [jumpInput, setJumpInput] = useState<string>("1");
+
+  // Server catalog page state
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
+  const [batchBusy, setBatchBusy] = useState<boolean>(false);
+  const [pageItems, setPageItems] = useState<FedWorkbenchCatalogItem[]>([]);
+  const [serverTotal, setServerTotal] = useState<number>(0);
+  const [domainTotal, setDomainTotal] = useState<number>(0);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(1);
+  const [domainCounts, setDomainCounts] = useState<Record<string, number>>({});
+  const [subTypeOptions, setSubTypeOptions] = useState<FedWorkbenchSubTypeCount[]>([]);
+  const [regionPackOptions, setRegionPackOptions] = useState<string[]>([]);
+  const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
+  const [expandedManifestDomains, setExpandedManifestDomains] = useState<Set<string>>(new Set());
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const reqSeqRef = useRef<number>(0);
+
+  // Debounce search input
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedKw(searchKw.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchKw]);
+
+  const showRuleFilters = activeDomain === "rules" || (activeDomain === "all" && subTypeFilter === "rule");
+  const showDataFilters = activeDomain === "data";
+  const showKnowledgeFilters = activeDomain === "knowledge" && (subTypeFilter === "all" || subTypeFilter === "wiki_page");
+
+  // Serialize selected IDs only when selectionFilter === "unselected"
+  const excludeIdsParam = useMemo(() => {
+    if (selectionFilter !== "unselected") return "";
+    if (selectedAssetIds.size === 0 || selectedAssetIds.size > 150) return "";
+    return Array.from(selectedAssetIds).sort().join(",");
+  }, [selectionFilter, selectedAssetIds]);
+
+  const buildFilterParams = useCallback(() => {
+    const params = new URLSearchParams();
+    if (activeDomain !== "all") params.set("domain", activeDomain);
+    if (subTypeFilter !== "all") params.set("asset_type", subTypeFilter);
+    if (channelFilter !== "all") params.set("channel", channelFilter);
+    if (debouncedKw) params.set("q", debouncedKw);
+    if (showRuleFilters) {
+      if (ruleTierFilter !== "all") params.set("rule_tier", ruleTierFilter);
+      if (regionPackFilter !== "all") params.set("region_pack", regionPackFilter);
+      if (severityFilter !== "all") params.set("severity", severityFilter);
+      if (categoryFilter !== "all") params.set("category_code", categoryFilter);
+      if (hardLockOnly) params.set("hard_lock_only", "true");
+    }
+    if (showDataFilters) {
+      if (sqlFilter === "raw_sql") params.set("has_raw_sql", "true");
+      else if (sqlFilter === "no_raw_sql") params.set("has_raw_sql", "false");
+      if (contractFilter === "bound") params.set("contract_bound", "true");
+      else if (contractFilter === "unbound") params.set("contract_bound", "false");
+    }
+    if (showKnowledgeFilters && wikiLevelFilter !== "all") {
+      params.set("authority_level", wikiLevelFilter);
+    }
+    if (excludeIdsParam) {
+      params.set("exclude_ids", excludeIdsParam);
+    }
+    return params;
+  }, [
+    activeDomain,
+    subTypeFilter,
+    channelFilter,
+    debouncedKw,
+    showRuleFilters,
+    ruleTierFilter,
+    regionPackFilter,
+    severityFilter,
+    categoryFilter,
+    hardLockOnly,
+    showDataFilters,
+    sqlFilter,
+    contractFilter,
+    showKnowledgeFilters,
+    wikiLevelFilter,
+    excludeIdsParam
+  ]);
+
+  // Reset page to 1 when filter dimensions change
+  const filterSignature = useMemo(() => buildFilterParams().toString(), [buildFilterParams]);
+  const prevFilterSigRef = useRef<string>(filterSignature);
+  useEffect(() => {
+    if (prevFilterSigRef.current !== filterSignature) {
+      prevFilterSigRef.current = filterSignature;
+      setPage(1);
+    }
+  }, [filterSignature]);
+
+  // Fetch server page whenever not in local "selected" mode
+  useEffect(() => {
+    if (selectionFilter === "selected") return;
+    const seq = ++reqSeqRef.current;
+    setCatalogLoading(true);
+    const params = buildFilterParams();
+    params.set("page", String(page));
+    params.set("page_size", String(pageSize));
+    void fetchCatalogQuery(params)
+      .then((res) => {
+        if (seq !== reqSeqRef.current) return;
+        setPageItems(res.items || []);
+        setServerTotal(res.total || 0);
+        setDomainTotal(res.domain_total ?? res.total ?? 0);
+        setServerTotalPages(Math.max(1, res.total_pages || 1));
+        if (res.page && res.page !== page) setPage(res.page);
+        if (res.domain_counts) setDomainCounts(res.domain_counts);
+        if (res.sub_type_counts) setSubTypeOptions(res.sub_type_counts);
+        if (res.filter_options) {
+          if (res.filter_options.region_packs.length > 0 || (activeDomain === "rules" && (subTypeFilter === "all" || subTypeFilter === "rule"))) {
+            setRegionPackOptions(res.filter_options.region_packs);
+          }
+          if (res.filter_options.categories.length > 0 || (activeDomain === "rules" && (subTypeFilter === "all" || subTypeFilter === "rule"))) {
+            setCategoryOptions(res.filter_options.categories);
+          }
+        }
+      })
+      .catch((e) => {
+        if (seq !== reqSeqRef.current) return;
+        notify(e instanceof Error ? e.message : "加载资产目录失败", true);
+      })
+      .finally(() => {
+        if (seq === reqSeqRef.current) setCatalogLoading(false);
+      });
+  }, [
+    selectionFilter,
+    buildFilterParams,
+    page,
+    pageSize,
+    catalogRefreshSeq,
+    fetchCatalogQuery,
+    notify,
+    activeDomain,
+    subTypeFilter
+  ]);
+
+  // Keep jump input synced with current page
+  useEffect(() => {
+    setJumpInput(String(page));
+  }, [page]);
+
+  // Scroll list to top on page or domain switch
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [page, activeDomain]);
+
+  // Build selected assets array from cache (with readable fallback for unloaded blueprint IDs)
+  const selectedAssets = useMemo(() => {
+    const out: FedWorkbenchCatalogItem[] = [];
+    selectedAssetIds.forEach((id) => {
+      const cached = knownAssetsById[id];
+      if (cached) {
+        out.push(cached);
+        return;
+      }
+      const sepIdx = id.indexOf(":");
+      const assetType = sepIdx > 0 ? id.slice(0, sepIdx) : "rule";
+      const code = sepIdx > 0 ? id.slice(sepIdx + 1) : id;
+      let domain: FedAssetDomain = "rules";
+      if (["dataset", "vendor_template", "contract_spec", "his_macro", "contract_map", "emr_pipeline"].includes(assetType)) {
+        domain = "data";
+      } else if (["wiki_page", "std_catalog", "exclude_material"].includes(assetType)) {
+        domain = "knowledge";
+      } else if (["chronic_policy", "drg_version", "no_insur", "approval_policy"].includes(assetType)) {
+        domain = "policy";
+      } else if (assetType === "module_policy") {
+        domain = "governance";
+      }
+      out.push({
+        id,
+        domain,
+        asset_type: assetType,
+        sub_type_label: assetType,
+        code,
+        name: code,
+        version: "—",
+        channel: "json",
+        estimated_size_bytes: 0,
+        min_app_version: "1.0.0",
+        flags: [],
+        meta: {}
+      });
+    });
+    return out;
+  }, [selectedAssetIds, knownAssetsById]);
 
   const selectedCountByDomain = useMemo(() => {
     const m: Record<string, number> = {};
@@ -147,52 +430,13 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     return m;
   }, [selectedAssets]);
 
-  const domainScopedCatalog = useMemo(
-    () => (activeDomain === "all" ? catalog : catalog.filter((it) => it.domain === activeDomain)),
-    [catalog, activeDomain]
-  );
-
-  const subTypeOptions = useMemo(() => {
-    const map = new Map<string, { asset_type: string; label: string; count: number }>();
-    domainScopedCatalog.forEach((it) => {
-      const cur = map.get(it.asset_type);
-      if (cur) cur.count += 1;
-      else map.set(it.asset_type, { asset_type: it.asset_type, label: it.sub_type_label, count: 1 });
-    });
-    return Array.from(map.values());
-  }, [domainScopedCatalog]);
-
-  const regionPackOptions = useMemo(() => {
-    const set = new Set<string>();
-    catalog.forEach((it) => {
-      const rp = String(it.meta?.region_pack || "").trim();
-      if (rp) set.add(rp);
-    });
-    return Array.from(set).sort();
-  }, [catalog]);
-
-  const categoryOptions = useMemo(() => {
-    const set = new Set<string>();
-    catalog.forEach((it) => {
-      if (it.asset_type === "rule") {
-        const cc = String(it.meta?.category_code || "").trim();
-        if (cc) set.add(cc);
-      }
-    });
-    return Array.from(set).sort();
-  }, [catalog]);
-
-  const showRuleFilters = activeDomain === "rules" || (activeDomain === "all" && subTypeFilter === "rule");
-  const showDataFilters = activeDomain === "data";
-  const showKnowledgeFilters = activeDomain === "knowledge" && (subTypeFilter === "all" || subTypeFilter === "wiki_page");
-
-  const filteredCatalog = useMemo(() => {
-    const kwTerms = searchKw.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return domainScopedCatalog.filter((it) => {
+  // Local filter & pagination when selectionFilter === "selected"
+  const localSelectedFiltered = useMemo(() => {
+    if (selectionFilter !== "selected") return [];
+    const kwTerms = debouncedKw.toLowerCase().split(/\s+/).filter(Boolean);
+    return selectedAssets.filter((it) => {
+      if (activeDomain !== "all" && it.domain !== activeDomain) return false;
       if (subTypeFilter !== "all" && it.asset_type !== subTypeFilter) return false;
-      const isSel = selectedAssetIds.has(it.id);
-      if (selectionFilter === "selected" && !isSel) return false;
-      if (selectionFilter === "unselected" && isSel) return false;
       if (channelFilter !== "all" && it.channel !== channelFilter) return false;
       if (showRuleFilters) {
         if (ruleTierFilter !== "all" && String(it.meta?.rule_tier || "") !== ruleTierFilter) return false;
@@ -227,11 +471,12 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
       return true;
     });
   }, [
-    domainScopedCatalog,
-    subTypeFilter,
-    selectedAssetIds,
     selectionFilter,
+    selectedAssets,
+    activeDomain,
+    subTypeFilter,
     channelFilter,
+    debouncedKw,
     showRuleFilters,
     ruleTierFilter,
     regionPackFilter,
@@ -242,9 +487,32 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     sqlFilter,
     contractFilter,
     showKnowledgeFilters,
-    wikiLevelFilter,
-    searchKw
+    wikiLevelFilter
   ]);
+
+  const effectiveTotal = selectionFilter === "selected" ? localSelectedFiltered.length : serverTotal;
+  const effectiveTotalPages =
+    selectionFilter === "selected" ? Math.max(1, Math.ceil(localSelectedFiltered.length / pageSize)) : serverTotalPages;
+  const safePage = Math.min(Math.max(1, page), effectiveTotalPages);
+
+  const visibleItems = useMemo(() => {
+    if (selectionFilter === "selected") {
+      const start = (safePage - 1) * pageSize;
+      return localSelectedFiltered.slice(start, start + pageSize);
+    }
+    if (selectionFilter === "unselected" && selectedAssetIds.size > 150) {
+      return pageItems.filter((it) => !selectedAssetIds.has(it.id));
+    }
+    return pageItems;
+  }, [selectionFilter, localSelectedFiltered, safePage, pageSize, pageItems, selectedAssetIds]);
+
+  const rangeStart = effectiveTotal === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const rangeEnd = effectiveTotal === 0 ? 0 : Math.min(safePage * pageSize, effectiveTotal);
+
+  const allDomainsTotal = useMemo(
+    () => DOMAIN_ORDER.reduce((acc, dk) => acc + (domainCounts[dk] || 0), 0),
+    [domainCounts]
+  );
 
   const hasActiveFilter =
     subTypeFilter !== "all" ||
@@ -263,6 +531,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   const resetAssetFilters = () => {
     setSubTypeFilter("all");
     setSearchKw("");
+    setDebouncedKw("");
     setSelectionFilter("all");
     setChannelFilter("all");
     setRuleTierFilter("all");
@@ -273,11 +542,103 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     setSqlFilter("all");
     setContractFilter("all");
     setWikiLevelFilter("all");
+    setPage(1);
   };
 
   const handleSwitchDomain = (next: "all" | FedAssetDomain) => {
     setActiveDomain(next);
     setSubTypeFilter("all");
+    setPage(1);
+  };
+
+  const handlePageSizeChange = (nextSize: number) => {
+    setPageSize(nextSize);
+    setPage(1);
+    try {
+      window.localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(nextSize));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const commitJumpPage = () => {
+    const num = Math.floor(Number(jumpInput));
+    if (!Number.isFinite(num) || num < 1) {
+      setJumpInput(String(safePage));
+      return;
+    }
+    const clamped = Math.min(num, effectiveTotalPages);
+    setPage(clamped);
+    setJumpInput(String(clamped));
+  };
+
+  const selectCurrentPageAssets = () => {
+    const next = new Set(selectedAssetIds);
+    visibleItems.forEach((c) => next.add(c.id));
+    onSetActivePreset(null);
+    onSelectAssets(next);
+  };
+
+  const selectAllFilteredAssets = async () => {
+    if (selectionFilter === "selected") {
+      const next = new Set(selectedAssetIds);
+      localSelectedFiltered.forEach((c) => next.add(c.id));
+      onSetActivePreset(null);
+      onSelectAssets(next);
+      return;
+    }
+    if (effectiveTotal <= visibleItems.length) {
+      selectCurrentPageAssets();
+      return;
+    }
+    if (effectiveTotal > 500) {
+      if (!window.confirm(`当前筛选共匹配 ${effectiveTotal} 项资产，确认全部加入下发清单？`)) return;
+    }
+    setBatchBusy(true);
+    try {
+      const params = buildFilterParams();
+      const res = await fetchCatalogQuery(params);
+      const next = new Set(selectedAssetIds);
+      (res.items || []).forEach((c) => next.add(c.id));
+      onSetActivePreset(null);
+      onSelectAssets(next);
+      notify(`已将 ${res.items.length} 项匹配资产加入下发清单`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "批量全选筛选资产失败", true);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const clearFilteredAssets = async () => {
+    if (selectionFilter === "selected") {
+      const next = new Set(selectedAssetIds);
+      localSelectedFiltered.forEach((c) => next.delete(c.id));
+      onSetActivePreset(null);
+      onSelectAssets(next);
+      return;
+    }
+    if (effectiveTotal <= visibleItems.length) {
+      const next = new Set(selectedAssetIds);
+      visibleItems.forEach((c) => next.delete(c.id));
+      onSetActivePreset(null);
+      onSelectAssets(next);
+      return;
+    }
+    if (selectedAssetIds.size === 0) return;
+    setBatchBusy(true);
+    try {
+      const params = buildFilterParams();
+      const res = await fetchCatalogQuery(params);
+      const next = new Set(selectedAssetIds);
+      (res.items || []).forEach((c) => next.delete(c.id));
+      onSetActivePreset(null);
+      onSelectAssets(next);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "取消筛选资产失败", true);
+    } finally {
+      setBatchBusy(false);
+    }
   };
 
   const filteredNodes = useMemo(() => {
@@ -294,20 +655,6 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     () => DOMAIN_ORDER.filter((dk) => (selectedCountByDomain[dk] || 0) > 0),
     [selectedCountByDomain]
   );
-
-  const selectFilteredAssets = () => {
-    const next = new Set(selectedAssetIds);
-    filteredCatalog.forEach((c) => next.add(c.id));
-    onSetActivePreset(null);
-    onSelectAssets(next);
-  };
-
-  const clearFilteredAssets = () => {
-    const next = new Set(selectedAssetIds);
-    filteredCatalog.forEach((c) => next.delete(c.id));
-    onSetActivePreset(null);
-    onSelectAssets(next);
-  };
 
   const selectAllOnlineNodes = () => {
     const active = nodes.filter((n) => n.status === "active");
@@ -337,6 +684,8 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                 else if (p.key === "wiki_catalog") setActiveDomain("knowledge");
                 else if (p.key === "module_policy" || p.key === "cold_start") setActiveDomain("governance");
                 else setActiveDomain("rules");
+                setSubTypeFilter("all");
+                setPage(1);
                 onApplyPreset(p.key);
               }}
             >
@@ -345,7 +694,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
           ))}
         </div>
         <div style={{ display: "flex", gap: 6 }}>
-          <button type="button" className="btn btn-sm" onClick={() => void onRefreshCatalog()}>
+          <button type="button" className="btn btn-sm" onClick={onRefreshCatalog}>
             <RefreshCw size={12} /> 刷新目录
           </button>
           <button
@@ -370,22 +719,31 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
             <span className="va-dwb-pane-title">
               <span className="va-dwb-step">1</span>选择资产（跨 5 域自由组合）
             </span>
-            <div style={{ display: "flex", gap: 5 }}>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
               <button
                 type="button"
                 className="btn btn-sm"
                 style={{ height: 24, fontSize: 11.5 }}
-                disabled={filteredCatalog.length === 0}
-                onClick={selectFilteredAssets}
+                disabled={visibleItems.length === 0 || catalogLoading || batchBusy}
+                onClick={selectCurrentPageAssets}
               >
-                全选筛选 ({filteredCatalog.length})
+                选本页 ({visibleItems.length})
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
                 style={{ height: 24, fontSize: 11.5 }}
-                disabled={filteredCatalog.length === 0}
-                onClick={clearFilteredAssets}
+                disabled={effectiveTotal === 0 || catalogLoading || batchBusy}
+                onClick={() => void selectAllFilteredAssets()}
+              >
+                全选筛选 ({effectiveTotal})
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ height: 24, fontSize: 11.5 }}
+                disabled={effectiveTotal === 0 || selectedAssetIds.size === 0 || catalogLoading || batchBusy}
+                onClick={() => void clearFilteredAssets()}
               >
                 取消筛选
               </button>
@@ -398,10 +756,15 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               onClick={() => handleSwitchDomain("all")}
             >
               <span>全部域</span>
-              {selectedAssetIds.size > 0 && <span className="va-dwb-dom-cnt">{selectedAssetIds.size}</span>}
+              {selectedAssetIds.size > 0 ? (
+                <span className="va-dwb-dom-cnt">{selectedAssetIds.size}</span>
+              ) : (
+                allDomainsTotal > 0 && <span className="va-dwb-dom-badge-muted">{allDomainsTotal}</span>
+              )}
             </button>
             {DOMAIN_ORDER.map((dk) => {
-              const cnt = selectedCountByDomain[dk] || 0;
+              const selCnt = selectedCountByDomain[dk] || 0;
+              const totCnt = domainCounts[dk];
               return (
                 <button
                   key={dk}
@@ -410,7 +773,11 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                   onClick={() => handleSwitchDomain(dk)}
                 >
                   <span>{DOMAIN_META[dk].label}</span>
-                  {cnt > 0 && <span className="va-dwb-dom-cnt">{cnt}</span>}
+                  {selCnt > 0 ? (
+                    <span className="va-dwb-dom-cnt">{selCnt}</span>
+                  ) : (
+                    typeof totCnt === "number" && totCnt > 0 && <span className="va-dwb-dom-badge-muted">{totCnt}</span>
+                  )}
                 </button>
               );
             })}
@@ -429,7 +796,10 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                 type="button"
                 aria-label="清空搜索"
                 style={{ border: 0, background: "transparent", cursor: "pointer", color: "#94A3B8", padding: 0, display: "inline-flex" }}
-                onClick={() => setSearchKw("")}
+                onClick={() => {
+                  setSearchKw("");
+                  setDebouncedKw("");
+                }}
               >
                 <X size={13} />
               </button>
@@ -443,7 +813,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                   className={`va-dwb-chip ${subTypeFilter === "all" ? "active" : ""}`}
                   onClick={() => setSubTypeFilter("all")}
                 >
-                  全部 ({domainScopedCatalog.length})
+                  全部 ({domainTotal || subTypeOptions.reduce((a, s) => a + s.count, 0)})
                 </button>
                 {subTypeOptions.map((st) => (
                   <button
@@ -461,7 +831,10 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               <select
                 className="va-dwb-filter-select"
                 value={selectionFilter}
-                onChange={(e) => setSelectionFilter(e.target.value as "all" | "selected" | "unselected")}
+                onChange={(e) => {
+                  setSelectionFilter(e.target.value as "all" | "selected" | "unselected");
+                  setPage(1);
+                }}
               >
                 <option value="all">勾选：全部</option>
                 <option value="selected">仅已选</option>
@@ -541,7 +914,13 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               )}
             </div>
             <div className="va-dwb-filter-meta">
-              <span>匹配 <strong style={{ color: "#0F172A" }}>{filteredCatalog.length}</strong> / {domainScopedCatalog.length} 项</span>
+              <span>
+                匹配 <strong style={{ color: "#0F172A" }}>{effectiveTotal}</strong>
+                {selectionFilter === "selected"
+                  ? ` / 已选 ${selectedAssets.length} 项`
+                  : ` / ${domainTotal || effectiveTotal} 项`}
+                {catalogLoading && <span style={{ marginLeft: 6, color: "#1D4ED8" }}>加载中...</span>}
+              </span>
               {hasActiveFilter && (
                 <button
                   type="button"
@@ -553,79 +932,77 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               )}
             </div>
           </div>
-          <div className="va-dwb-list">
-            {filteredCatalog.map((it) => {
-              const checked = selectedAssetIds.has(it.id);
-              const tierKey = String(it.meta?.rule_tier || "");
-              const packKey = String(it.meta?.region_pack || "");
-              const sevMeta = SEVERITY_META[String(it.meta?.severity || "")];
-              return (
-                <label key={it.id} className={`va-dwb-asset ${checked ? "selected" : ""}`}>
-                  <input type="checkbox" checked={checked} onChange={() => onToggleAsset(it.id)} style={{ marginTop: 3 }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-                      <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, fontWeight: 700, color: "#0F172A" }}>
-                        {it.code}
-                      </span>
-                      <span className="pill pill-gray" style={{ fontSize: 10.5, padding: "0 6px" }}>{it.sub_type_label}</span>
-                      <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#4338CA", fontWeight: 700 }}>
-                        v{it.version}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12.5, color: "#0F172A", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {it.name}
-                    </div>
-                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 3 }}>
-                      <span
-                        className="va-dwb-pill"
-                        style={
-                          it.channel === "vpkg"
-                            ? { background: "#F5F3FF", color: "#6D28D9", border: "1px solid #DDD6FE" }
-                            : { background: "#ECFEFF", color: "#0E7490", border: "1px solid #A5F3FC" }
-                        }
-                      >
-                        {it.channel === "vpkg" ? "流式 vpkg" : "轻量 JSON"} · {fmtBytes(it.estimated_size_bytes)}
-                      </span>
-                      {it.asset_type === "rule" && tierKey && (
-                        <span className="va-dwb-pill" style={{ background: "#EEF2FF", color: "#4338CA", border: "1px solid #C7D2FE" }}>
-                          {RULE_TIER_LABELS[tierKey] || tierKey}
-                        </span>
-                      )}
-                      {it.asset_type === "rule" && packKey && (
-                        <span className="va-dwb-pill" style={{ background: "#F1F5F9", color: "#334155", border: "1px solid #CBD5E1", fontFamily: "ui-monospace, monospace" }}>
-                          {packKey}
-                        </span>
-                      )}
-                      {it.asset_type === "rule" && sevMeta && (
-                        <span className="va-dwb-pill" style={{ background: sevMeta.bg, color: sevMeta.color, border: `1px solid ${sevMeta.border}` }}>
-                          {sevMeta.label}
-                        </span>
-                      )}
-                      {it.flags.includes("raw_sql") && (
-                        <span className="va-dwb-pill" style={{ background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A" }}>
-                          含私有SQL
-                        </span>
-                      )}
-                      {it.flags.includes("hard_lock") && (
-                        <span className="va-dwb-pill" style={{ background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA" }}>
-                          硬锁红线
-                        </span>
-                      )}
-                      {it.flags.includes("policy_only") && (
-                        <span className="va-dwb-pill" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0" }}>
-                          仅政策
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </label>
-              );
-            })}
-            {filteredCatalog.length === 0 && (
+          <div ref={listRef} className={`va-dwb-list ${catalogLoading ? "loading" : ""}`}>
+            {visibleItems.map((it) => (
+              <AssetCatalogRow
+                key={it.id}
+                item={it}
+                checked={selectedAssetIds.has(it.id)}
+                onToggle={onToggleAsset}
+              />
+            ))}
+            {!catalogLoading && visibleItems.length === 0 && (
               <div style={{ padding: 28, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
                 {hasActiveFilter ? "当前筛选条件下无匹配资产，请调整或重置筛选" : "当前资产域下暂无可下发条目"}
               </div>
             )}
+            {catalogLoading && visibleItems.length === 0 && (
+              <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 12 }}>
+                正在加载资产目录...
+              </div>
+            )}
+          </div>
+          <div className="va-dwb-pager">
+            <div className="va-dwb-pager-row">
+              <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                第 <strong style={{ color: "#0F172A" }}>{rangeStart}–{rangeEnd}</strong> / 共 <strong style={{ color: "#0F172A" }}>{effectiveTotal}</strong> 项
+              </span>
+              <select
+                aria-label="每页显示数量"
+                className="va-dwb-pager-select"
+                value={pageSize}
+                onChange={(e) => handlePageSizeChange(Number(e.target.value) || DEFAULT_PAGE_SIZE)}
+              >
+                {PAGE_SIZE_OPTIONS.map((n) => (
+                  <option key={n} value={n}>
+                    {n} 条/页
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="va-dwb-pager-row">
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <button type="button" className="va-dwb-pager-btn" disabled={safePage <= 1 || catalogLoading} onClick={() => setPage(1)}>
+                  首页
+                </button>
+                <button type="button" className="va-dwb-pager-btn" disabled={safePage <= 1 || catalogLoading} onClick={() => setPage(safePage - 1)}>
+                  上一页
+                </button>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums" }}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="跳转页码"
+                  className="va-dwb-pager-jump"
+                  value={jumpInput}
+                  onChange={(e) => setJumpInput(e.target.value.replace(/[^\d]/g, ""))}
+                  onBlur={commitJumpPage}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitJumpPage();
+                  }}
+                />
+                <span>/ {effectiveTotalPages}</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <button type="button" className="va-dwb-pager-btn" disabled={safePage >= effectiveTotalPages || catalogLoading} onClick={() => setPage(safePage + 1)}>
+                  下一页
+                </button>
+                <button type="button" className="va-dwb-pager-btn" disabled={safePage >= effectiveTotalPages || catalogLoading} onClick={() => setPage(effectiveTotalPages)}>
+                  末页
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -682,6 +1059,9 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               selectedDomains.map((dk) => {
                 const list = selectedAssets.filter((a) => a.domain === dk);
                 const hasDs = list.some((a) => a.asset_type === "dataset" || a.asset_type === "vendor_template");
+                const isExpanded = expandedManifestDomains.has(dk);
+                const shownList = isExpanded ? list : list.slice(0, MANIFEST_COLLAPSE_THRESHOLD);
+                const hiddenCount = Math.max(0, list.length - shownList.length);
                 return (
                   <div key={dk} style={{ border: "1px solid #E6EAF2", borderRadius: 10, overflow: "hidden" }}>
                     <div style={{ padding: "6px 10px", background: "#F8FAFC", borderBottom: "1px solid #E6EAF2", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
@@ -703,7 +1083,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                       </button>
                     </div>
                     <div style={{ padding: 7, display: "flex", flexDirection: "column", gap: 4 }}>
-                      {list.map((it) => (
+                      {shownList.map((it) => (
                         <div key={it.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "4px 8px", borderRadius: 6, background: "#F8FAFC", fontSize: 12 }}>
                           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             <strong style={{ fontFamily: "ui-monospace, monospace", color: "#334155" }}>{it.code}</strong>
@@ -714,6 +1094,31 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                           </button>
                         </div>
                       ))}
+                      {list.length > MANIFEST_COLLAPSE_THRESHOLD && (
+                        <button
+                          type="button"
+                          style={{
+                            border: "1px dashed #CBD5E1",
+                            borderRadius: 6,
+                            background: "#FFFFFF",
+                            color: "#1D4ED8",
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            padding: "4px 8px",
+                            cursor: "pointer"
+                          }}
+                          onClick={() => {
+                            setExpandedManifestDomains((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(dk)) next.delete(dk);
+                              else next.add(dk);
+                              return next;
+                            });
+                          }}
+                        >
+                          {isExpanded ? `收起（仅显示前 ${MANIFEST_COLLAPSE_THRESHOLD} 项）` : `展开其余 ${hiddenCount} 项`}
+                        </button>
+                      )}
                     </div>
                     {action === "upsert" && hasDs && (
                       <div style={{ padding: "7px 10px", borderTop: "1px dashed #CBD5E1", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, fontSize: 11.5 }}>

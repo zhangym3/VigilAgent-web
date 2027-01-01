@@ -179,9 +179,24 @@ export interface FedWorkbenchCatalogItem {
   meta: Record<string, unknown>;
 }
 
+export interface FedWorkbenchSubTypeCount {
+  asset_type: string;
+  label: string;
+  count: number;
+}
+
 export interface FedWorkbenchCatalogResponse {
   total: number;
+  domain_total?: number;
+  page?: number;
+  page_size?: number;
+  total_pages?: number;
   domain_counts: Record<string, number>;
+  sub_type_counts?: FedWorkbenchSubTypeCount[];
+  filter_options?: {
+    region_packs: string[];
+    categories: string[];
+  };
   items: FedWorkbenchCatalogItem[];
 }
 

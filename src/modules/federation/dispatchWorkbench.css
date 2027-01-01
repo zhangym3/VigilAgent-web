@@ -320,6 +320,85 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+  transition: opacity 0.15s ease;
+}
+
+.va-dwb-list.loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.va-dwb-pager {
+  border-top: 1px solid #e6eaf2;
+  background: #f8fafc;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.va-dwb-pager-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.va-dwb-pager-select {
+  height: 25px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11.5px;
+}
+
+.va-dwb-pager-btn {
+  height: 25px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.va-dwb-pager-btn:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.va-dwb-pager-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.va-dwb-pager-jump {
+  width: 44px;
+  height: 25px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11.5px;
+  text-align: center;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.va-dwb-dom-badge-muted {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  color: #94a3b8;
+  font-weight: 600;
 }
 
 .va-dwb-asset {

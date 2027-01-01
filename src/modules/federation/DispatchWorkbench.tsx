@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, Upload, X } from "lucide-react";
 import { apiFetch, getAccessToken, getHostContext } from "../../lib/api";
 import { DispatchBlueprintsTab } from "./DispatchBlueprintsTab";
@@ -7,6 +7,7 @@ import { DispatchFleetTab } from "./DispatchFleetTab";
 import { DispatchRunsTab } from "./DispatchRunsTab";
 import "./dispatchWorkbench.css";
 import {
+  FedAssetDomain,
   FedDeliveryMode,
   FedDispatchBlueprintItem,
   FedFleetAssetItem,
@@ -48,18 +49,41 @@ const DEFAULT_OPTIONS: FedWorkbenchOptions = {
   include_wiki_citations: true
 };
 
+function inferDomainFromAssetId(assetId: string): FedAssetDomain {
+  const prefix = assetId.split(":")[0] || "";
+  if (["dataset", "vendor_template", "contract_spec", "his_macro", "contract_map", "emr_pipeline"].includes(prefix)) {
+    return "data";
+  }
+  if (["wiki_page", "std_catalog", "exclude_material"].includes(prefix)) {
+    return "knowledge";
+  }
+  if (["chronic_policy", "drg_version", "no_insur", "approval_policy"].includes(prefix)) {
+    return "policy";
+  }
+  if (prefix === "module_policy") {
+    return "governance";
+  }
+  return "rules";
+}
+
 export const DispatchWorkbench: React.FC<{
   nodes: FedNodeItem[];
   onRefreshNodes: () => Promise<void>;
   notify: (msg: string, isErr?: boolean) => void;
 }> = ({ nodes, onRefreshNodes, notify }) => {
   const [subTab, setSubTab] = useState<WorkbenchTab>("composer");
-  const [catalog, setCatalog] = useState<FedWorkbenchCatalogItem[]>([]);
+  const [knownAssetsById, setKnownAssetsById] = useState<Record<string, FedWorkbenchCatalogItem>>({});
+  const knownAssetsRef = useRef<Record<string, FedWorkbenchCatalogItem>>({});
+  const [catalogRefreshSeq, setCatalogRefreshSeq] = useState(0);
+
   const [runs, setRuns] = useState<FedRuleDispatchItem[]>([]);
+  const [runsLoaded, setRunsLoaded] = useState(false);
   const [fleetItems, setFleetItems] = useState<FedFleetAssetItem[]>([]);
   const [fleetAttention, setFleetAttention] = useState(0);
+  const [fleetLoaded, setFleetLoaded] = useState(false);
   const [blueprints, setBlueprints] = useState<FedDispatchBlueprintItem[]>([]);
   const [releases, setReleases] = useState<FedReleaseItem[]>([]);
+  const [blueprintsLoaded, setBlueprintsLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Composer state
@@ -83,20 +107,42 @@ export const DispatchWorkbench: React.FC<{
   const [ackModalOpen, setAckModalOpen] = useState(false);
   const [ackJsonText, setAckJsonText] = useState("");
 
-  const loadCatalog = useCallback(async () => {
-    try {
-      const res = await apiFetch<FedWorkbenchCatalogResponse>("/api/v1/federation/admin/workbench/catalog");
-      setCatalog(res.items || []);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "加载资产目录失败", true);
-    }
-  }, [notify]);
+  const mergeKnownAssets = useCallback((items: FedWorkbenchCatalogItem[]) => {
+    if (!items || items.length === 0) return;
+    setKnownAssetsById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      items.forEach((it) => {
+        if (next[it.id] !== it) {
+          next[it.id] = it;
+          changed = true;
+        }
+      });
+      if (changed) {
+        knownAssetsRef.current = next;
+        return next;
+      }
+      return prev;
+    });
+  }, []);
+
+  const fetchCatalogQuery = useCallback(
+    async (params: URLSearchParams): Promise<FedWorkbenchCatalogResponse> => {
+      const qs = params.toString();
+      const url = `/api/v1/federation/admin/workbench/catalog${qs ? `?${qs}` : ""}`;
+      const res = await apiFetch<FedWorkbenchCatalogResponse>(url);
+      mergeKnownAssets(res.items || []);
+      return res;
+    },
+    [mergeKnownAssets]
+  );
 
   const loadRuns = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiFetch<{ items: FedRuleDispatchItem[] }>("/api/v1/federation/admin/dispatches?limit=80");
       setRuns(res.items || []);
+      setRunsLoaded(true);
     } catch (e) {
       notify(e instanceof Error ? e.message : "加载下发批次失败", true);
     } finally {
@@ -110,6 +156,7 @@ export const DispatchWorkbench: React.FC<{
       const res = await apiFetch<FedFleetAssetResponse>("/api/v1/federation/admin/workbench/fleet-assets");
       setFleetItems(res.items || []);
       setFleetAttention(res.attention_count || 0);
+      setFleetLoaded(true);
     } catch (e) {
       notify(e instanceof Error ? e.message : "加载分院资产台账失败", true);
     } finally {
@@ -125,17 +172,36 @@ export const DispatchWorkbench: React.FC<{
       ]);
       setBlueprints(bpRes.items || []);
       setReleases(relRes.items || []);
+      setBlueprintsLoaded(true);
     } catch (e) {
       notify(e instanceof Error ? e.message : "加载方案模板失败", true);
     }
   }, [notify]);
 
+  // Lazy-load secondary tabs only when first visited
   useEffect(() => {
-    void loadCatalog();
-    void loadRuns();
-    void loadFleet();
-    void loadBlueprints();
-  }, [loadCatalog, loadRuns, loadFleet, loadBlueprints]);
+    if (subTab === "runs" && !runsLoaded) {
+      void loadRuns();
+    } else if (subTab === "fleet" && !fleetLoaded) {
+      void loadFleet();
+    } else if (subTab === "blueprints" && !blueprintsLoaded) {
+      void loadBlueprints();
+    }
+  }, [subTab, runsLoaded, fleetLoaded, blueprintsLoaded, loadRuns, loadFleet, loadBlueprints]);
+
+  const refreshAfterMutation = useCallback(
+    async (forceRuns = false) => {
+      if (forceRuns || runsLoaded) {
+        await loadRuns();
+      }
+      if (subTab === "fleet") {
+        await loadFleet();
+      } else {
+        setFleetLoaded(false);
+      }
+    },
+    [runsLoaded, subTab, loadRuns, loadFleet]
+  );
 
   // Debounced server-side pre-flight preview
   useEffect(() => {
@@ -161,41 +227,74 @@ export const DispatchWorkbench: React.FC<{
     return () => window.clearTimeout(timer);
   }, [selectedAssetIds, selectedNodeCodes, action, options]);
 
-  const applyPreset = (key: string) => {
-    setActivePreset(key);
-    if (key === "rules_delta") {
-      setAction("upsert");
-      setSelectedAssetIds(new Set(catalog.filter((c) => c.asset_type === "rule").slice(0, 5).map((c) => c.id)));
-      setNote("日常合规规则与依赖闭包增量同步");
-    } else if (key === "his_only") {
-      setAction("upsert");
-      const hisTypes = new Set(["dataset", "vendor_template", "contract_spec", "his_macro", "emr_pipeline"]);
-      setSelectedAssetIds(new Set(catalog.filter((c) => hisTypes.has(c.asset_type)).slice(0, 8).map((c) => c.id)));
-      setNote("纯 HIS 取数数据集与适配模板同步（不含规则）");
-    } else if (key === "wiki_catalog") {
-      setAction("upsert");
-      const knowTypes = new Set(["wiki_page", "std_catalog", "exclude_material", "chronic_policy"]);
-      setSelectedAssetIds(new Set(catalog.filter((c) => knowTypes.has(c.asset_type)).slice(0, 8).map((c) => c.id)));
-      setNote("季度医保政策 Wiki、标准目录与慢病政策更新");
-    } else if (key === "cold_start") {
-      setAction("upsert");
-      const pick = new Set<string>();
-      catalog.filter((c) => c.asset_type === "rule").slice(0, 3).forEach((c) => pick.add(c.id));
-      catalog.filter((c) => c.asset_type === "dataset").slice(0, 3).forEach((c) => pick.add(c.id));
-      catalog.filter((c) => c.asset_type === "wiki_page").slice(0, 2).forEach((c) => pick.add(c.id));
-      pick.add("module_policy:DELEGATED_DEFAULT_4");
-      setSelectedAssetIds(pick);
-      setNote("新接入分院多域冷启动套装");
-    } else if (key === "module_policy") {
-      setAction("upsert");
-      setSelectedAssetIds(new Set(["module_policy:DELEGATED_DEFAULT_4"]));
-      setNote("批量下发分院可见模块策略");
-    } else if (key === "emergency_stop") {
-      setAction("disable");
-      setSelectedAssetIds(new Set(catalog.filter((c) => c.asset_type === "rule").slice(0, 2).map((c) => c.id)));
-      setNote("紧急停用止损");
-    }
-  };
+  const applyPreset = useCallback(
+    async (key: string) => {
+      setActivePreset(key);
+      try {
+        if (key === "rules_delta") {
+          setAction("upsert");
+          const res = await fetchCatalogQuery(
+            new URLSearchParams({ domain: "rules", asset_type: "rule", page: "1", page_size: "5" })
+          );
+          setSelectedAssetIds(new Set((res.items || []).map((c) => c.id)));
+          setNote("日常合规规则与依赖闭包增量同步");
+        } else if (key === "his_only") {
+          setAction("upsert");
+          const res = await fetchCatalogQuery(
+            new URLSearchParams({ domain: "data", page: "1", page_size: "8" })
+          );
+          setSelectedAssetIds(new Set((res.items || []).map((c) => c.id)));
+          setNote("纯 HIS 取数数据集与适配模板同步（不含规则）");
+        } else if (key === "wiki_catalog") {
+          setAction("upsert");
+          const [knowRes, polRes] = await Promise.all([
+            fetchCatalogQuery(new URLSearchParams({ domain: "knowledge", page: "1", page_size: "8" })),
+            fetchCatalogQuery(
+              new URLSearchParams({ domain: "policy", asset_type: "chronic_policy", page: "1", page_size: "4" })
+            )
+          ]);
+          const pick = new Set<string>();
+          (knowRes.items || []).forEach((c) => pick.add(c.id));
+          (polRes.items || []).forEach((c) => pick.add(c.id));
+          setSelectedAssetIds(pick);
+          setNote("季度医保政策 Wiki、标准目录与慢病政策更新");
+        } else if (key === "cold_start") {
+          setAction("upsert");
+          const [rRes, dRes, wRes, gRes] = await Promise.all([
+            fetchCatalogQuery(new URLSearchParams({ domain: "rules", asset_type: "rule", page: "1", page_size: "3" })),
+            fetchCatalogQuery(new URLSearchParams({ domain: "data", asset_type: "dataset", page: "1", page_size: "3" })),
+            fetchCatalogQuery(
+              new URLSearchParams({ domain: "knowledge", asset_type: "wiki_page", page: "1", page_size: "2" })
+            ),
+            fetchCatalogQuery(new URLSearchParams({ domain: "governance", page: "1", page_size: "10" }))
+          ]);
+          const pick = new Set<string>();
+          (rRes.items || []).forEach((c) => pick.add(c.id));
+          (dRes.items || []).forEach((c) => pick.add(c.id));
+          (wRes.items || []).forEach((c) => pick.add(c.id));
+          const hasDefault = (gRes.items || []).some((c) => c.id === "module_policy:DELEGATED_DEFAULT_4");
+          if (hasDefault) pick.add("module_policy:DELEGATED_DEFAULT_4");
+          setSelectedAssetIds(pick);
+          setNote("新接入分院多域冷启动套装");
+        } else if (key === "module_policy") {
+          setAction("upsert");
+          await fetchCatalogQuery(new URLSearchParams({ domain: "governance", page: "1", page_size: "10" }));
+          setSelectedAssetIds(new Set(["module_policy:DELEGATED_DEFAULT_4"]));
+          setNote("批量下发分院可见模块策略");
+        } else if (key === "emergency_stop") {
+          setAction("disable");
+          const res = await fetchCatalogQuery(
+            new URLSearchParams({ domain: "rules", asset_type: "rule", page: "1", page_size: "2" })
+          );
+          setSelectedAssetIds(new Set((res.items || []).map((c) => c.id)));
+          setNote("紧急停用止损");
+        }
+      } catch (e) {
+        notify(e instanceof Error ? e.message : "载入场景预设失败", true);
+      }
+    },
+    [fetchCatalogQuery, notify]
+  );
 
   const handleSubmitDispatch = async (isCanary: boolean) => {
     const assetIds = Array.from(selectedAssetIds);
@@ -234,7 +333,7 @@ export const DispatchWorkbench: React.FC<{
       );
       setLastOpenRunCode(res.dispatch_code);
       setSubTab("runs");
-      await Promise.all([loadRuns(), loadFleet()]);
+      await refreshAfterMutation(true);
     } catch (e) {
       notify(e instanceof Error ? e.message : "创建下发批次失败", true);
     } finally {
@@ -262,7 +361,7 @@ export const DispatchWorkbench: React.FC<{
         body: JSON.stringify({ target_node_codes: nodeCodes, wake_nodes: true })
       });
       notify(`批次 ${dispatchCode} 已复用原签名包扩量至其余 ${nodeCodes.length} 家医院`);
-      await Promise.all([loadRuns(), loadFleet()]);
+      await refreshAfterMutation(true);
     } catch (e) {
       notify(e instanceof Error ? e.message : "扩量下发失败", true);
     }
@@ -281,7 +380,7 @@ export const DispatchWorkbench: React.FC<{
         })
       });
       notify(`已提交撤回指令：${dispatchCode}`);
-      await Promise.all([loadRuns(), loadFleet()]);
+      await refreshAfterMutation(true);
     } catch (e) {
       notify(e instanceof Error ? e.message : "撤回批次失败", true);
     }
@@ -338,7 +437,7 @@ export const DispatchWorkbench: React.FC<{
         body: JSON.stringify({ items: entries, wake_nodes: true })
       });
       notify(`已创建 ${res.total_batches} 个追平下发批次`);
-      await Promise.all([loadRuns(), loadFleet()]);
+      await refreshAfterMutation(false);
     } catch (e) {
       notify(e instanceof Error ? e.message : "批量追平失败", true);
     }
@@ -375,14 +474,37 @@ export const DispatchWorkbench: React.FC<{
     }
   };
 
-  const handleLoadBlueprint = (bp: FedDispatchBlueprintItem) => {
+  const handleLoadBlueprint = async (bp: FedDispatchBlueprintItem) => {
     const nextIds = new Set<string>(bp.asset_ids || []);
-    if (Array.isArray(bp.asset_prefixes) && bp.asset_prefixes.length > 0) {
-      catalog.forEach((c) => {
-        if (bp.asset_prefixes!.some((pf) => c.id.startsWith(pf))) nextIds.add(c.id);
-      });
+    const neededDomains = new Set<FedAssetDomain>();
+    (bp.asset_ids || []).forEach((id) => {
+      if (!knownAssetsRef.current[id]) {
+        neededDomains.add(inferDomainFromAssetId(id));
+      }
+    });
+    const prefixes = Array.isArray(bp.asset_prefixes) ? bp.asset_prefixes : [];
+    prefixes.forEach((pf) => neededDomains.add(inferDomainFromAssetId(pf)));
+
+    try {
+      if (neededDomains.size > 0) {
+        const fetched = await Promise.all(
+          Array.from(neededDomains).map((d) =>
+            fetchCatalogQuery(new URLSearchParams({ domain: d }))
+          )
+        );
+        if (prefixes.length > 0) {
+          fetched.forEach((res) => {
+            (res.items || []).forEach((c) => {
+              if (prefixes.some((pf) => c.id.startsWith(pf))) nextIds.add(c.id);
+            });
+          });
+        }
+      }
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "载入模板资产明细失败", true);
     }
-    setAction((bp.action === "disable" || bp.action === "revoke" ? bp.action : "upsert"));
+
+    setAction(bp.action === "disable" || bp.action === "revoke" ? bp.action : "upsert");
     setOptions((prev) => ({ ...prev, dataset_sql_mode: bp.dataset_sql_mode || "skeleton" }));
     setSelectedAssetIds(nextIds);
     setActivePreset(null);
@@ -412,7 +534,7 @@ export const DispatchWorkbench: React.FC<{
       setAckModalOpen(false);
       setAckJsonText("");
       notify("离线回执验签通过并已入库");
-      await Promise.all([loadRuns(), loadFleet()]);
+      await refreshAfterMutation(runsLoaded);
     } catch (e) {
       notify(e instanceof Error ? e.message : "导入离线回执失败", true);
     }
@@ -454,22 +576,26 @@ export const DispatchWorkbench: React.FC<{
           </button>
           <button type="button" className={`va-dwb-subtab ${subTab === "runs" ? "active" : ""}`} onClick={() => setSubTab("runs")}>
             <span>2. 在途任务与批次矩阵</span>
-            <span className="va-dwb-tab-count">{runs.length}</span>
+            {runsLoaded && <span className="va-dwb-tab-count">{runs.length}</span>}
           </button>
           <button type="button" className={`va-dwb-subtab ${subTab === "fleet" ? "active" : ""}`} onClick={() => setSubTab("fleet")}>
             <span>3. 分院资产全景台账</span>
-            <span className="va-dwb-tab-count">{fleetAttention > 0 ? `${fleetAttention} 待处理` : fleetItems.length}</span>
+            {fleetLoaded && (
+              <span className="va-dwb-tab-count">{fleetAttention > 0 ? `${fleetAttention} 待处理` : fleetItems.length}</span>
+            )}
           </button>
           <button type="button" className={`va-dwb-subtab ${subTab === "blueprints" ? "active" : ""}`} onClick={() => setSubTab("blueprints")}>
             <span>4. 下发模板与基线库</span>
-            <span className="va-dwb-tab-count">{blueprints.length}</span>
+            {blueprintsLoaded && <span className="va-dwb-tab-count">{blueprints.length}</span>}
           </button>
         </div>
       </div>
 
       {subTab === "composer" && (
         <DispatchComposerTab
-          catalog={catalog}
+          knownAssetsById={knownAssetsById}
+          catalogRefreshSeq={catalogRefreshSeq}
+          fetchCatalogQuery={fetchCatalogQuery}
           nodes={nodes}
           selectedAssetIds={selectedAssetIds}
           selectedNodeCodes={selectedNodeCodes}
@@ -482,8 +608,9 @@ export const DispatchWorkbench: React.FC<{
           previewLoading={previewLoading}
           dispatching={dispatching}
           activePreset={activePreset}
+          notify={notify}
           onSetActivePreset={setActivePreset}
-          onApplyPreset={applyPreset}
+          onApplyPreset={(key) => void applyPreset(key)}
           onToggleAsset={(id) => {
             setActivePreset(null);
             setSelectedAssetIds((prev) => {
@@ -509,7 +636,7 @@ export const DispatchWorkbench: React.FC<{
           onUpdateOptions={(patch) => setOptions((prev) => ({ ...prev, ...patch }))}
           onSetNote={setNote}
           onSubmit={handleSubmitDispatch}
-          onRefreshCatalog={loadCatalog}
+          onRefreshCatalog={() => setCatalogRefreshSeq((n) => n + 1)}
         />
       )}
 
@@ -543,7 +670,7 @@ export const DispatchWorkbench: React.FC<{
           blueprints={blueprints}
           releases={releases}
           nodes={nodes}
-          onLoadBlueprint={handleLoadBlueprint}
+          onLoadBlueprint={(bp) => void handleLoadBlueprint(bp)}
           onDeleteBlueprint={handleDeleteBlueprint}
           onOpenSaveModal={() => setBpModalOpen(true)}
           onRefreshNodes={onRefreshNodes}
