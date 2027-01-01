@@ -200,6 +200,55 @@ export interface FedWorkbenchCatalogResponse {
   items: FedWorkbenchCatalogItem[];
 }
 
+export interface FedWorkbenchRulePackSample {
+  id: string;
+  code: string;
+  name: string;
+  version: string;
+  severity: string;
+}
+
+export interface FedWorkbenchRulePackItem {
+  pack_key: string;
+  pack_code: string;
+  pack_name: string;
+  tier: "national" | "province" | "city" | "hospital" | "category" | string;
+  parent_pack_code?: string | null;
+  parent_pack_name?: string | null;
+  child_pack_codes: string[];
+  admdvs?: string;
+  description: string;
+  is_active: boolean;
+  rule_count: number;
+  block_count: number;
+  warn_count: number;
+  info_count: number;
+  hard_lock_count: number;
+  estimated_size_bytes: number;
+  asset_ids: string[];
+  sample_rules: FedWorkbenchRulePackSample[];
+}
+
+export interface FedWorkbenchRuleBrief {
+  id: string;
+  code: string;
+  name: string;
+  version: string;
+  severity: string;
+  rule_tier: string;
+  region_pack: string;
+  category_code: string;
+  flags: string[];
+}
+
+export interface FedWorkbenchRulePacksResponse {
+  total_rules: number;
+  all_rule_asset_ids: string[];
+  rules_brief: FedWorkbenchRuleBrief[];
+  region_packs: FedWorkbenchRulePackItem[];
+  category_packs: FedWorkbenchRulePackItem[];
+}
+
 export interface FedWorkbenchOptions {
   dataset_sql_mode: FedDatasetSqlMode;
   block_raw_sql: boolean;

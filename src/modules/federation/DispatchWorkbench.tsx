@@ -19,7 +19,8 @@ import {
   FedWorkbenchCatalogItem,
   FedWorkbenchCatalogResponse,
   FedWorkbenchOptions,
-  FedWorkbenchPreviewResponse
+  FedWorkbenchPreviewResponse,
+  FedWorkbenchRulePacksResponse
 } from "./federationTypes";
 
 type WorkbenchTab = "composer" | "runs" | "fleet" | "blueprints";
@@ -75,6 +76,9 @@ export const DispatchWorkbench: React.FC<{
   const [knownAssetsById, setKnownAssetsById] = useState<Record<string, FedWorkbenchCatalogItem>>({});
   const knownAssetsRef = useRef<Record<string, FedWorkbenchCatalogItem>>({});
   const [catalogRefreshSeq, setCatalogRefreshSeq] = useState(0);
+  const [rulePacksData, setRulePacksData] = useState<FedWorkbenchRulePacksResponse | null>(null);
+  const [rulePacksLoading, setRulePacksLoading] = useState(false);
+  const rulePacksRef = useRef<FedWorkbenchRulePacksResponse | null>(null);
 
   const [runs, setRuns] = useState<FedRuleDispatchItem[]>([]);
   const [runsLoaded, setRunsLoaded] = useState(false);
@@ -135,6 +139,49 @@ export const DispatchWorkbench: React.FC<{
       return res;
     },
     [mergeKnownAssets]
+  );
+
+  const loadRulePacks = useCallback(
+    async (force = false): Promise<FedWorkbenchRulePacksResponse | null> => {
+      if (!force && rulePacksRef.current) {
+        return rulePacksRef.current;
+      }
+      setRulePacksLoading(true);
+      try {
+        const res = await apiFetch<FedWorkbenchRulePacksResponse>(
+          "/api/v1/federation/admin/workbench/rule-packs"
+        );
+        const mapped: FedWorkbenchCatalogItem[] = (res.rules_brief || []).map((rb) => ({
+          id: rb.id,
+          domain: "rules",
+          asset_type: "rule",
+          sub_type_label: "已发布规则",
+          code: rb.code,
+          name: rb.name,
+          version: rb.version || "1.0",
+          channel: "json",
+          estimated_size_bytes: 4096,
+          min_app_version: "1.0.0",
+          flags: rb.flags || [],
+          meta: {
+            severity: rb.severity || "",
+            rule_tier: rb.rule_tier || "national",
+            region_pack: rb.region_pack || "",
+            category_code: rb.category_code || ""
+          }
+        }));
+        mergeKnownAssets(mapped);
+        rulePacksRef.current = res;
+        setRulePacksData(res);
+        return res;
+      } catch (e) {
+        notify(e instanceof Error ? e.message : "加载规则包汇总失败", true);
+        return null;
+      } finally {
+        setRulePacksLoading(false);
+      }
+    },
+    [mergeKnownAssets, notify]
   );
 
   const loadRuns = useCallback(async () => {
@@ -596,6 +643,9 @@ export const DispatchWorkbench: React.FC<{
           knownAssetsById={knownAssetsById}
           catalogRefreshSeq={catalogRefreshSeq}
           fetchCatalogQuery={fetchCatalogQuery}
+          rulePacksData={rulePacksData}
+          rulePacksLoading={rulePacksLoading}
+          onEnsureRulePacks={loadRulePacks}
           nodes={nodes}
           selectedAssetIds={selectedAssetIds}
           selectedNodeCodes={selectedNodeCodes}
@@ -636,7 +686,12 @@ export const DispatchWorkbench: React.FC<{
           onUpdateOptions={(patch) => setOptions((prev) => ({ ...prev, ...patch }))}
           onSetNote={setNote}
           onSubmit={handleSubmitDispatch}
-          onRefreshCatalog={() => setCatalogRefreshSeq((n) => n + 1)}
+          onRefreshCatalog={() => {
+            setCatalogRefreshSeq((n) => n + 1);
+            if (rulePacksRef.current) {
+              void loadRulePacks(true);
+            }
+          }}
         />
       )}
 

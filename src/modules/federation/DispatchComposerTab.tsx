@@ -1,5 +1,17 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Ban, CheckCircle2, RefreshCw, RotateCcw, Search, Send, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  X
+} from "lucide-react";
 import {
   FedAssetDomain,
   FedDatasetSqlMode,
@@ -10,6 +22,9 @@ import {
   FedWorkbenchCatalogResponse,
   FedWorkbenchOptions,
   FedWorkbenchPreviewResponse,
+  FedWorkbenchRuleBrief,
+  FedWorkbenchRulePackItem,
+  FedWorkbenchRulePacksResponse,
   FedWorkbenchSubTypeCount
 } from "./federationTypes";
 
@@ -70,6 +85,14 @@ const RULE_TIER_LABELS: Record<string, string> = {
   province: "省级",
   city: "地市级",
   hospital: "本院"
+};
+
+const PACK_TIER_META: Record<string, { label: string; bg: string; color: string; border: string }> = {
+  national: { label: "国家层", bg: "#EEF2FF", color: "#4338CA", border: "#C7D2FE" },
+  province: { label: "省份层", bg: "#ECFEFF", color: "#0E7490", border: "#A5F3FC" },
+  city: { label: "地市层", bg: "#F0FDF4", color: "#15803D", border: "#BBF7D0" },
+  hospital: { label: "本院层", bg: "#FFFBEB", color: "#B45309", border: "#FDE68A" },
+  category: { label: "分类包", bg: "#F1F5F9", color: "#334155", border: "#CBD5E1" }
 };
 
 const SEVERITY_META: Record<string, { label: string; bg: string; color: string; border: string }> = {
@@ -152,10 +175,195 @@ const AssetCatalogRow = memo<AssetCatalogRowProps>(({ item: it, checked, onToggl
 });
 AssetCatalogRow.displayName = "AssetCatalogRow";
 
+interface RulePackCardProps {
+  pack: FedWorkbenchRulePackItem;
+  selectedAssetIds: Set<string>;
+  briefRuleMap: Map<string, FedWorkbenchRuleBrief>;
+  childPacks: FedWorkbenchRulePackItem[];
+  expanded: boolean;
+  onTogglePack: (pack: FedWorkbenchRulePackItem) => void;
+  onToggleChildPacks: (childPacks: FedWorkbenchRulePackItem[], allChildrenSelected: boolean) => void;
+  onToggleRule: (id: string) => void;
+  onToggleExpand: (packKey: string) => void;
+  onInspectItems: (pack: FedWorkbenchRulePackItem) => void;
+}
+
+const RulePackCard = memo<RulePackCardProps>(({
+  pack,
+  selectedAssetIds,
+  briefRuleMap,
+  childPacks,
+  expanded,
+  onTogglePack,
+  onToggleChildPacks,
+  onToggleRule,
+  onToggleExpand,
+  onInspectItems
+}) => {
+  const cbRef = useRef<HTMLInputElement | null>(null);
+  const selectedCount = useMemo(
+    () => pack.asset_ids.reduce((acc, id) => acc + (selectedAssetIds.has(id) ? 1 : 0), 0),
+    [pack.asset_ids, selectedAssetIds]
+  );
+  const isAll = pack.rule_count > 0 && selectedCount === pack.rule_count;
+  const isPartial = selectedCount > 0 && selectedCount < pack.rule_count;
+
+  useEffect(() => {
+    if (cbRef.current) {
+      cbRef.current.indeterminate = isPartial;
+    }
+  }, [isPartial]);
+
+  const allChildrenSelected = useMemo(() => {
+    if (childPacks.length === 0) return false;
+    return childPacks.every((cp) => cp.asset_ids.length > 0 && cp.asset_ids.every((id) => selectedAssetIds.has(id)));
+  }, [childPacks, selectedAssetIds]);
+
+  const tierMeta = PACK_TIER_META[pack.tier] || PACK_TIER_META.category;
+
+  return (
+    <div className={`va-dwb-pack-card ${isAll ? "selected" : isPartial ? "partial" : ""}`}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+        <input
+          ref={cbRef}
+          type="checkbox"
+          checked={isAll}
+          onChange={() => onTogglePack(pack)}
+          style={{ marginTop: 3, cursor: "pointer" }}
+        />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div
+            style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", cursor: "pointer" }}
+            onClick={() => onTogglePack(pack)}
+          >
+            <strong style={{ fontSize: 13, color: "#0F172A" }}>{pack.pack_name}</strong>
+            <span
+              className="va-dwb-pill"
+              style={{ background: tierMeta.bg, color: tierMeta.color, border: `1px solid ${tierMeta.border}`, fontSize: 10.5 }}
+            >
+              {tierMeta.label}
+            </span>
+            {(pack.tier === "province" || pack.tier === "city") && pack.is_active && (
+              <span className="va-dwb-pill" style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0", fontSize: 10 }}>
+                已激活
+              </span>
+            )}
+            <span
+              style={{
+                marginLeft: "auto",
+                fontFamily: "ui-monospace, monospace",
+                fontSize: 11,
+                fontWeight: 700,
+                color: isAll ? "#1D4ED8" : isPartial ? "#B45309" : "#475569"
+              }}
+            >
+              已选 {selectedCount}/{pack.rule_count}
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 2, fontSize: 11, color: "#64748B" }}>
+            <span style={{ fontFamily: "ui-monospace, monospace" }}>{pack.pack_code}</span>
+            {pack.parent_pack_name && <span>· 隶属 {pack.parent_pack_name}</span>}
+            {pack.admdvs && <span>· 统筹区 {pack.admdvs}</span>}
+          </div>
+          {pack.description && (
+            <div style={{ fontSize: 11.5, color: "#475569", marginTop: 3, lineHeight: 1.4 }}>
+              {pack.description}
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 5 }}>
+            <span className="va-dwb-pill" style={{ background: "#F8FAFC", color: "#334155", border: "1px solid #E2E8F0", fontSize: 10.5 }}>
+              共 {pack.rule_count} 条 · 约 {fmtBytes(pack.estimated_size_bytes)}
+            </span>
+            {pack.block_count > 0 && (
+              <span className="va-dwb-pill" style={{ background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", fontSize: 10.5 }}>
+                阻断 {pack.block_count}
+              </span>
+            )}
+            {pack.warn_count > 0 && (
+              <span className="va-dwb-pill" style={{ background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A", fontSize: 10.5 }}>
+                预警 {pack.warn_count}
+              </span>
+            )}
+            {pack.hard_lock_count > 0 && (
+              <span className="va-dwb-pill" style={{ background: "#FDF2F8", color: "#BE185D", border: "1px solid #FBCFE8", fontSize: 10.5 }}>
+                硬锁红线 {pack.hard_lock_count}
+              </span>
+            )}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+            {childPacks.length > 0 && (
+              <button
+                type="button"
+                className="va-dwb-chip"
+                style={
+                  allChildrenSelected
+                    ? { background: "#ECFDF5", borderColor: "#6EE7B7", color: "#047857", fontWeight: 700 }
+                    : { background: "#EFF6FF", borderColor: "#BFDBFE", color: "#1D4ED8", fontWeight: 700 }
+                }
+                onClick={() => onToggleChildPacks(childPacks, allChildrenSelected)}
+              >
+                {allChildrenSelected ? `✓ 已含 ${childPacks.length} 个地市子包` : `+ 连选 ${childPacks.length} 个地市子包`}
+              </button>
+            )}
+            <button
+              type="button"
+              className="va-dwb-chip"
+              onClick={() => onToggleExpand(pack.pack_key)}
+            >
+              {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              {expanded ? "收起明细" : `展开规则明细 (${pack.rule_count})`}
+            </button>
+            <button
+              type="button"
+              className="va-dwb-chip"
+              onClick={() => onInspectItems(pack)}
+            >
+              按条查看
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="va-dwb-pack-rules-drawer">
+          {pack.asset_ids.map((aid) => {
+            const rb = briefRuleMap.get(aid);
+            const checked = selectedAssetIds.has(aid);
+            const sevMeta = SEVERITY_META[rb?.severity || ""];
+            return (
+              <label key={aid} className="va-dwb-pack-rule-row">
+                <input type="checkbox" checked={checked} onChange={() => onToggleRule(aid)} />
+                <span style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, color: "#0F172A", whiteSpace: "nowrap" }}>
+                  {rb?.code || aid.slice(5)}
+                </span>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#334155" }}>
+                  {rb?.name || aid}
+                </span>
+                {sevMeta && (
+                  <span
+                    className="va-dwb-pill"
+                    style={{ background: sevMeta.bg, color: sevMeta.color, border: `1px solid ${sevMeta.border}`, fontSize: 10 }}
+                  >
+                    {sevMeta.label}
+                  </span>
+                )}
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});
+RulePackCard.displayName = "RulePackCard";
+
 interface DispatchComposerTabProps {
   knownAssetsById: Record<string, FedWorkbenchCatalogItem>;
   catalogRefreshSeq: number;
   fetchCatalogQuery: (params: URLSearchParams) => Promise<FedWorkbenchCatalogResponse>;
+  rulePacksData: FedWorkbenchRulePacksResponse | null;
+  rulePacksLoading: boolean;
+  onEnsureRulePacks: (force?: boolean) => Promise<FedWorkbenchRulePacksResponse | null>;
   nodes: FedNodeItem[];
   selectedAssetIds: Set<string>;
   selectedNodeCodes: Set<string>;
@@ -188,6 +396,9 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   knownAssetsById,
   catalogRefreshSeq,
   fetchCatalogQuery,
+  rulePacksData,
+  rulePacksLoading,
+  onEnsureRulePacks,
   nodes,
   selectedAssetIds,
   selectedNodeCodes,
@@ -216,6 +427,13 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   onRefreshCatalog
 }) => {
   const [activeDomain, setActiveDomain] = useState<"all" | FedAssetDomain>("rules");
+  const [ruleSelectMode, setRuleSelectMode] = useState<"item" | "pack">("item");
+  const [packGroupBy, setPackGroupBy] = useState<"region" | "category">("region");
+  const [packSearch, setPackSearch] = useState("");
+  const [packTierFilter, setPackTierFilter] = useState<"all" | "national" | "province" | "city" | "hospital">("all");
+  const [packSelFilter, setPackSelFilter] = useState<"all" | "selected" | "unselected">("all");
+  const [expandedPackKeys, setExpandedPackKeys] = useState<Set<string>>(new Set());
+
   const [subTypeFilter, setSubTypeFilter] = useState<string>("all");
   const [searchKw, setSearchKw] = useState("");
   const [debouncedKw, setDebouncedKw] = useState("");
@@ -251,6 +469,15 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const reqSeqRef = useRef<number>(0);
+
+  const isPackMode = activeDomain === "rules" && ruleSelectMode === "pack";
+
+  // Lazy load rule packs when switching to pack mode
+  useEffect(() => {
+    if (isPackMode && !rulePacksData && !rulePacksLoading) {
+      void onEnsureRulePacks();
+    }
+  }, [isPackMode, rulePacksData, rulePacksLoading, onEnsureRulePacks]);
 
   // Debounce search input
   useEffect(() => {
@@ -326,9 +553,9 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     }
   }, [filterSignature]);
 
-  // Fetch server page whenever not in local "selected" mode
+  // Fetch server page whenever not in local "selected" mode or pack mode
   useEffect(() => {
-    if (selectionFilter === "selected") return;
+    if (selectionFilter === "selected" || isPackMode) return;
     const seq = ++reqSeqRef.current;
     setCatalogLoading(true);
     const params = buildFilterParams();
@@ -362,6 +589,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
       });
   }, [
     selectionFilter,
+    isPackMode,
     buildFilterParams,
     page,
     pageSize,
@@ -372,17 +600,152 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     subTypeFilter
   ]);
 
-  // Keep jump input synced with current page
   useEffect(() => {
     setJumpInput(String(page));
   }, [page]);
 
-  // Scroll list to top on page or domain switch
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [page, activeDomain]);
+  }, [page, activeDomain, ruleSelectMode]);
 
-  // Build selected assets array from cache (with readable fallback for unloaded blueprint IDs)
+  // Rule packs derived maps
+  const briefRuleMap = useMemo(() => {
+    const map = new Map<string, FedWorkbenchRuleBrief>();
+    (rulePacksData?.rules_brief || []).forEach((rb) => map.set(rb.id, rb));
+    return map;
+  }, [rulePacksData]);
+
+  const regionPackByCode = useMemo(() => {
+    const map = new Map<string, FedWorkbenchRulePackItem>();
+    (rulePacksData?.region_packs || []).forEach((p) => map.set(p.pack_code, p));
+    return map;
+  }, [rulePacksData]);
+
+  const ruleSubTypeCount = useMemo(() => {
+    if (rulePacksData) return rulePacksData.total_rules;
+    const hit = subTypeOptions.find((s) => s.asset_type === "rule");
+    return hit ? hit.count : 0;
+  }, [rulePacksData, subTypeOptions]);
+
+  const allRulesSelected = useMemo(() => {
+    if (!rulePacksData || rulePacksData.all_rule_asset_ids.length === 0) return false;
+    return rulePacksData.all_rule_asset_ids.every((id) => selectedAssetIds.has(id));
+  }, [rulePacksData, selectedAssetIds]);
+
+  const handleToggleAllRules = async () => {
+    setBatchBusy(true);
+    try {
+      const data = rulePacksData || (await onEnsureRulePacks());
+      if (!data || data.all_rule_asset_ids.length === 0) {
+        notify("暂无可勾选的已发布规则", true);
+        return;
+      }
+      const next = new Set(selectedAssetIds);
+      const currentlyAll = data.all_rule_asset_ids.every((id) => next.has(id));
+      if (currentlyAll) {
+        data.all_rule_asset_ids.forEach((id) => next.delete(id));
+        notify(`已取消全部 ${data.all_rule_asset_ids.length} 条已发布规则`);
+      } else {
+        data.all_rule_asset_ids.forEach((id) => next.add(id));
+        notify(`已全选全部 ${data.all_rule_asset_ids.length} 条已发布规则（未混入指标词条）`);
+      }
+      onSetActivePreset(null);
+      onSelectAssets(next);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const filteredPacks = useMemo(() => {
+    const src = packGroupBy === "region" ? rulePacksData?.region_packs || [] : rulePacksData?.category_packs || [];
+    const kw = packSearch.trim().toLowerCase();
+    return src.filter((p) => {
+      if (packGroupBy === "region" && packTierFilter !== "all" && p.tier !== packTierFilter) return false;
+      if (packSelFilter !== "all") {
+        const hasAny = p.asset_ids.some((id) => selectedAssetIds.has(id));
+        if (packSelFilter === "selected" && !hasAny) return false;
+        if (packSelFilter === "unselected" && hasAny) return false;
+      }
+      if (kw) {
+        const hay = `${p.pack_name} ${p.pack_code} ${p.description || ""} ${p.parent_pack_name || ""}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+  }, [packGroupBy, rulePacksData, packSearch, packTierFilter, packSelFilter, selectedAssetIds]);
+
+  const filteredPackRuleCount = useMemo(() => {
+    const unique = new Set<string>();
+    filteredPacks.forEach((p) => p.asset_ids.forEach((id) => unique.add(id)));
+    return unique.size;
+  }, [filteredPacks]);
+
+  const handleTogglePack = useCallback(
+    (pack: FedWorkbenchRulePackItem) => {
+      const next = new Set(selectedAssetIds);
+      const isAll = pack.asset_ids.length > 0 && pack.asset_ids.every((id) => next.has(id));
+      if (isAll) pack.asset_ids.forEach((id) => next.delete(id));
+      else pack.asset_ids.forEach((id) => next.add(id));
+      onSetActivePreset(null);
+      onSelectAssets(next);
+    },
+    [selectedAssetIds, onSetActivePreset, onSelectAssets]
+  );
+
+  const handleToggleChildPacks = useCallback(
+    (childPacks: FedWorkbenchRulePackItem[], allChildrenSelected: boolean) => {
+      const next = new Set(selectedAssetIds);
+      childPacks.forEach((cp) => {
+        if (allChildrenSelected) cp.asset_ids.forEach((id) => next.delete(id));
+        else cp.asset_ids.forEach((id) => next.add(id));
+      });
+      onSetActivePreset(null);
+      onSelectAssets(next);
+    },
+    [selectedAssetIds, onSetActivePreset, onSelectAssets]
+  );
+
+  const handleToggleExpandPack = useCallback((packKey: string) => {
+    setExpandedPackKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(packKey)) next.delete(packKey);
+      else next.add(packKey);
+      return next;
+    });
+  }, []);
+
+  const handleInspectPackItems = useCallback((pack: FedWorkbenchRulePackItem) => {
+    setRuleSelectMode("item");
+    setSubTypeFilter("rule");
+    setRuleTierFilter("all");
+    setRegionPackFilter("all");
+    setCategoryFilter("all");
+    if (pack.tier === "national" || pack.tier === "hospital") {
+      setRuleTierFilter(pack.tier);
+    } else if (pack.tier === "province" || pack.tier === "city") {
+      setRuleTierFilter(pack.tier);
+      setRegionPackFilter(pack.pack_code);
+    } else if (pack.tier === "category" && pack.pack_code !== "UNCATEGORIZED") {
+      setCategoryFilter(pack.pack_code);
+    }
+    setPage(1);
+  }, []);
+
+  const selectAllFilteredPacks = () => {
+    const next = new Set(selectedAssetIds);
+    filteredPacks.forEach((p) => p.asset_ids.forEach((id) => next.add(id)));
+    onSetActivePreset(null);
+    onSelectAssets(next);
+  };
+
+  const clearFilteredPacks = () => {
+    const next = new Set(selectedAssetIds);
+    filteredPacks.forEach((p) => p.asset_ids.forEach((id) => next.delete(id)));
+    onSetActivePreset(null);
+    onSelectAssets(next);
+  };
+
+  // Build selected assets array from cache
   const selectedAssets = useMemo(() => {
     const out: FedWorkbenchCatalogItem[] = [];
     selectedAssetIds.forEach((id) => {
@@ -429,6 +792,21 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
     });
     return m;
   }, [selectedAssets]);
+
+  const selectedRegionPackSummary = useMemo(() => {
+    if (!rulePacksData) return [];
+    const out: Array<{ pack: FedWorkbenchRulePackItem; selectedCount: number; isAll: boolean }> = [];
+    rulePacksData.region_packs.forEach((pack) => {
+      let cnt = 0;
+      pack.asset_ids.forEach((id) => {
+        if (selectedAssetIds.has(id)) cnt += 1;
+      });
+      if (cnt > 0) {
+        out.push({ pack, selectedCount: cnt, isAll: cnt === pack.rule_count });
+      }
+    });
+    return out;
+  }, [rulePacksData, selectedAssetIds]);
 
   // Local filter & pagination when selectionFilter === "selected"
   const localSelectedFiltered = useMemo(() => {
@@ -591,7 +969,7 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
       selectCurrentPageAssets();
       return;
     }
-    if (effectiveTotal > 500) {
+    if (effectiveTotal > 1500) {
       if (!window.confirm(`当前筛选共匹配 ${effectiveTotal} 项资产，确认全部加入下发清单？`)) return;
     }
     setBatchBusy(true);
@@ -719,35 +1097,58 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
             <span className="va-dwb-pane-title">
               <span className="va-dwb-step">1</span>选择资产（跨 5 域自由组合）
             </span>
-            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ height: 24, fontSize: 11.5 }}
-                disabled={visibleItems.length === 0 || catalogLoading || batchBusy}
-                onClick={selectCurrentPageAssets}
-              >
-                选本页 ({visibleItems.length})
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ height: 24, fontSize: 11.5 }}
-                disabled={effectiveTotal === 0 || catalogLoading || batchBusy}
-                onClick={() => void selectAllFilteredAssets()}
-              >
-                全选筛选 ({effectiveTotal})
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ height: 24, fontSize: 11.5 }}
-                disabled={effectiveTotal === 0 || selectedAssetIds.size === 0 || catalogLoading || batchBusy}
-                onClick={() => void clearFilteredAssets()}
-              >
-                取消筛选
-              </button>
-            </div>
+            {isPackMode ? (
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  disabled={filteredPacks.length === 0 || rulePacksLoading}
+                  onClick={selectAllFilteredPacks}
+                >
+                  全选当前包 ({filteredPacks.length}/{filteredPackRuleCount}条)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  disabled={filteredPacks.length === 0 || selectedAssetIds.size === 0}
+                  onClick={clearFilteredPacks}
+                >
+                  清空当前包
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  disabled={visibleItems.length === 0 || catalogLoading || batchBusy}
+                  onClick={selectCurrentPageAssets}
+                >
+                  选本页 ({visibleItems.length})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  disabled={effectiveTotal === 0 || catalogLoading || batchBusy}
+                  onClick={() => void selectAllFilteredAssets()}
+                >
+                  全选筛选 ({effectiveTotal})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  disabled={effectiveTotal === 0 || selectedAssetIds.size === 0 || catalogLoading || batchBusy}
+                  onClick={() => void clearFilteredAssets()}
+                >
+                  取消筛选
+                </button>
+              </div>
+            )}
           </div>
           <div className="va-dwb-dom-tabs">
             <button
@@ -782,228 +1183,403 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               );
             })}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", borderBottom: "1px solid #E6EAF2" }}>
-            <Search size={13} color="#64748B" />
-            <input
-              type="text"
-              value={searchKw}
-              onChange={(e) => setSearchKw(e.target.value)}
-              placeholder={`搜索${activeDomain === "all" ? "全部资产" : DOMAIN_META[activeDomain].label}编码/名称/分类（支持空格多词）...`}
-              style={{ border: 0, outline: "none", flex: 1, fontSize: 12.5, background: "transparent" }}
-            />
-            {searchKw && (
+
+          {/* Rules domain mode switch + one-click select all rules */}
+          {activeDomain === "rules" && (
+            <div className="va-dwb-mode-bar">
+              <div className="va-dwb-mode-seg" role="tablist" aria-label="规则选择模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={ruleSelectMode === "item"}
+                  className={`va-dwb-mode-btn ${ruleSelectMode === "item" ? "active" : ""}`}
+                  onClick={() => setRuleSelectMode("item")}
+                >
+                  按条选择
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={ruleSelectMode === "pack"}
+                  className={`va-dwb-mode-btn ${ruleSelectMode === "pack" ? "active" : ""}`}
+                  onClick={() => setRuleSelectMode("pack")}
+                >
+                  <Layers size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+                  按包选择
+                </button>
+              </div>
               <button
                 type="button"
-                aria-label="清空搜索"
-                style={{ border: 0, background: "transparent", cursor: "pointer", color: "#94A3B8", padding: 0, display: "inline-flex" }}
-                onClick={() => {
-                  setSearchKw("");
-                  setDebouncedKw("");
+                className="btn btn-sm"
+                style={{
+                  height: 25,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  ...(allRulesSelected
+                    ? { background: "#FEF2F2", borderColor: "#FECACA", color: "#B91C1C" }
+                    : { background: "#EFF6FF", borderColor: "#BFDBFE", color: "#1D4ED8" })
                 }}
+                disabled={batchBusy || rulePacksLoading}
+                onClick={() => void handleToggleAllRules()}
+                title="仅全选/取消已发布规则（rule:*），不会混入指标词条"
               >
-                <X size={13} />
+                {allRulesSelected
+                  ? `取消全部规则${ruleSubTypeCount > 0 ? ` (${ruleSubTypeCount})` : ""}`
+                  : `全选全部规则${ruleSubTypeCount > 0 ? ` (${ruleSubTypeCount})` : ""}`}
               </button>
-            )}
-          </div>
-          <div className="va-dwb-filter-panel">
-            {subTypeOptions.length > 1 && (
-              <div className="va-dwb-subtypes">
-                <button
-                  type="button"
-                  className={`va-dwb-chip ${subTypeFilter === "all" ? "active" : ""}`}
-                  onClick={() => setSubTypeFilter("all")}
-                >
-                  全部 ({domainTotal || subTypeOptions.reduce((a, s) => a + s.count, 0)})
-                </button>
-                {subTypeOptions.map((st) => (
-                  <button
-                    key={st.asset_type}
-                    type="button"
-                    className={`va-dwb-chip ${subTypeFilter === st.asset_type ? "active" : ""}`}
-                    onClick={() => setSubTypeFilter(st.asset_type)}
-                  >
-                    {st.label} ({st.count})
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="va-dwb-filter-row">
-              <select
-                className="va-dwb-filter-select"
-                value={selectionFilter}
-                onChange={(e) => {
-                  setSelectionFilter(e.target.value as "all" | "selected" | "unselected");
-                  setPage(1);
-                }}
-              >
-                <option value="all">勾选：全部</option>
-                <option value="selected">仅已选</option>
-                <option value="unselected">仅未选</option>
-              </select>
-              <select
-                className="va-dwb-filter-select"
-                value={channelFilter}
-                onChange={(e) => setChannelFilter(e.target.value as "all" | "json" | "vpkg")}
-              >
-                <option value="all">全部通道</option>
-                <option value="json">轻量 JSON</option>
-                <option value="vpkg">流式 vpkg</option>
-              </select>
-              {showRuleFilters && (
-                <>
-                  <select className="va-dwb-filter-select" value={ruleTierFilter} onChange={(e) => setRuleTierFilter(e.target.value)}>
-                    <option value="all">全部层级</option>
-                    <option value="national">国家级</option>
-                    <option value="province">省级</option>
-                    <option value="city">地市级</option>
-                    <option value="hospital">本院</option>
-                  </select>
-                  {regionPackOptions.length > 0 && (
-                    <select className="va-dwb-filter-select" value={regionPackFilter} onChange={(e) => setRegionPackFilter(e.target.value)}>
-                      <option value="all">全部地区包</option>
-                      {regionPackOptions.map((rp) => (
-                        <option key={rp} value={rp}>{rp}</option>
-                      ))}
-                    </select>
-                  )}
-                  <select className="va-dwb-filter-select" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
-                    <option value="all">全部严重度</option>
-                    <option value="block">阻断 (block)</option>
-                    <option value="warn">预警 (warn)</option>
-                    <option value="info">提示 (info)</option>
-                  </select>
-                  {categoryOptions.length > 0 && (
-                    <select className="va-dwb-filter-select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-                      <option value="all">全部分类</option>
-                      {categoryOptions.map((cc) => (
-                        <option key={cc} value={cc}>{cc}</option>
-                      ))}
-                    </select>
-                  )}
-                  <button
-                    type="button"
-                    className={`va-dwb-chip ${hardLockOnly ? "active" : ""}`}
-                    onClick={() => setHardLockOnly((v) => !v)}
-                  >
-                    仅硬锁红线
-                  </button>
-                </>
-              )}
-              {showDataFilters && (
-                <>
-                  <select className="va-dwb-filter-select" value={sqlFilter} onChange={(e) => setSqlFilter(e.target.value as "all" | "raw_sql" | "no_raw_sql")}>
-                    <option value="all">全部SQL形态</option>
-                    <option value="raw_sql">含私有SQL</option>
-                    <option value="no_raw_sql">无私有SQL</option>
-                  </select>
-                  <select className="va-dwb-filter-select" value={contractFilter} onChange={(e) => setContractFilter(e.target.value as "all" | "bound" | "unbound")}>
-                    <option value="all">全部契约</option>
-                    <option value="bound">已关联契约</option>
-                    <option value="unbound">未关联契约</option>
-                  </select>
-                </>
-              )}
-              {showKnowledgeFilters && (
-                <select className="va-dwb-filter-select" value={wikiLevelFilter} onChange={(e) => setWikiLevelFilter(e.target.value)}>
-                  <option value="all">全部Wiki层级</option>
-                  <option value="1">L1 国家省法规</option>
-                  <option value="2">L2 医共体细则</option>
-                  <option value="3">L3 院级细则</option>
-                  <option value="4">L4 判例</option>
-                </select>
-              )}
             </div>
-            <div className="va-dwb-filter-meta">
-              <span>
-                匹配 <strong style={{ color: "#0F172A" }}>{effectiveTotal}</strong>
-                {selectionFilter === "selected"
-                  ? ` / 已选 ${selectedAssets.length} 项`
-                  : ` / ${domainTotal || effectiveTotal} 项`}
-                {catalogLoading && <span style={{ marginLeft: 6, color: "#1D4ED8" }}>加载中...</span>}
-              </span>
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}
-                  onClick={resetAssetFilters}
-                >
-                  重置筛选
-                </button>
-              )}
-            </div>
-          </div>
-          <div ref={listRef} className={`va-dwb-list ${catalogLoading ? "loading" : ""}`}>
-            {visibleItems.map((it) => (
-              <AssetCatalogRow
-                key={it.id}
-                item={it}
-                checked={selectedAssetIds.has(it.id)}
-                onToggle={onToggleAsset}
-              />
-            ))}
-            {!catalogLoading && visibleItems.length === 0 && (
-              <div style={{ padding: 28, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
-                {hasActiveFilter ? "当前筛选条件下无匹配资产，请调整或重置筛选" : "当前资产域下暂无可下发条目"}
-              </div>
-            )}
-            {catalogLoading && visibleItems.length === 0 && (
-              <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 12 }}>
-                正在加载资产目录...
-              </div>
-            )}
-          </div>
-          <div className="va-dwb-pager">
-            <div className="va-dwb-pager-row">
-              <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                第 <strong style={{ color: "#0F172A" }}>{rangeStart}–{rangeEnd}</strong> / 共 <strong style={{ color: "#0F172A" }}>{effectiveTotal}</strong> 项
-              </span>
-              <select
-                aria-label="每页显示数量"
-                className="va-dwb-pager-select"
-                value={pageSize}
-                onChange={(e) => handlePageSizeChange(Number(e.target.value) || DEFAULT_PAGE_SIZE)}
-              >
-                {PAGE_SIZE_OPTIONS.map((n) => (
-                  <option key={n} value={n}>
-                    {n} 条/页
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="va-dwb-pager-row">
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <button type="button" className="va-dwb-pager-btn" disabled={safePage <= 1 || catalogLoading} onClick={() => setPage(1)}>
-                  首页
-                </button>
-                <button type="button" className="va-dwb-pager-btn" disabled={safePage <= 1 || catalogLoading} onClick={() => setPage(safePage - 1)}>
-                  上一页
-                </button>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums" }}>
+          )}
+
+          {isPackMode ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", borderBottom: "1px solid #E6EAF2" }}>
+                <Search size={13} color="#64748B" />
                 <input
                   type="text"
-                  inputMode="numeric"
-                  aria-label="跳转页码"
-                  className="va-dwb-pager-jump"
-                  value={jumpInput}
-                  onChange={(e) => setJumpInput(e.target.value.replace(/[^\d]/g, ""))}
-                  onBlur={commitJumpPage}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") commitJumpPage();
-                  }}
+                  value={packSearch}
+                  onChange={(e) => setPackSearch(e.target.value)}
+                  placeholder="搜索规则包名称 / 编码 / 说明..."
+                  style={{ border: 0, outline: "none", flex: 1, fontSize: 12.5, background: "transparent" }}
                 />
-                <span>/ {effectiveTotalPages}</span>
+                {packSearch && (
+                  <button
+                    type="button"
+                    aria-label="清空包搜索"
+                    style={{ border: 0, background: "transparent", cursor: "pointer", color: "#94A3B8", padding: 0, display: "inline-flex" }}
+                    onClick={() => setPackSearch("")}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <button type="button" className="va-dwb-pager-btn" disabled={safePage >= effectiveTotalPages || catalogLoading} onClick={() => setPage(safePage + 1)}>
-                  下一页
-                </button>
-                <button type="button" className="va-dwb-pager-btn" disabled={safePage >= effectiveTotalPages || catalogLoading} onClick={() => setPage(effectiveTotalPages)}>
-                  末页
-                </button>
+              <div className="va-dwb-filter-panel">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <div className="va-dwb-mode-seg">
+                    <button
+                      type="button"
+                      className={`va-dwb-mode-btn ${packGroupBy === "region" ? "active" : ""}`}
+                      onClick={() => setPackGroupBy("region")}
+                    >
+                      按地区层级包 ({rulePacksData?.region_packs.length || 0})
+                    </button>
+                    <button
+                      type="button"
+                      className={`va-dwb-mode-btn ${packGroupBy === "category" ? "active" : ""}`}
+                      onClick={() => setPackGroupBy("category")}
+                    >
+                      按规则分类包 ({rulePacksData?.category_packs.length || 0})
+                    </button>
+                  </div>
+                  <select
+                    className="va-dwb-filter-select"
+                    value={packSelFilter}
+                    onChange={(e) => setPackSelFilter(e.target.value as "all" | "selected" | "unselected")}
+                  >
+                    <option value="all">包状态：全部</option>
+                    <option value="selected">含已选规则</option>
+                    <option value="unselected">未选包</option>
+                  </select>
+                </div>
+                {packGroupBy === "region" && (
+                  <div className="va-dwb-subtypes">
+                    {([
+                      ["all", "全部层级"],
+                      ["national", "国家层"],
+                      ["province", "省份层"],
+                      ["city", "地市层"],
+                      ["hospital", "本院层"]
+                    ] as const).map(([tk, lbl]) => (
+                      <button
+                        key={tk}
+                        type="button"
+                        className={`va-dwb-chip ${packTierFilter === tk ? "active" : ""}`}
+                        onClick={() => setPackTierFilter(tk)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="va-dwb-filter-meta">
+                  <span>
+                    匹配 <strong style={{ color: "#0F172A" }}>{filteredPacks.length}</strong> 个包 · 覆盖{" "}
+                    <strong style={{ color: "#0F172A" }}>{filteredPackRuleCount}</strong> 条规则
+                    {rulePacksLoading && <span style={{ marginLeft: 6, color: "#1D4ED8" }}>加载中...</span>}
+                  </span>
+                  {(packSearch || packTierFilter !== "all" || packSelFilter !== "all") && (
+                    <button
+                      type="button"
+                      style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}
+                      onClick={() => {
+                        setPackSearch("");
+                        setPackTierFilter("all");
+                        setPackSelFilter("all");
+                      }}
+                    >
+                      重置筛选
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          </div>
+              <div ref={listRef} className={`va-dwb-list ${rulePacksLoading ? "loading" : ""}`} style={{ maxHeight: 540 }}>
+                {filteredPacks.map((pack) => {
+                  const childPacks = pack.child_pack_codes
+                    .map((code) => regionPackByCode.get(code))
+                    .filter((x): x is FedWorkbenchRulePackItem => Boolean(x));
+                  return (
+                    <RulePackCard
+                      key={pack.pack_key}
+                      pack={pack}
+                      selectedAssetIds={selectedAssetIds}
+                      briefRuleMap={briefRuleMap}
+                      childPacks={childPacks}
+                      expanded={expandedPackKeys.has(pack.pack_key)}
+                      onTogglePack={handleTogglePack}
+                      onToggleChildPacks={handleToggleChildPacks}
+                      onToggleRule={onToggleAsset}
+                      onToggleExpand={handleToggleExpandPack}
+                      onInspectItems={handleInspectPackItems}
+                    />
+                  );
+                })}
+                {!rulePacksLoading && filteredPacks.length === 0 && (
+                  <div style={{ padding: 28, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
+                    当前筛选条件下无匹配规则包
+                  </div>
+                )}
+                {rulePacksLoading && !rulePacksData && (
+                  <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 12 }}>
+                    正在汇总规则包...
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", borderBottom: "1px solid #E6EAF2" }}>
+                <Search size={13} color="#64748B" />
+                <input
+                  type="text"
+                  value={searchKw}
+                  onChange={(e) => setSearchKw(e.target.value)}
+                  placeholder={`搜索${activeDomain === "all" ? "全部资产" : DOMAIN_META[activeDomain].label}编码/名称/分类（支持空格多词）...`}
+                  style={{ border: 0, outline: "none", flex: 1, fontSize: 12.5, background: "transparent" }}
+                />
+                {searchKw && (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    style={{ border: 0, background: "transparent", cursor: "pointer", color: "#94A3B8", padding: 0, display: "inline-flex" }}
+                    onClick={() => {
+                      setSearchKw("");
+                      setDebouncedKw("");
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              <div className="va-dwb-filter-panel">
+                {subTypeOptions.length > 1 && (
+                  <div className="va-dwb-subtypes">
+                    <button
+                      type="button"
+                      className={`va-dwb-chip ${subTypeFilter === "all" ? "active" : ""}`}
+                      onClick={() => setSubTypeFilter("all")}
+                    >
+                      全部 ({domainTotal || subTypeOptions.reduce((a, s) => a + s.count, 0)})
+                    </button>
+                    {subTypeOptions.map((st) => (
+                      <button
+                        key={st.asset_type}
+                        type="button"
+                        className={`va-dwb-chip ${subTypeFilter === st.asset_type ? "active" : ""}`}
+                        onClick={() => setSubTypeFilter(st.asset_type)}
+                      >
+                        {st.label} ({st.count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="va-dwb-filter-row">
+                  <select
+                    className="va-dwb-filter-select"
+                    value={selectionFilter}
+                    onChange={(e) => {
+                      setSelectionFilter(e.target.value as "all" | "selected" | "unselected");
+                      setPage(1);
+                    }}
+                  >
+                    <option value="all">勾选：全部</option>
+                    <option value="selected">仅已选</option>
+                    <option value="unselected">仅未选</option>
+                  </select>
+                  <select
+                    className="va-dwb-filter-select"
+                    value={channelFilter}
+                    onChange={(e) => setChannelFilter(e.target.value as "all" | "json" | "vpkg")}
+                  >
+                    <option value="all">全部通道</option>
+                    <option value="json">轻量 JSON</option>
+                    <option value="vpkg">流式 vpkg</option>
+                  </select>
+                  {showRuleFilters && (
+                    <>
+                      <select className="va-dwb-filter-select" value={ruleTierFilter} onChange={(e) => setRuleTierFilter(e.target.value)}>
+                        <option value="all">全部层级</option>
+                        <option value="national">国家级</option>
+                        <option value="province">省级</option>
+                        <option value="city">地市级</option>
+                        <option value="hospital">本院</option>
+                      </select>
+                      {regionPackOptions.length > 0 && (
+                        <select className="va-dwb-filter-select" value={regionPackFilter} onChange={(e) => setRegionPackFilter(e.target.value)}>
+                          <option value="all">全部地区包</option>
+                          {regionPackOptions.map((rp) => (
+                            <option key={rp} value={rp}>{rp}</option>
+                          ))}
+                        </select>
+                      )}
+                      <select className="va-dwb-filter-select" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
+                        <option value="all">全部严重度</option>
+                        <option value="block">阻断 (block)</option>
+                        <option value="warn">预警 (warn)</option>
+                        <option value="info">提示 (info)</option>
+                      </select>
+                      {categoryOptions.length > 0 && (
+                        <select className="va-dwb-filter-select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                          <option value="all">全部分类</option>
+                          {categoryOptions.map((cc) => (
+                            <option key={cc} value={cc}>{cc}</option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        className={`va-dwb-chip ${hardLockOnly ? "active" : ""}`}
+                        onClick={() => setHardLockOnly((v) => !v)}
+                      >
+                        仅硬锁红线
+                      </button>
+                    </>
+                  )}
+                  {showDataFilters && (
+                    <>
+                      <select className="va-dwb-filter-select" value={sqlFilter} onChange={(e) => setSqlFilter(e.target.value as "all" | "raw_sql" | "no_raw_sql")}>
+                        <option value="all">全部SQL形态</option>
+                        <option value="raw_sql">含私有SQL</option>
+                        <option value="no_raw_sql">无私有SQL</option>
+                      </select>
+                      <select className="va-dwb-filter-select" value={contractFilter} onChange={(e) => setContractFilter(e.target.value as "all" | "bound" | "unbound")}>
+                        <option value="all">全部契约</option>
+                        <option value="bound">已关联契约</option>
+                        <option value="unbound">未关联契约</option>
+                      </select>
+                    </>
+                  )}
+                  {showKnowledgeFilters && (
+                    <select className="va-dwb-filter-select" value={wikiLevelFilter} onChange={(e) => setWikiLevelFilter(e.target.value)}>
+                      <option value="all">全部Wiki层级</option>
+                      <option value="1">L1 国家省法规</option>
+                      <option value="2">L2 医共体细则</option>
+                      <option value="3">L3 院级细则</option>
+                      <option value="4">L4 判例</option>
+                    </select>
+                  )}
+                </div>
+                <div className="va-dwb-filter-meta">
+                  <span>
+                    匹配 <strong style={{ color: "#0F172A" }}>{effectiveTotal}</strong>
+                    {selectionFilter === "selected"
+                      ? ` / 已选 ${selectedAssets.length} 项`
+                      : ` / ${domainTotal || effectiveTotal} 项`}
+                    {catalogLoading && <span style={{ marginLeft: 6, color: "#1D4ED8" }}>加载中...</span>}
+                  </span>
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}
+                      onClick={resetAssetFilters}
+                    >
+                      重置筛选
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div ref={listRef} className={`va-dwb-list ${catalogLoading ? "loading" : ""}`}>
+                {visibleItems.map((it) => (
+                  <AssetCatalogRow
+                    key={it.id}
+                    item={it}
+                    checked={selectedAssetIds.has(it.id)}
+                    onToggle={onToggleAsset}
+                  />
+                ))}
+                {!catalogLoading && visibleItems.length === 0 && (
+                  <div style={{ padding: 28, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
+                    {hasActiveFilter ? "当前筛选条件下无匹配资产，请调整或重置筛选" : "当前资产域下暂无可下发条目"}
+                  </div>
+                )}
+                {catalogLoading && visibleItems.length === 0 && (
+                  <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 12 }}>
+                    正在加载资产目录...
+                  </div>
+                )}
+              </div>
+              <div className="va-dwb-pager">
+                <div className="va-dwb-pager-row">
+                  <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                    第 <strong style={{ color: "#0F172A" }}>{rangeStart}–{rangeEnd}</strong> / 共 <strong style={{ color: "#0F172A" }}>{effectiveTotal}</strong> 项
+                  </span>
+                  <select
+                    aria-label="每页显示数量"
+                    className="va-dwb-pager-select"
+                    value={pageSize}
+                    onChange={(e) => handlePageSizeChange(Number(e.target.value) || DEFAULT_PAGE_SIZE)}
+                  >
+                    {PAGE_SIZE_OPTIONS.map((n) => (
+                      <option key={n} value={n}>
+                        {n} 条/页
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="va-dwb-pager-row">
+                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <button type="button" className="va-dwb-pager-btn" disabled={safePage <= 1 || catalogLoading} onClick={() => setPage(1)}>
+                      首页
+                    </button>
+                    <button type="button" className="va-dwb-pager-btn" disabled={safePage <= 1 || catalogLoading} onClick={() => setPage(safePage - 1)}>
+                      上一页
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums" }}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="跳转页码"
+                      className="va-dwb-pager-jump"
+                      value={jumpInput}
+                      onChange={(e) => setJumpInput(e.target.value.replace(/[^\d]/g, ""))}
+                      onBlur={commitJumpPage}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitJumpPage();
+                      }}
+                    />
+                    <span>/ {effectiveTotalPages}</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <button type="button" className="va-dwb-pager-btn" disabled={safePage >= effectiveTotalPages || catalogLoading} onClick={() => setPage(safePage + 1)}>
+                      下一页
+                    </button>
+                    <button type="button" className="va-dwb-pager-btn" disabled={safePage >= effectiveTotalPages || catalogLoading} onClick={() => setPage(effectiveTotalPages)}>
+                      末页
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* CENTER: Manifest Cart + Closure + Pre-flight */}
@@ -1082,6 +1658,32 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
                         移除本域
                       </button>
                     </div>
+                    {dk === "rules" && selectedRegionPackSummary.length > 0 && (
+                      <div className="va-dwb-manifest-packs">
+                        {selectedRegionPackSummary.map(({ pack, selectedCount, isAll }) => (
+                          <span
+                            key={pack.pack_key}
+                            className={`va-dwb-manifest-pack-pill ${isAll ? "" : "partial"}`}
+                            title={isAll ? "已整包勾选" : "仅勾选了包内部分规则"}
+                          >
+                            <span>{pack.pack_name}</span>
+                            <span style={{ fontFamily: "ui-monospace, monospace" }}>{selectedCount}/{pack.rule_count}</span>
+                            <button
+                              type="button"
+                              aria-label={`移除规则包 ${pack.pack_name}`}
+                              style={{ border: 0, background: "transparent", cursor: "pointer", color: "inherit", padding: 0, display: "inline-flex" }}
+                              onClick={() => {
+                                const next = new Set(selectedAssetIds);
+                                pack.asset_ids.forEach((id) => next.delete(id));
+                                onSelectAssets(next);
+                              }}
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     <div style={{ padding: 7, display: "flex", flexDirection: "column", gap: 4 }}>
                       {shownList.map((it) => (
                         <div key={it.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "4px 8px", borderRadius: 6, background: "#F8FAFC", fontSize: 12 }}>
