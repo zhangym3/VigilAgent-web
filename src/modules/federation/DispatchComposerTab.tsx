@@ -101,6 +101,21 @@ const SEVERITY_META: Record<string, { label: string; bg: string; color: string; 
   info: { label: "提示", bg: "#EFF6FF", color: "#1D4ED8", border: "#BFDBFE" }
 };
 
+const GROUP_TYPE_LABELS: Record<string, string> = {
+  item_exclusive: "项目排斥",
+  duplicate_drug: "重复用药",
+  item_merge: "合并计费",
+  item_union: "联合计费",
+  item_split: "分解收费",
+  item_depend: "主从依赖",
+  same_incision: "同切口",
+  single_herb_nopay: "单味饮片",
+  limit_price: "限价",
+  limit_qty: "限量",
+  pay_limit: "支付限定",
+  diag_exclusive: "诊断排斥"
+};
+
 interface AssetCatalogRowProps {
   item: FedWorkbenchCatalogItem;
   checked: boolean;
@@ -466,6 +481,9 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
   const [regionPackOptions, setRegionPackOptions] = useState<string[]>([]);
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
   const [expandedManifestDomains, setExpandedManifestDomains] = useState<Set<string>>(new Set());
+  const [closureDetailTab, setClosureDetailTab] = useState<null | "features" | "groups" | "datasets">(null);
+  const [closureDetailKw, setClosureDetailKw] = useState("");
+  const [closureShowAll, setClosureShowAll] = useState(false);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const reqSeqRef = useRef<number>(0);
@@ -1760,29 +1778,192 @@ export const DispatchComposerTab: React.FC<DispatchComposerTabProps> = ({
               preview.closure.features.length > 0 ||
               preview.closure.item_groups.length > 0 ||
               preview.closure.datasets.length > 0
-            ) && (
-              <div style={{ border: "1px solid #C7D2FE", background: "#F8FAFF", borderRadius: 10, padding: "9px 11px", display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#4338CA" }}>自动识别规则依赖闭包（随行补齐）</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px 10px", fontSize: 12, color: "#334155" }}>
-                  <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
-                    <input type="checkbox" checked={options.include_closure_bindings} onChange={(e) => onUpdateOptions({ include_closure_bindings: e.target.checked })} />
-                    规则绑定 ({preview.closure.bindings_count})
-                  </label>
-                  <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
-                    <input type="checkbox" checked={options.include_closure_features} onChange={(e) => onUpdateOptions({ include_closure_features: e.target.checked })} />
-                    指标词条 ({preview.closure.features.length})
-                  </label>
-                  <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
-                    <input type="checkbox" checked={options.include_closure_groups} onChange={(e) => onUpdateOptions({ include_closure_groups: e.target.checked })} />
-                    专项分组 ({preview.closure.item_groups.length})
-                  </label>
-                  <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
-                    <input type="checkbox" checked={options.include_closure_datasets} onChange={(e) => onUpdateOptions({ include_closure_datasets: e.target.checked })} />
-                    数据集骨架 ({preview.closure.datasets.length})
-                  </label>
+            ) && (() => {
+              const toggleClosureTab = (tab: "features" | "groups" | "datasets") => {
+                setClosureShowAll(false);
+                setClosureDetailKw("");
+                setClosureDetailTab((prev) => (prev === tab ? null : tab));
+              };
+              const ckw = closureDetailKw.trim().toLowerCase();
+              const detailRows =
+                closureDetailTab === "features"
+                  ? preview.closure.features.filter(
+                      (f) =>
+                        !ckw ||
+                        `${f.feature_code} ${f.feature_name} ${f.field_code || ""} ${f.dataset_code || ""}`
+                          .toLowerCase()
+                          .includes(ckw)
+                    )
+                  : closureDetailTab === "groups"
+                  ? preview.closure.item_groups.filter(
+                      (g) =>
+                        !ckw ||
+                        `${g.group_key} ${g.group_name} ${g.group_type || ""} ${GROUP_TYPE_LABELS[g.group_type || ""] || ""}`
+                          .toLowerCase()
+                          .includes(ckw)
+                    )
+                  : closureDetailTab === "datasets"
+                  ? preview.closure.datasets.filter(
+                      (d) =>
+                        !ckw ||
+                        `${d.dataset_code} ${d.dataset_name} ${d.contract_code || ""}`
+                          .toLowerCase()
+                          .includes(ckw)
+                    )
+                  : [];
+              const shownDetail = closureShowAll ? detailRows : detailRows.slice(0, 50);
+              const contractCodes = preview.closure.contract_codes || [];
+
+              return (
+                <div style={{ border: "1px solid #C7D2FE", background: "#F8FAFF", borderRadius: 10, padding: "9px 11px", display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#4338CA", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <span>自动识别规则依赖闭包（随行补齐）</span>
+                    {closureDetailTab && (
+                      <button
+                        type="button"
+                        style={{ border: 0, background: "transparent", color: "#4338CA", fontSize: 11, cursor: "pointer", padding: 0, fontWeight: 600 }}
+                        onClick={() => setClosureDetailTab(null)}
+                      >
+                        收起明细
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px 10px", fontSize: 12, color: "#334155" }}>
+                    <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
+                      <input type="checkbox" checked={options.include_closure_bindings} onChange={(e) => onUpdateOptions({ include_closure_bindings: e.target.checked })} />
+                      <span>规则绑定 ({preview.closure.bindings_count})</span>
+                    </label>
+                    <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
+                        <input type="checkbox" checked={options.include_closure_features} onChange={(e) => onUpdateOptions({ include_closure_features: e.target.checked })} />
+                        <span>指标词条 ({preview.closure.features.length})</span>
+                      </label>
+                      {preview.closure.features.length > 0 && (
+                        <button
+                          type="button"
+                          style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11, cursor: "pointer", padding: 0, textDecoration: closureDetailTab === "features" ? "underline" : "none" }}
+                          onClick={() => toggleClosureTab("features")}
+                        >
+                          {closureDetailTab === "features" ? "收起" : "明细"}
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
+                        <input type="checkbox" checked={options.include_closure_groups} onChange={(e) => onUpdateOptions({ include_closure_groups: e.target.checked })} />
+                        <span>专项分组 ({preview.closure.item_groups.length})</span>
+                      </label>
+                      {preview.closure.item_groups.length > 0 && (
+                        <button
+                          type="button"
+                          style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11, cursor: "pointer", padding: 0, textDecoration: closureDetailTab === "groups" ? "underline" : "none" }}
+                          onClick={() => toggleClosureTab("groups")}
+                        >
+                          {closureDetailTab === "groups" ? "收起" : "明细"}
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}>
+                        <input type="checkbox" checked={options.include_closure_datasets} onChange={(e) => onUpdateOptions({ include_closure_datasets: e.target.checked })} />
+                        <span>数据集骨架 ({preview.closure.datasets.length})</span>
+                      </label>
+                      {preview.closure.datasets.length > 0 && (
+                        <button
+                          type="button"
+                          style={{ border: 0, background: "transparent", color: "#1D4ED8", fontSize: 11, cursor: "pointer", padding: 0, textDecoration: closureDetailTab === "datasets" ? "underline" : "none" }}
+                          onClick={() => toggleClosureTab("datasets")}
+                        >
+                          {closureDetailTab === "datasets" ? "收起" : "明细"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {contractCodes.length > 0 && (
+                    <div style={{ fontSize: 11, color: "#475569", paddingTop: 2 }}>
+                      关联 HIS 契约 ({contractCodes.length})：
+                      <span style={{ fontFamily: "ui-monospace, monospace" }}>
+                        {contractCodes.slice(0, 6).join(", ")}
+                        {contractCodes.length > 6 ? ` 等 ${contractCodes.length} 项` : ""}
+                      </span>
+                    </div>
+                  )}
+                  {closureDetailTab && (
+                    <div style={{ border: "1px solid #DBEAFE", background: "#FFFFFF", borderRadius: 8, padding: 7, display: "flex", flexDirection: "column", gap: 5 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, borderBottom: "1px solid #E2E8F0", paddingBottom: 5 }}>
+                        <Search size={12} color="#64748B" />
+                        <input
+                          type="text"
+                          value={closureDetailKw}
+                          onChange={(e) => setClosureDetailKw(e.target.value)}
+                          placeholder={
+                            closureDetailTab === "features"
+                              ? "过滤指标编码 / 名称 / 数据集..."
+                              : closureDetailTab === "groups"
+                              ? "过滤分组名称 / 类型..."
+                              : "过滤数据集编码 / 名称 / 契约..."
+                          }
+                          style={{ border: 0, outline: "none", flex: 1, fontSize: 11.5, background: "transparent" }}
+                        />
+                        <span style={{ fontSize: 11, color: "#64748B" }}>{detailRows.length} 项</span>
+                      </div>
+                      <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 3 }}>
+                        {closureDetailTab === "features" &&
+                          (shownDetail as typeof preview.closure.features).map((f) => (
+                            <div key={f.feature_code} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, padding: "3px 5px", borderRadius: 5, background: "#F8FAFC" }}>
+                              <span style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, color: "#0F172A", whiteSpace: "nowrap" }}>{f.feature_code}</span>
+                              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#334155" }}>{f.feature_name}</span>
+                              {f.dataset_code && (
+                                <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#0E7490", whiteSpace: "nowrap" }}>{f.dataset_code}</span>
+                              )}
+                              {f.has_raw_sql && (
+                                <span className="va-dwb-pill" style={{ background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A", fontSize: 10 }}>含私有SQL</span>
+                              )}
+                            </div>
+                          ))}
+                        {closureDetailTab === "groups" &&
+                          (shownDetail as typeof preview.closure.item_groups).map((g) => (
+                            <div key={g.group_key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, padding: "3px 5px", borderRadius: 5, background: "#F8FAFC" }}>
+                              <span className="va-dwb-pill" style={{ background: "#EEF2FF", color: "#4338CA", border: "1px solid #C7D2FE", fontSize: 10 }}>
+                                {GROUP_TYPE_LABELS[g.group_type || ""] || g.group_type || "分组"}
+                              </span>
+                              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#0F172A" }}>{g.group_name}</span>
+                              {typeof g.member_count === "number" && (
+                                <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>{g.member_count} 项</span>
+                              )}
+                            </div>
+                          ))}
+                        {closureDetailTab === "datasets" &&
+                          (shownDetail as typeof preview.closure.datasets).map((d) => (
+                            <div key={d.dataset_code} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, padding: "3px 5px", borderRadius: 5, background: "#F8FAFC" }}>
+                              <span style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, color: "#0F172A", whiteSpace: "nowrap" }}>{d.dataset_code}</span>
+                              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#334155" }}>{d.dataset_name}</span>
+                              {d.contract_code && (
+                                <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 10.5, color: "#4338CA", whiteSpace: "nowrap" }}>{d.contract_code}</span>
+                              )}
+                              {d.has_raw_sql && (
+                                <span className="va-dwb-pill" style={{ background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A", fontSize: 10 }}>含私有SQL</span>
+                              )}
+                            </div>
+                          ))}
+                        {shownDetail.length === 0 && (
+                          <div style={{ padding: 12, textAlign: "center", fontSize: 11.5, color: "#94A3B8" }}>无匹配明细</div>
+                        )}
+                      </div>
+                      {detailRows.length > 50 && (
+                        <button
+                          type="button"
+                          style={{ border: "1px dashed #CBD5E1", borderRadius: 5, background: "#FFFFFF", color: "#1D4ED8", fontSize: 11, fontWeight: 700, padding: "3px 6px", cursor: "pointer" }}
+                          onClick={() => setClosureShowAll((v) => !v)}
+                        >
+                          {closureShowAll ? "收起（仅显示前 50 项）" : `显示全部 ${detailRows.length} 项`}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Pre-flight Guard */}
             <div style={{ border: "1px solid #E6EAF2", background: "#F8FAFC", borderRadius: 10, padding: "9px 11px", display: "flex", flexDirection: "column", gap: 6 }}>

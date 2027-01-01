@@ -280,9 +280,26 @@ export interface FedWorkbenchPreviewResponse {
   }>;
   closure: {
     bindings_count: number;
-    features: Array<{ feature_code: string; feature_name: string; has_raw_sql: boolean }>;
-    item_groups: Array<{ group_key: string; group_name: string }>;
-    datasets: Array<{ dataset_code: string; dataset_name: string; has_raw_sql: boolean }>;
+    features: Array<{
+      feature_code: string;
+      feature_name: string;
+      field_code?: string;
+      dataset_code?: string;
+      has_raw_sql: boolean;
+    }>;
+    item_groups: Array<{
+      group_key: string;
+      group_name: string;
+      group_type?: string;
+      member_count?: number;
+    }>;
+    datasets: Array<{
+      dataset_code: string;
+      dataset_name: string;
+      contract_code?: string;
+      has_raw_sql: boolean;
+    }>;
+    contract_codes?: string[];
   };
 }
 
